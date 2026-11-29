@@ -84,7 +84,7 @@ def doc_digest(data):
 
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-GEN_DIRS = ("platform/scope/out/minds", "platform/manuals/out", "platform/procedures/out")   # 生成した文書の置き場所(リポジトリ)
+GEN_DIRS = ("platform/scope/out/minds", "platform/manuals/out", "platform/procedures/out", "platform/soron/out")   # 生成した文書の置き場所(リポジトリ)
 
 
 def generated_file(name, repo=REPO):
@@ -329,9 +329,15 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
     for g in tok.call("GET", "/gl2023/soron"):
         if g.get("docx_key"):
             r = tok.call("GET", f"/soron/{g['key']}/gl2023")
-            dest_ = os.path.join(L.top("依頼書"), os.path.basename(g["docx_key"])); carry(dest_, [], dry, f"総論{g['key']}_", ".docx")   # 題名が変わった総論の依頼書
-            if r.get("docx_url") and not os.path.exists(dest_): place(dest_, fetch(r["docx_url"]), copied, skipped, dry)   # 既にあるファイルは置き換えない(共有ドライブでの編集を失わない。編集は「ガイドライン_Update版」で行う)
-            elif os.path.exists(dest_): skipped.append(dest_)
+            dest_ = os.path.join(L.top("依頼書"), os.path.basename(g["docx_key"])); was_ = os.path.basename(RENAMED[-1][0]) if carry(dest_, [], dry, f"総論{g['key']}_", ".docx") else ""   # 題名が変わった総論の依頼書
+            if not r.get("docx_url"): continue
+            new_ = fetch(r["docx_url"]); cur_ = open(dest_, "rb").read() if os.path.exists(dest_) else (open(RENAMED[-1][0], "rb").read() if was_ and dry and os.path.exists(RENAMED[-1][0]) else None)
+            if cur_ is None: place(dest_, new_, copied, skipped, dry)
+            elif doc_digest(cur_) == doc_digest(new_): skipped.append(dest_)
+            else:   # 生成した版のままのファイルは、新しい版にする。共有ドライブで編集されたファイルは、置き換えない(編集を失わない。編集は「ガイドライン_Update版」で行う)
+                gens_ = set().union(*[x_ for x_ in (generated(n_) for n_ in (os.path.basename(dest_), was_) if n_) if x_])
+                if doc_digest(cur_) in gens_: place(dest_, new_, copied, skipped, dry, overwrite=True)
+                else: skipped.append(dest_)
     # Scope は、共有ドライブで人が編集した版(Google スプレッドシートでの編集)を正とし、ポータルへ反映する(ドライブ → ポータル)。
     # 生成した版のままのファイルは、ポータルの新しい版で置き換える(ポータル → ドライブ)。手順書は、生成した版を正とする(編集された版は、別の名前で残してから置き換える)
     placed = {}; pushed, unknown, aside, resets, gsheets = [], [], [], [], []   # placed: 文書のファイル名 -> (置いた場所, ポータルに登録済みの Google Drive の URL)

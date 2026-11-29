@@ -158,7 +158,10 @@ def test_etd_2023_reference_and_vote(env):
     c, r = call("POST", "/gl2023", {"items": [{"plan_id": "P1", "title": "牛車腎気丸", "rec": "2023年版の推奨文。", "strength": "2", "certainty": "C", "narrative": "解説の一文目。解説の二文目。", "votes": {"n": 15, "coi": 1, "sr": 2, "counts": [0, 12, 3, 0, 0], "denominator": 15}}]})
     assert c == 200 and r["imported"] == 1
     c, d = call("GET", "/etd/P1", who=R1); assert d["gl2023"]["paragraphs"][0]["id"] == "GL2023-P1-p001" and len(d["gl2023"]["paragraphs"]) == 2
-    assert call("PUT", "/etd/P1", {"rec_draft": "x"}, R1)[0] == 403  # SR委員は EtD を書けない
+    # 推奨文案と解説の下書きは、その CQ の担当の委員(企画書の「執筆担当」)が書く。担当でない CQ は書けない。確定はできない
+    assert call("PUT", "/etd/P2", {"rec_draft": "x"}, R1)[0] == 403 and call("POST", "/etd/P2/draft", {}, R1)[0] == 403
+    assert call("PUT", "/etd/P1", {"rec_draft": "担当の委員の下書き", "status": "協議中"}, R1)[0] == 200 and call("PUT", "/etd/P1", {"status": "確定"}, R1)[0] == 403
+    assert call("PUT", "/etd/P1", {"rec_draft": "", "status": "下書き"}, R1)[0] == 200
     body = {"rec_draft": "タキサン系薬剤によるCIPNの予防に冷却療法を提案する", "strength": "2 弱く推奨", "certainty": "C(弱)",
             "considerations": {"benefit_harm": {"text": "Grade2以上の減少", "evidence": ["12345678-p009", "GL2023-P1-p001"]}},
             }
@@ -299,7 +302,7 @@ def test_web_style_rules():
     assert "対応が必要なもの" in js and "<h3>担当 CQ</h3>" in js                                  # ホームは、利用者ごとの内容
     for gone in ("現在の段階", "承認(確定)の記録がない件", "統括委員長承認済み", "手順1 CQ・PICO", "PICO は", "論文(PDF登録・本文)", "自分の欄に取り込んで修正する"): assert gone not in js, gone   # 削除した文言(推測の状態・承認の説明・PICO の入力・過剰な作業)
     for gone in ("相手の判定は、自分がその文献のその段階を判定した後に表示される(2名独立)", "検索結果(「検索の記録」の件数の文献)と", "件数は、検索の記録とスクリーニングの記録から数えた値である", "この枠は参考資料であり", "Word を開く"): assert gone not in js, gone   # 説明文は、手順のリンクに置き換えた
-    assert 'data-show="${k}"' in js and "#search?cq=${esc(cqid)}" in js and "#papers?cq=${esc(cqid)}" in js and 'manual("担当の委員が行うこと")' in js      # スクリーニングの手順は、その操作の場所へのリンク
+    assert 'data-show="${k}"' in js and "#search?cq=${esc(cqid)}" in js and "#papers?cq=${esc(cqid)}" in js and 'manual("手順1 一次スクリーニング")' in js      # スクリーニングの手順は、その操作の場所へのリンク
     assert "#view?name=${encodeURIComponent(d.name)}" in js and "Google Drive" in js and "ダウンロード" in js                                    # 文書の「開く」は、画面の中で表示する
     shown = re.sub(r"(?m)^\s*//.*$|\s{2,}//.*$|/\*.*?\*/", "", js, flags=re.S) + html                                                         # コメントを除いた、画面に出る文言
     for gone in ("Cognito", "CORS", "check_site", "トークン", "etd_2023.json", "CQ・PICO", "OCR", "Claude", "承認: ", "2023年版の体裁", "論文×アウトカム", "癌腫", "がん腫", "下書きは出発点", "重要性(1〜9)", "取り込みのときに登録済み", "自分が未判定", "記録の合計"):
@@ -840,7 +843,7 @@ def test_documents_open_in_browser_with_drive_links(env, tmp_path):
     ver = next(x for x in cells if x.get("v") == "バージョン："); assert ver.get("cs", 1) >= 2                              # 折り返しのない見出しは、右の空のセルへはみ出す(Excel と同じ)
     c, v2 = call("GET", q(name="SC-2_診療アルゴリズム.xlsx")); t2 = [x.get("v", "") for row in v2["sheets"][0]["rows"] for x in row if x]; assert "薬物療法による予防(CQ)" in t2 and not any("カルニチン" in x for x in t2)
     c, d = call("GET", q(doc="SR委員の手順書"), who=R1); assert c == 200 and d["kind"] == "docx" and d["name"] == "4_SR委員の手順書.docx"
-    kinds = {b["t"] for b in d["blocks"]}; assert {"title", "h1", "p", "li", "table"} <= kinds and any(b["t"] == "h1" and "担当の委員が行うこと" in b["text"] for b in d["blocks"])
+    kinds = {b["t"] for b in d["blocks"]}; assert {"title", "h1", "p", "li", "table"} <= kinds and any(b["t"] == "h2" and "手順1 一次スクリーニング" in b["text"] for b in d["blocks"])
     assert call("GET", q(name="2_統括委員会へのお願い_スケジュールとアプリの精査.docx"), who=R1)[0] == 404 and call("GET", q(name="2_統括委員会へのお願い_スケジュールとアプリの精査.docx"))[0] == 200   # 役割で見えない文書は、表示もしない
     assert call("GET", q(name="ない.xlsx"))[0] == 404 and call("GET", q(doc=""))[0] == 404 and call("GET", q(doc="SC-3"), who=R1)[0] == 404
     assert call("GET", q(name="SC-3_スコープ.xlsx"), who=dict(email="x@example.org", groups=()))[0] == 403           # 承認前の利用者には出さない
@@ -929,7 +932,7 @@ def test_scope_edited_in_google_sheets_is_reflected_to_portal(env, tmp_path, cap
 
 
 def test_member_manuals_state_only_decided_facts():
-    """委員向けの手順書に、決定されていない日程(月ごとの期限、更新検索の時期)と、存在しない文書(検索計画(事務局が保管))を書かない。検索期間は、決定の記録(2026-11-20)のとおりに書く。"""
+    """委員向けの手順書は、先生方にお願いする作業の手順だけを、画面に出るボタン名・欄名で書く。決定されていない日程、存在しない文書、事務局(人の役割ではない)、仕組みの説明を書かない。"""
     import glob
     sys.path.insert(0, os.path.join(HERE, "..", "api")); import viewer
     def text(f):
@@ -942,12 +945,27 @@ def test_member_manuals_state_only_decided_facts():
         for ng in ("もう1名が確認", "1名が記入し", "確認して提出", "ポータルに戻らない(転送はポータルからドライブへの一方向)"): assert ng not in t, (n, ng)   # 研究特性・SR-5・SR-8 は、AI下書き → 2名がそれぞれ承認(統括委員長の決定 2026-11-27)
         if not n.startswith("2_"):   # 統括委員会へのお願い(統括委員会だけが見る)は、日程の案を、案として載せる
             assert not re.search(r"20\d\d年[0-9〜]+月(末|上旬|中旬|下旬)|2027年[0-9]|期限は案", t), (n, re.findall(r".{0,20}(?:20\d\d年[0-9〜]+月(?:末|上旬|中旬|下旬)|2027年[0-9]).{0,10}", t)[:3])
-    sr = next(t for n, t in docs.items() if n.startswith("4_")); assert "AI(Claude)が下書きを作る" in sr and "相手の内容を見ずに、それぞれ論文と照らして確かめ、違う欄を直して承認する" in sr and "2名の内容が一致すると、確定する" in sr
-    assert "ガイドライン_Update版" in next(t for n, t in docs.items() if n.startswith("1_")) and "ガイドライン_Update版" in next(t for n, t in docs.items() if n.startswith("5_"))
-    sr = docs["4_SR委員の手順書.docx"]; assert "検索期間は、前回の検索の終了日の翌日から2026年10月1日まで" in sr and "統括委員長の決定 2026年11月20日" in sr and "翌月の1日から" in sr
-    plan_ = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
-    for it in plan_["SR項目"] + plan_["FRQ項目"]: assert it["名称"] in sr and "・".join(it["担当"]) in sr, it["名称"]     # 誰が担当かを、氏名で示す(企画書の担当表)
-    assert "担当の委員が行うこと" in sr and "ポータルが行うこと" in sr and len(sr) < 4500, len(sr)                         # 委員が行うことと、ポータルが行うことを分ける。長くしない
+    # 手順書は、各病院の委員の先生方にお願いする作業の手順書(統括委員長の指示 2026-11-29)。事務局は、統括委員長が操作する Claude Code だけで、人の役割ではない
+    for n, t in docs.items(): assert "事務局" not in t, n
+    members = {n: t for n, t in docs.items() if not n.startswith("2_")}; assert len(members) == 5
+    for n, t in members.items():   # 仕組みの説明、根拠の注記、統括委員長の操作を書かない
+        for ng in ("統括委員長の決定", "根拠:", "企画書", "前回Scope", "ポータルが行うこと", "python3", "fetch.sh", "Cognito", "DynamoDB", "である。"): assert ng not in t, (n, ng)
+        assert "統括委員長(華井)に連絡してください" in t and "委員以外の方に見せないでください" in t and ("統括委員長からのメールにあるアドレス" in t or n.startswith("6_")), n   # 論文PDFの手順は、SR委員の手順書の一部の詳細
+    sr = docs["4_SR委員の手順書.docx"]; plan_ = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
+    for h in ("手順1 一次スクリーニング(題名と抄録)", "手順2 判定が分かれた文献", "手順3 二次スクリーニング(全文)", "手順4 採用した論文の登録", "手順5 研究特性の確認", "手順6 個別研究の評価(SR-5)",
+              "手順7 エビデンス総体の評価(SR-8)", "手順8 推奨文案と解説の下書き", "4.1 文献を選ぶ基準", "4.2 個別研究の評価の基準", "4.3 エビデンス総体の評価の基準"): assert h in sr, h
+    assert "ほかの担当の先生の判定を見ずに" in sr and "担当の先生 2名の内容が同じになると、確定します" in sr and "-2 は使いません" in sr and len(sr) < 5200, len(sr)
+    for it in plan_["SR項目"] + plan_["FRQ項目"]: assert it["名称"] in sr and "・".join(it["担当"] + (["公募"] if it.get("公募") else [])) in sr, it["名称"]     # 誰が担当かを、氏名で示す
+    assert all(len(t) < 1700 for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}                            # 長くしない
+    # 手順書の「」の中のボタン名・欄名は、画面に実在する(画面の外の語は、下の一覧だけ)
+    web = "".join(open(os.path.join(HERE, "..", f), encoding="utf-8").read() for f in ("web/app.js", "web/index.html", "api/handler.py"))
+    outside = {"Forgot your password?", "総説(総論)執筆者の手順書", "2. 2023年版の全文", "CIPNガイドライン作成", "ポータル出力/ガイドライン_Update版", "変更履歴の記録", "Full text links"}
+    for n, t in members.items():
+        for q_ in re.findall(r"「([^」]+)」", t): assert q_ in web or q_ in outside or q_ in t.replace("「" + q_ + "」", ""), (n, q_)
+    # 各画面の「手順書」は、手順書の該当の見出しを開く
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); hs = re.findall(r'manual\("([^"]+)"\)', js); assert len(hs) >= 6
+    for h in hs: assert h in sr, h
+    assert 'manual("3. 手順", "総説執筆者の手順書")' in js and "\n3. 手順\n" in docs["5_総説執筆者の手順書.docx"] and "ガイドライン_Update版" in docs["5_総説執筆者の手順書.docx"]
     plan = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8")); dec = "\n".join(plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"])
     assert "検索期間は 2026年10月1日まで" in dec and "更新検索" not in dec.replace("2027年3月の更新検索)と", "")    # 決定の記録に、更新検索の決定はない
 
@@ -1081,7 +1099,7 @@ def test_update_editions_are_created_edited_in_drive_and_combined(env, tmp_path,
     assert [b["text"] for b in v["blocks"] if b["t"] == "h1"] == ["1. 作成方法", "2. 総論", "3. 推奨(CQ)", "4. FRQ(Future Research Question)"]
     heads = [b["text"] for b in v["blocks"] if b["t"] == "h2"]; assert "B. 症候学的分類" in heads and "薬物療法による予防: 牛車腎気丸" in heads and len([h for h in heads if ": " in h]) == 15
     for s_ in (plan["タイトル"], "総論の執筆者が共有ドライブで改訂", "作成グループが共有ドライブで再び改訂", "デュロキセチンの新しい推奨文案。", "2021/07/01〜2026/10/01", "未記入", "PMID 60000001"): assert s_ in t, s_
-    assert "ご依頼の内容" not in t and "事務局からの注記" not in t and not re.search(r"(?<![A-Za-z0-9])[PNTF]\d(?![A-Za-z0-9])", t)
+    assert "ご依頼の内容" not in t and "事務局からの注記" not in t and "2023年版の全文の収載について" not in t and not re.search(r"(?<![A-Za-z0-9])[PNTF]\d(?![A-Za-z0-9])", t)
     assert zipfile.ZipFile(io.BytesIO(data)).testzip() is None and open(os.path.join(folder, "ガイドライン草案(結合).docx"), "rb").read() != b""
     # 7. 以前の置き場所(依頼書/)で編集されていた総論は、Update 版として引き継ぐ(編集を失わない)
     d2 = str(tmp_path / "e"); os.makedirs(os.path.join(d2, "ポータル出力", "依頼書")); call("PUT", "/sync/state", {"items": {"soron/B": ""}})

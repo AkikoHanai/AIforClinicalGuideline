@@ -92,7 +92,7 @@ def from_view(view, body_only=False):
     blocks = view.get("blocks") or []
     if body_only:
         i = next((k for k, b in enumerate(blocks) if b["t"] in ("h1", "h2", "h3") and "2023年版の全文" in b.get("text", "")), None)
-        if i is not None: blocks = [b for b in blocks[i + 1:] if not str(b.get("text", "")).startswith("事務局からの注記")]
+        if i is not None: blocks = [b for b in blocks[i + 1:] if not str(b.get("text", "")).startswith(("注記(2023年版の全文の収載について)", "事務局からの注記"))]   # 依頼書の注記(以前の表記も除く)
     out = []
     for b in blocks:
         if b["t"] == "table": out.append(("table", [[c.get("v", "") for c in r] for r in b["rows"]]))

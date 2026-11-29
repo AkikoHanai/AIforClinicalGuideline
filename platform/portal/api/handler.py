@@ -37,7 +37,7 @@ _ddb = None
 ROLE_ADMIN = {"統括委員会", "事務局"}
 ROLE_LEAD = ROLE_ADMIN | {"SR委員長"}
 ROLE_GROUP = {"統括委員会", "作成グループ"}  # 推奨作成(EtD・投票)
-GROUPS = ["統括委員会", "事務局", "SR委員長", "作成グループ", "SR委員", "総説執筆者", "外部評価委員"]
+GROUPS = ["統括委員会", "SR委員長", "作成グループ", "SR委員", "総説執筆者", "外部評価委員"]   # 選べる役割。「事務局」は、人の役割ではない(統括委員長が操作する Claude Code)。以前に付けた利用者のために、権限の判定(ROLE_ADMIN)には残す
 FIXED_P = "がん化学療法を受ける患者"; FIXED_C = "無治療"   # 統括委員長の決定: P と C は全 CQ で同じ。I は CQ の介入。O は CIPN
 
 
@@ -120,7 +120,7 @@ def caller(event):
 
 def require(user, roles):
     if not (set(user["groups"]) & roles):
-        raise Forbidden("この操作は、" + "・".join(sorted(roles)) + " に限ります")
+        raise Forbidden("この操作は、" + "・".join(sorted(set(roles) - {"事務局"})) + " に限ります")
 
 
 # ---------- DynamoDB ----------
@@ -317,7 +317,7 @@ def dashboard(user):
     for s in soron:
         if s.get("status") == "査読中" and (g & ROLE_ADMIN or is_author(s)):
             approvals.append({"kind": "総論の査読・完了", "target": f"総論{s['label']} {s['title']}", "record": "状態 査読中。" + (f"原稿 {s['file']}" if s.get("file") else "原稿の記録なし"),
-                              "approver": "統括委員会(査読コメントは統括委員会・事務局)", "can": bool(g & ROLE_ADMIN), "page": "soron", "q": {}})
+                              "approver": "統括委員会", "can": bool(g & ROLE_ADMIN), "page": "soron", "q": {}})
     return {"user": user, "my_work": my_work, "cq": out_cq, "my_cq": [{"id": c["id"], "title": c["title"], "progress": c["progress"]} for c in out_cq if c["mine"]],
             "my_votes": my_votes, "my_f45_todo": todo[:50], "my_f45_todo_count": len(todo), "approvals": approvals[:200], "approvals_count": len(approvals),
             "my_soron": [{"key": s["key"], "label": s["label"], "title": s["title"], "status": s["status"]} for s in my_soron],
@@ -409,7 +409,7 @@ def route(method, parts, body, user):
     if head == "access":
         return access(method, parts, body, user)
     if head == "vote":
-        if not (g & (ROLE_GROUP | ROLE_ADMIN)): raise Forbidden("推奨の投票は、統括委員会・作成グループ(事務局は、運営)に限ります")
+        if not (g & (ROLE_GROUP | ROLE_ADMIN)): raise Forbidden("推奨の投票は、統括委員会・作成グループに限ります")
         return vote(method, parts, body, user)
     if head == "update":
         return update(method, parts, body, user)
@@ -517,7 +517,7 @@ def grant(email, roles):
 def access(method, parts, body, user):
     # GET  /access/me                 自分の申請の状態
     # POST /access/request            申請(氏名・所属)。承認の前は、これだけが使える
-    # GET  /access                    申請の一覧(統括委員会・事務局)
+    # GET  /access                    申請の一覧(統括委員会)
     # POST /access/<email>/approve    承認(役割を付ける)  / POST /access/<email>/reject  却下
     me = user["email"]; sub = parts[1] if len(parts) > 1 else ""
     if method == "GET" and sub == "me": return resp(200, {"email": me, "groups": user["groups"], "request": get("ACCESS", me)})
@@ -582,10 +582,10 @@ def vote_tally(r):
 
 def vote(method, parts, body, user):
     # GET  /vote/<cq>                 状態(推奨文案、ラウンド、自分の投票の可否と済み)。ラウンドの終了後の集計
-    # PUT  /vote/<cq>/exclusions      投票除外(COI)の登録(統括委員会・事務局)
-    # POST /vote/<cq>/open            ラウンドの開始(統括委員会・事務局)
+    # PUT  /vote/<cq>/exclusions      投票除外(COI)の登録(統括委員会)
+    # POST /vote/<cq>/open            ラウンドの開始(統括委員会)
     # POST /vote/<cq>/cast            投票(投票者本人。1回だけ。変更できない)
-    # POST /vote/<cq>/close           ラウンドの終了と集計(統括委員会・事務局)
+    # POST /vote/<cq>/close           ラウンドの終了と集計(統括委員会)
     if len(parts) < 2: return resp(400, {"error": "CQ が必要です"})
     cqid = parts[1]; c = get("CQ", cqid)
     if not c: return resp(404, {"error": "ありません"})
@@ -756,7 +756,7 @@ def papers(method, parts, body, user):
         if not p or not p.get("s3_key"): return resp(404, {"error": "PDFが未登録です"})
         url = s3().generate_presigned_url("get_object", Params={"Bucket": BUCKET, "Key": p["s3_key"], "ResponseContentType": "application/pdf", "ResponseContentDisposition": "inline"}, ExpiresIn=900)
         audit(user, "PDFの閲覧", f"{cqid} / PMID {pmid}"); return resp(200, {"url": url})
-    if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("この CQ の担当委員、SR委員長、統括委員会、事務局に限ります")
+    if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("この CQ の担当委員、SR委員長、統括委員会に限ります")
     if method == "POST" and sub == "upload-url":
         key = f"papers/{cqid}/{pmid}.pdf"
         if not p:
@@ -970,8 +970,10 @@ def etd(method, parts, body, user):
         e = get("ETD", cqid) or {"cq": cqid, "rec_draft": "", "strength": "", "certainty": "", "scope_note": "", "considerations": {k: {"text": "", "evidence": []} for k, _ in ETD_CONSIDERATIONS}, "vote": {}, "status": "下書き"}
         sr = {r["outcome"]: r for r in query("SR8", f"{cqid}#")}
         return resp(200, {"etd": e, "gl2023": get("GL2023", cqid), "sr8": sr, "considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT})
+    # 推奨文案と解説の下書きは、その CQ の担当の委員(企画書の「執筆担当」。SR・解説執筆)、作成グループ、統括委員会、SR委員長が書く。確定は、統括委員会
+    writer = is_assignee(user, c) or bool(set(user["groups"]) & (ROLE_GROUP | ROLE_LEAD))
     if method == "POST" and parts[2:3] == ["draft"]:
-        require(user, ROLE_GROUP | ROLE_LEAD)
+        if not writer: raise Forbidden("この CQ の担当の委員、作成グループ、統括委員会、SR委員長に限ります")
         if not query("SR8", f"{cqid}#"): return resp(409, {"error": "SR-8 が未記入です。SR-8 の記入後に下書きを作ります"})
         e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}, "status": "下書き"}
         e["ai_draft"] = {"status": "作成中", "requested_by": user["name"], "at": now()}; put("ETD", cqid, e)
@@ -980,7 +982,7 @@ def etd(method, parts, body, user):
         else: run_draft_etd(ev)
         audit(user, "EtD下書きを依頼", cqid); return resp(202, {"status": "作成中"})
     if method == "PUT":
-        require(user, ROLE_GROUP | ROLE_LEAD)
+        if not writer: raise Forbidden("この CQ の担当の委員、作成グループ、統括委員会、SR委員長に限ります")
         e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}}
         if e.get("status") == "確定" and body.get("status") != "下書き": require(user, {"統括委員会"})
         for k in ("rec_draft", "scope_note", "narrative"):
@@ -998,7 +1000,7 @@ def etd(method, parts, body, user):
 
 
 def gl2023(method, parts, body, user):
-    """2023年版の記述(build_etd.py の etd_2023.json)。統括委員会・事務局が取り込む。CQ ごとに、推奨文・強さ・確実性・解説・投票を置く"""
+    """2023年版の記述(build_etd.py の etd_2023.json)。統括委員会が取り込む。CQ ごとに、推奨文・強さ・確実性・解説・投票を置く"""
     if method == "GET":
         return resp(200, sorted(query("GL2023"), key=lambda g: g["sk"])) if len(parts) < 2 else resp(200, get("GL2023", parts[1]) or {})
     if method == "POST":
@@ -1025,7 +1027,7 @@ def gl2023(method, parts, body, user):
 
 
 def gl2023_soron(method, parts, body, user):
-    """2023年版の総論の本文(段落ID付き)。統括委員会・事務局が取り込む(scripts/import_soron2023.py)。docx の置き場(署名付きURL)も返す"""
+    """2023年版の総論の本文(段落ID付き)。統括委員会が取り込む(scripts/import_soron2023.py)。docx の置き場(署名付きURL)も返す"""
     if method == "GET":
         return resp(200, sorted(query("GL2023S"), key=lambda g: g["sk"]))
     if method == "POST":
@@ -1199,7 +1201,7 @@ def soron(method, parts, body, user):
     sub = parts[2] if len(parts) > 2 else ""
     own = bool(user["name"]) and any(user["name"].startswith(a) for a in re.split("[・]", s.get("author", "")) if a)
     admin = bool(set(user["groups"]) & ROLE_ADMIN)
-    if not (own or admin): raise Forbidden("この総論の執筆者、統括委員会、事務局に限ります")
+    if not (own or admin): raise Forbidden("この総論の執筆者、統括委員会に限ります")
     if method == "GET" and sub == "gl2023":
         g = get("GL2023S", s["key"])
         if not g: return resp(200, {})
@@ -1337,7 +1339,7 @@ def docs(method, parts, body, user):
     # GET  /docs               自分の役割で閲覧できる手順書の一覧(取得用の署名付きURL)
     # GET  /docs/view?name=    文書を、画面に表示する構造で返す
     # PUT  /docs/links         Google Drive 上の URL を登録する(scripts/sync_drive.py)
-    # POST /docs/upload-url    統括委員会・事務局が手順書を置く(scripts/upload_docs.py)
+    # POST /docs/upload-url    統括委員会が手順書を置く(scripts/upload_docs.py)
     g = set(user["groups"])
     if method == "POST" and parts[1:2] == ["upload-url"]:
         require(user, ROLE_ADMIN)
@@ -1481,9 +1483,9 @@ def import_candidates(user, cqid, src, items, search_id="", direct=False, why=""
 
 def search(method, parts, body, user):
     # GET /search/<cq>            検索の記録の一覧
-    # POST /search/<cq>           追加(担当委員、SR委員長、統括委員会、事務局)
+    # POST /search/<cq>           追加(担当委員、SR委員長、統括委員会)
     # PUT /search/<cq>/<id>       修正(変更は作成経過の記録に残る)
-    # DELETE /search/<cq>/<id>    削除(SR委員長、統括委員会、事務局)
+    # DELETE /search/<cq>/<id>    削除(SR委員長、統括委員会)
     if len(parts) < 2: return resp(400, {"error": "CQ が必要です"})
     cqid = parts[1]; c = get("CQ", cqid)
     if not c: return resp(404, {"error": "ありません"})
@@ -1496,7 +1498,7 @@ def search(method, parts, body, user):
             put("SEARCHREF", cqid, {"cq": cqid, **ref}); audit(user, "検索の参考資料の登録", cqid, f"検索式の案 {len(ref['formula'])}件、2023年版の検索過程 {len(ref['prior'])}件"); return resp(200, {"ok": True})
     if parts[2:3] == ["run"]:
         # GET  /search/<cq>/run   検索の実行の状態
-        # POST /search/<cq>/run   決定済みの式・期間で PubMed を検索し、検索の記録と、スクリーニングの対象(題名・抄録つき)を登録する(統括委員会・事務局)
+        # POST /search/<cq>/run   決定済みの式・期間で PubMed を検索し、検索の記録と、スクリーニングの対象(題名・抄録つき)を登録する(統括委員会)
         if method == "GET": return resp(200, get("SEARCHRUN", cqid) or {})
         require(user, ROLE_ADMIN)
         if not search_todo(cqid): return resp(409, {"error": "実行する検索がありません(実行済み、または式が未確認)"})
@@ -1507,7 +1509,7 @@ def search(method, parts, body, user):
         return resp(200, get("SEARCHRUN", cqid))
     if method == "GET":
         return resp(200, sorted(query("SEARCH", f"{cqid}#"), key=lambda r: (r.get("date", ""), r["sk"])))
-    if not can_edit_cq(user, c): raise Forbidden("この CQ の担当委員、SR委員長、統括委員会、事務局に限ります")
+    if not can_edit_cq(user, c): raise Forbidden("この CQ の担当委員、SR委員長、統括委員会に限ります")
     if method == "DELETE" and len(parts) > 2:
         require(user, ROLE_LEAD)
         r = get("SEARCH", f"{cqid}#{parts[2]}")
@@ -1649,7 +1651,7 @@ def screening(method, parts, body, user):
         return resp(200, {"cq": cqid, "can_edit": mine or lead, "reviewer": mine, "pair": pair_status(c, cands, recs), "candidates": [cand_row(cd, recs.get(cd["pmid"], []), name, mine, lead) for cd in cands], "flow": f, "reasons": SCREEN_REASONS, "reasons_s2_only": S2_ONLY_REASONS, "sources": SCREEN_SOURCES})
     if method == "GET" and parts[3:4] == ["abstract"]:
         a = get("ABS", f"{cqid}#{re.sub(r'[^0-9]', '', sub)}"); return resp(200, {"abstract": (a or {}).get("abstract", "")})
-    if not (mine or lead): raise Forbidden("この CQ の担当委員、SR委員長、統括委員会、事務局に限ります")
+    if not (mine or lead): raise Forbidden("この CQ の担当委員、SR委員長、統括委員会に限ります")
     if method == "POST" and sub == "candidates":
         src = str(body.get("source", "")); direct = bool(body.get("direct")); why = str(body.get("why", "")).strip()
         if src not in SCREEN_SOURCES: return resp(400, {"error": "出典は " + " / ".join(SCREEN_SOURCES)})

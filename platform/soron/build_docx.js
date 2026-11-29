@@ -108,7 +108,7 @@ async function main() {
       para("ご不明の点は、統括委員長(華井)までお問い合わせください。ご多用のところ恐れ入りますが、よろしくお願い申し上げます。", { indent: { firstLine: 210 }, spacing: { before: 80, after: 160 } }),
       memoTable(),
       head("2. 2023年版の全文(原文のまま)", HeadingLevel.HEADING_1, 26),
-      new Paragraph({ children: [run(`事務局からの注記: 段落 ${c.paragraphs}、文献 ${c.refs}、表・図 ${c.figs}。文字は刊行版 PDF から取り出し、別の方法で取り出した文字と照合しております(2023年版の章 ${u.letter2023}: ${v.pdf_chars} 字のうち、欠落 ${v.missing} 字)。` +
+      new Paragraph({ children: [run(`注記(2023年版の全文の収載について): 段落 ${c.paragraphs}、文献 ${c.refs}、表・図 ${c.figs}。文字は刊行版 PDF から取り出し、別の方法で取り出した文字と照合しております(2023年版の章 ${u.letter2023}: ${v.pdf_chars} 字のうち、欠落 ${v.missing} 字)。` +
         "和文と英数字の間の空白(組版上のアキ)は入れておりません。英数字に接する「—」は「-」としております。文献番号は上付きにしております。" +
         (c.tables ? `表 ${c.tables} 件は、紙面の画像に加えて、編集できる表をお付けしております(紙面の文字との差 ${c.table_diff} 字)。` : "") +
         (u.corrections.length ? u.corrections.map((x) => `${x.where} は、PDF の文字情報に欠損があるため、紙面の画像から読み取った文字を入れております。お手数ですが、刊行版でご確認ください。`).join("") : ""), { size: 16, font: GO })],
