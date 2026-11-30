@@ -5,6 +5,7 @@
  2. 作業フォルダ(CQ名)がすべて企画書のSR項目・FRQ項目に対応する(企画書にない項目が無い)
  3. 生成物(scope / procedures / review / core / README)に、企画書にない介入名・旧体制の氏名が現れない
  4. Scope改訂案に、企画書のSR項目・FRQ項目の名称がすべて載っている
+ 5. 委員に渡す文書(手順書、用語の定義、総論の依頼書)の全ての文に、根拠の記載があり、根拠の引用文が、出典の本文と一致する(claim_audit.py。結果は out/根拠対応表.html)
 隔離フォルダ(_企画書外_保留)、governance、総論の元原稿(soron)は検査しない。"""
 import hashlib, json, os, re, sys, zipfile, glob
 
@@ -71,6 +72,13 @@ if os.path.exists(sc):
         if key not in t: errs.append(f"Scope改訂案に企画書の項目がありません: {it['名称']}")
     if P["タイトル"] not in t: errs.append("Scope改訂案のタイトルが「" + P["タイトル"] + "」になっていません")
 
+# 5 委員に渡す文書の全ての文に、根拠の記載があり、引用文が出典の本文と一致する(claim_audit.py)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import claim_audit  # noqa: E402
+_rows, _aerrs = claim_audit.audit(); claim_audit.report(_rows, _aerrs, os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "根拠対応表.html"))
+errs += ["根拠の照合: " + e for e in _aerrs]
+
 if errs:
     print("【企画書からの逸脱を検出】"); [print(" -", e) for e in errs]; sys.exit(1)
 print("OK: 企画書(Ver1.2 2026-10-26)からの逸脱はありません")
+print(f"OK: 委員に渡す文書の全ての文({len(_rows)}件)に根拠の記載があり、引用文は出典と一致します(照合できない根拠 {sum(1 for _, _, r in _rows for st, _, _ in r if st == '照合できない')}件は、根拠対応表に一覧)")
