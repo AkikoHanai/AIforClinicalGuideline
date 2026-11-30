@@ -19,13 +19,27 @@ def hits(terms, text):
 
 
 def screen(cqid, title, abstract, rules=RULES):
-    """戻り値: {"decision": 採用候補 / 保留 / 除外 / "", "reason": 除外理由, "matched": 当たった語}。D がない CQ は、判定しない(decision が空)。"""
-    d_terms = (rules.get("D") or {}).get(cqid)
-    if not d_terms: return {"decision": "", "reason": "", "matched": {}}
-    def ev(text):
-        m = {g: hits(rules[g], text) for g in ("A", "B", "C")}; m["D"] = hits(d_terms, text)
-        return m, bool(m["A"] or (m["B"] and m["C"])), bool(m["D"])
-    m, cipn, itv = ev(f"{title} {abstract}")
-    if cipn and itv: return {"decision": "採用候補", "reason": "", "matched": m}
-    if not str(abstract or "").strip(): return {"decision": "保留", "reason": "", "matched": m}
-    return {"decision": "除外", "reason": "CIPNに関する研究でない" if not cipn else "本CQの介入を評価していない", "matched": m}
+    """抄録の段階の印。戻り値: {"decision": 採用候補 / 判定なし, "reason": "", "matched": 当たった語}。
+    論理式 (A OR (B AND C)) AND D に当たる文献を「採用候補」とする。当たらない文献を、除外しない(語がないことだけを根拠に除外しない。統括委員長の指示 2026-11-30)。"""
+    d_terms = (rules.get("D") or {}).get(cqid) or []
+    text = f"{title} {abstract}"; m = {g: hits(rules[g], text) for g in ("A", "B", "C")}; m["D"] = hits(d_terms, text)
+    ok = bool((m["A"] or (m["B"] and m["C"])) and m["D"])
+    return {"decision": "採用候補" if ok else "判定なし", "reason": "", "matched": m}
+
+
+TITLE = RULES["題名スクリーニング"]
+
+
+def title_terms(title, rule=TITLE):
+    """題名にある、採用する語と除外する語(委員への表示と、AI への入力に使う。語だけでは、採否を決めない)。"""
+    return {"採用する語": hits(rule["採用する語"], title), "除外する語": hits(rule["除外する語"], title)}
+
+
+def check_title_result(title, r, rule=TITLE):
+    """AI の題名スクリーニングの結果 1件を検める。除外は、除外基準の番号(1〜)と、題名にその文字のままある根拠の語句がある場合に限る。それ以外は、抄録スクリーニングの対象。"""
+    try: n = int(r.get("criterion") or 0)
+    except (TypeError, ValueError): n = 0
+    basis = str(r.get("basis") or "").strip()
+    if r.get("decision") == "除外" and 1 <= n <= len(rule["除外基準"]) and len(basis) >= 3 and _norm(basis) in _norm(title):
+        return {"decision": "除外", "criterion": n, "reason": rule["除外基準"][n - 1], "basis": basis[:200]}
+    return {"decision": "抄録へ", "criterion": 0, "reason": "", "basis": ""}

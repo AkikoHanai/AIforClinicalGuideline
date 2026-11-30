@@ -92,7 +92,7 @@ def import_all(tok, folder, searcher, batch=200):
     return done
 
 
-def run_in_portal(tok, wait=600, sleep=None):
+def run_in_portal(tok, wait=1200, sleep=None):
     """ポータル(AWS)の側で、検索計画の検索(確認済みの式で、記録のないもの)を実行し、文献を登録する。続けて、AI の一次スクリーニング(題名・抄録の規則)を、現在の規則で付け直す。
     setup_portal.sh から呼ぶ(人は、検索も登録もしない)。戻り値: 失敗の一覧"""
     import time
@@ -109,11 +109,20 @@ def run_in_portal(tok, wait=600, sleep=None):
         r = tok.call("GET", f"/search/{c['id']}/run") or {}
         if r.get("status") != "完了": bad.append(f"{c['title']}: {r.get('status', '')} {r.get('error', '')}".strip())
         for x in r.get("results") or []: print(f"  {c['title']}: 検索 {x.get('hits')}件 → 登録 {x.get('added')}件、重複 {x.get('duplicates')}件" + (f"。{x['error']}" if x.get("error") else ""))
-    ai = tok.call("POST", "/admin/ai-screen", {})
-    if not isinstance(ai, dict) or "error" in ai: bad.append(f"AI の一次スクリーニング: {ai}")
-    else:
-        for cq, n in ai.items(): print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {n['採用候補']}件、保留 {n['保留']}件、除外 {n['除外']}件")
-        if not ai: print("  AI の一次スクリーニング: 対象の文献がありません")
+    ai = tok.call("POST", "/admin/ai-screen", {})   # 論理式の印を付け直し、題名スクリーニング(AI)がまだの文献があれば、始める
+    if not isinstance(ai, dict) or "error" in ai: bad.append(f"AI の一次スクリーニング: {ai}"); return bad
+    t = 0
+    while t < wait:   # 題名スクリーニング(AI)は、ポータルの側で、項目ごとに進む
+        st = tok.call("GET", "/admin/ai-screen") or {}
+        left = [v for v in st.values() if v.get("status") == "実行中"]
+        if not left: break
+        print(f"  AI の題名スクリーニングを実行中: 残り {sum(v.get('left', 0) for v in left)} 件"); sleep(15); t += 15
+    st = tok.call("GET", "/admin/ai-screen") or {}
+    for cq, n in ai.items():
+        v = st.get(cq) or n
+        print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、題名から除外 {v['除外']}件")
+        if (st.get(cq) or {}).get("status") in ("失敗", "実行中"): bad.append(f"AI の題名スクリーニング {n['title']}: {st[cq]['status']} {st[cq].get('error', '')}(残り {st[cq].get('left', 0)}件)".strip())
+    if not ai: print("  AI の一次スクリーニング: 対象の文献がありません")
     return bad
 
 

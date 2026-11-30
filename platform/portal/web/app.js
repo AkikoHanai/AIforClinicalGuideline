@@ -382,8 +382,8 @@
       const FIL = { all: ["すべて", () => true], my1: ["一次 未判定", (p) => !p.direct && !myDec(p, "s1")], my2: ["二次 未判定", (p) => s2ok(p) && !myDec(p, "s2")],
         conflict: ["不一致", (p) => p.s1.state === "不一致" || p.s2.state === "不一致"], s2: ["二次の対象", (p) => p.direct || ["採用", "保留"].includes(p.s1.decision)],
         inc: ["採用", (p) => p.s2.decision === "採用"], exc: ["除外", (p) => p.s1.decision === "除外" || p.s2.decision === "除外"],
-        aiIn: ["AI 採用候補", (p) => p.ai?.decision === "採用候補"], aiHold: ["AI 保留", (p) => p.ai?.decision === "保留"], aiEx: ["AI 除外", (p) => p.ai?.decision === "除外"] };
-      const aiN = (f.ai?.["採用候補"] || 0) + (f.ai?.["保留"] || 0) + (f.ai?.["除外"] || 0);   // AI の一次スクリーニング(下書き)がある文献の数
+        aiIn: ["AI 採用候補", (p) => p.ai?.decision === "採用候補"], aiHold: ["AI 判定なし", (p) => p.ai?.decision === "判定なし"], aiEx: ["AI 除外", (p) => p.ai?.decision === "除外"] };
+      const aiN = (f.ai?.["採用候補"] || 0) + (f.ai?.["判定なし"] || 0) + (f.ai?.["除外"] || 0);   // AI の一次スクリーニング(下書き)がある文献の数
       const aiTodo = () => P.filter((p) => p.ai?.decision === "除外" && !p.direct && !myDec(p, "s1")).length;
       let show = FIL[q.show] ? q.show : "all", page = 0; const PER = 50;   // 絞り込みと頁送りは、画面の中で行う(文献を読み直さない)
       const box = (t, n, sub, cls) => `<div class="fbox ${cls || ""}"><b>${esc(t)}</b>: ${n} 件${sub ? `<br>${sub}` : ""}</div>`;
@@ -391,7 +391,7 @@
       const flowHtml = `<div class="flow">
         ${box("データベース検索で得た文献", f.db_hits, Object.entries(f.by_db).map(([k, v]) => `${esc(k)} ${v} 件`).join("、") || "検索の記録なし")}<div></div>${box("その他の情報源から加えた文献", f.cand_other)}
         <div class="farrow">↓</div><div></div><div class="farrow">↓</div>
-        ${box("スクリーニングの対象として登録した文献", f.cands, `データベース検索 ${f.cand_db} 件、その他の情報源 ${f.cand_other} 件。重複のため除いた文献 ${f.duplicates} 件` + (aiN ? `<br>AI の一次スクリーニング(題名・抄録。下書き): 採用候補 ${f.ai["採用候補"]} 件、保留 ${f.ai["保留"]} 件、除外 ${f.ai["除外"]} 件` : ""), "fwide")}
+        ${box("スクリーニングの対象として登録した文献", f.cands, `データベース検索 ${f.cand_db} 件、その他の情報源 ${f.cand_other} 件。重複のため除いた文献 ${f.duplicates} 件` + (aiN ? `<br>AI の一次スクリーニング(下書き): 採用候補 ${f.ai["採用候補"]} 件、判定なし ${f.ai["判定なし"]} 件、題名から除外 ${f.ai["除外"]} 件` : ""), "fwide")}
         <div class="farrow">↓</div><div></div><div></div>
         ${box("一次スクリーニング(題名・抄録)の対象", f.s1_target, `採用 ${f.s1_include} 件、保留 ${f.s1_hold} 件、結果なし ${f.s1_open} 件(うち不一致 ${f.s1_conflict} 件)`)}<div class="farrow">→</div>${box("一次で除外した文献", f.s1_exclude)}
         <div class="farrow">↓</div><div></div><div></div>
@@ -406,13 +406,13 @@
           ${st === "s2" && d.reviewer ? `<div>全文: ${sel(["未入手", "入手済", "読了"], p.mine.ft || "未入手", "data-ft")}</div>` : ""}<div>結果: ${result(p, st)}${st === "s2" && p.s2.decision === "採用" ? ` <a href="#papers?cq=${esc(cqid)}">「論文」に登録する</a>` : ""}</div>${others(p, st) ? `<div class="small">${others(p, st)}</div>` : ""}
           ${d.can_edit && (p[st].state === "不一致" || p[st].decision) && p[st].n >= 2 ? `<button class="${p[st].state === "不一致" ? "approve" : "link"}" data-final="${st}">${p[st].state === "不一致" ? "協議の結論を記録する" : "結果を修正する(協議の結論)"}</button>` : ""}</td>`; };
       const rowHtml = (p) => `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a></td>
-            <td class="w">${esc(p.title || "(題名なし)")}<div class="small">${esc([p.authors, p.journal, p.year].filter(Boolean).join(". "))}</div><div class="small">出典: ${esc(p.source)}${p.added_why ? `(${esc(p.added_why)})` : ""}</div>${p.ai?.decision ? `<div class="small">AI の一次スクリーニング: ${esc(p.ai.decision)}${p.ai.reason ? `(${esc(p.ai.reason)})` : ""}</div>` : ""}${p.has_abstract ? `<details data-abs><summary>抄録</summary><div class="abs">読み込み中…</div></details>` : ""}
+            <td class="w">${esc(p.title || "(題名なし)")}<div class="small">${esc([p.authors, p.journal, p.year].filter(Boolean).join(". "))}</div><div class="small">出典: ${esc(p.source)}${p.added_why ? `(${esc(p.added_why)})` : ""}</div>${p.ai?.decision ? `<div class="small">AI の一次スクリーニング: ${esc(p.ai.decision)}${p.ai.reason ? `(題名から。${esc(p.ai.reason)}。根拠の語句: ${esc(p.ai.basis || "")})` : ""}</div>` : ""}${p.has_abstract ? `<details data-abs><summary>抄録</summary><div class="abs">読み込み中…</div></details>` : ""}
               ${(p.mine.history || []).length ? `<details><summary>変更の履歴 ${p.mine.history.length} 件</summary>${p.mine.history.map((h) => `${esc(h.at.slice(0, 16).replace("T", " "))} ${esc(h.field)}: ${esc(h.from)} → ${esc(h.to)} ${esc(h.reason)}`).join("<br>")}</details>` : ""}
               ${d.reviewer ? `<div><input data-note size="30" placeholder="備考" value="${esc(p.mine.note || "")}"></div>` : ""}</td>
             ${cell(p, "s1")}${cell(p, "s2")}</tr>`;
       const cnt = (k) => P.filter(FIL[k][1]).length; const jump = (k, t) => `<a href="#" data-show="${k}">${t} ${cnt(k)} 件</a>`;
       const drawSteps = () => { $("#scrSteps").innerHTML = `<ol class="steps">
-          ${aiN ? `<li>AI の一次スクリーニング(題名・抄録。下書き)を確認する: ${jump("aiIn", "AI 採用候補")}、${jump("aiHold", "AI 保留")}、${jump("aiEx", "AI 除外")}</li>` : ""}
+          ${aiN ? `<li>AI の一次スクリーニング(下書き)を確認する: ${jump("aiIn", "AI 採用候補")}、${jump("aiHold", "AI 判定なし")}、${jump("aiEx", "AI 除外")}</li>` : ""}
           <li>一次(題名・抄録)を判定する: ${d.reviewer ? jump("my1", "未判定") : jump("all", "対象")}</li>
           <li>二次(全文)を判定する: ${d.reviewer ? jump("my2", "未判定") : jump("s2", "対象")}</li>
           <li>不一致の文献を 2名で協議し、結論を記録する: ${jump("conflict", "不一致")}</li>

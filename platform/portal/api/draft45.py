@@ -183,3 +183,39 @@ def normalize_sr8(out, cert):
     r["strata"] = str(out.get("strata") or "")[:1000]; r["effect_summary"] = str(out.get("effect_summary") or "")[:1000]
     r["reasons"] = {k: str((out.get("reasons") or {}).get(k) or "")[:600] for k in ("rob", "inconsistency", "imprecision", "indirectness", "publication_bias", "upgrade", "certainty")}
     return r
+
+
+# ---------- 題名スクリーニング(統括委員長の指示 2026-11-30 の規則。結果は下書きで、判定は委員が記録する) ----------
+TITLE_SYSTEM = "あなたは、診療ガイドラインのシステマティックレビューで、文献の題名によるスクリーニングの下書きを作る。与えられた規則だけに従う。JSON だけを返す。"
+TITLE_PROMPT = """対象の CQ・FRQ の介入: {cq_title}(がん薬物療法に伴う末梢神経障害(CIPN)の予防または治療)
+
+題名スクリーニングの規則:
+採用する語: {inc}
+採用基準: {inc_rule}
+除外する語: {exc}
+除外基準:
+{exc_rules}
+選別規則: {policy}
+
+次の各文献の題名について、判定してください。
+- 除外は、題名だけから、除外基準のどれか 1つに当たることが明確な場合に限る。
+- 採用する語がないこと、除外する語があることだけを理由に、除外しない。
+- 適格性が不明な場合、迷う場合は、「抄録へ」とする。
+- 除外のときは、除外基準の番号(criterion)と、題名の中の根拠の語句(basis。題名にある文字のまま)を返す。
+
+文献(PMID、題名、題名にある採用する語・除外する語):
+{items}
+
+次の形式の JSON だけを返す: {{"results": [{{"pmid": "...", "decision": "除外" または "抄録へ", "criterion": 0〜{n}, "basis": "..."}}]}}"""
+
+
+def screen_titles(cq_title, rule, items, model_id=None):
+    """items: [{{"pmid", "title", "terms"}}] → {{pmid: {{"decision", "criterion", "basis"}}}}。検めは title_filter.check_title_result で行う。"""
+    lines = "\n".join(f"{it['pmid']} | {it['title']} | 採用する語: {', '.join(it['terms']['採用する語']) or 'なし'} / 除外する語: {', '.join(it['terms']['除外する語']) or 'なし'}" for it in items)
+    prompt = TITLE_PROMPT.format(cq_title=cq_title, inc=", ".join(rule["採用する語"]), inc_rule=rule["採用基準"], exc=", ".join(rule["除外する語"]),
+                                 exc_rules="\n".join(f"{i + 1}. {t}" for i, t in enumerate(rule["除外基準"])), policy=rule["選別規則"], items=lines, n=len(rule["除外基準"]))
+    client = boto3.client("bedrock-runtime")
+    resp = client.converse(modelId=model_id or MODEL_ID, system=[{"text": TITLE_SYSTEM}], messages=[{"role": "user", "content": [{"text": prompt}]}], inferenceConfig={"maxTokens": 4000, "temperature": 0})
+    text = resp["output"]["message"]["content"][0]["text"]; m = re.search(r"\{.*\}", text, re.S)
+    out = json.loads(m.group(0) if m else text)
+    return {str(r.get("pmid")): r for r in out.get("results", []) if isinstance(r, dict)}

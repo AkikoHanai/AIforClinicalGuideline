@@ -338,6 +338,8 @@ def handler(event, context=None):
         return run_draft_etd(event)
     if event.get("task") == "run_search":
         return run_search(event)
+    if event.get("task") == "title_screen":
+        return run_title_screen(event)
     if event.get("task") == "draft_sr8":
         return run_draft_sr8(event)
     method = (event.get("requestContext") or {}).get("http", {}).get("method") or event.get("httpMethod", "GET")
@@ -385,8 +387,8 @@ def route(method, parts, body, user):
         return resp(200, dashboard(user))
     if head == "admin" and parts[1:2] == ["seed"] and method == "POST":
         require(user, ROLE_ADMIN); return resp(200, seed(user))
-    if head == "admin" and parts[1:2] == ["ai-screen"] and method == "POST":
-        require(user, ROLE_ADMIN); return resp(200, ai_screen_all(user))
+    if head == "admin" and parts[1:2] == ["ai-screen"]:
+        require(user, ROLE_ADMIN); return resp(200, ai_screen_all(user) if method == "POST" else ai_screen_status())
     if head == "phase":
         if method == "PUT":
             require(user, ROLE_ADMIN)
@@ -1398,7 +1400,8 @@ def docs(method, parts, body, user):
 
 # ---------- 検索の記録、スクリーニング(2名独立の可否)、文献選択の流れ図 ----------
 SCREEN_REASONS = ["18歳未満が対象", "がん患者でない", "英語でない", "国内で施行できない方法・薬物", "研究デザインが対象外(総説・症例報告など)", "CIPNに関する研究でない", "本CQの介入を評価していない",
-                  "予防・治療の目的が本CQと異なる", "対象の化学療法が本CQと異なる", "重複", "計画書のみ", "副次解析", "主要評価が本CQのアウトカムでない", "全文が入手できない", "その他(備考に記載)"]  # 前回Scopeの選択基準に対応
+                  "予防・治療の目的が本CQと異なる", "対象の化学療法が本CQと異なる", "重複", "計画書のみ", "副次解析", "主要評価が本CQのアウトカムでない", "全文が入手できない", "その他(備考に記載)"]
+SCREEN_REASONS += [r_ for r_ in __import__("title_filter").TITLE["除外基準"] if r_ not in SCREEN_REASONS]   # 題名スクリーニングの除外基準(統括委員長の指示 2026-11-30)  # 前回Scopeの選択基準に対応
 S2_ONLY_REASONS = ["主要評価が本CQのアウトカムでない", "副次解析", "全文が入手できない"]   # 全文を読んで決める理由。一次(題名・抄録)では使わない(Minds 第4章: 一次ではアウトカムを考慮せず、抄録で判断できないものは残す)
 SCREEN_SOURCES = ["検索(PubMed)", "更新検索", "既存ガイドラインの引用文献", "ハンドサーチ", "作成委員のサーベイランス", "その他"]
 DB_SOURCES = {"検索(PubMed)", "更新検索"}  # データベース検索。他は「その他の情報源」
@@ -1475,26 +1478,84 @@ def run_search(ev):
     return {"ok": True}
 
 
-def ai_screen(cqid, m):
-    """AI の一次スクリーニング(題名と抄録に、title_filter.json の規則を当てる)。下書きであり、判定の記録ではない。規則の対象でない CQ(D がない)は、空。"""
+def ai_screen(cqid, m, ai_title=None):
+    """AI の一次スクリーニングの結果(下書き)。題名スクリーニングで除外(題名から適格基準外が明確)なら「除外」。それ以外は、題名と抄録が論理式に当たれば「採用候補」、当たらなければ「判定なし」。
+    語がないことだけを根拠に、除外しない(統括委員長の指示 2026-11-30)。判定の記録は、委員が行う。"""
     import title_filter
+    if (ai_title or {}).get("decision") == "除外":
+        return {"decision": "除外", "reason": ai_title.get("reason", ""), "stage": "題名", "basis": ai_title.get("basis", ""), "matched": {}}
     r = title_filter.screen(cqid, m.get("title", ""), m.get("abstract", ""))
-    return {"decision": r["decision"], "reason": r["reason"], "matched": {g: v for g, v in r["matched"].items() if v}} if r["decision"] else {}
+    return {"decision": r["decision"], "reason": "", "stage": "抄録" if r["decision"] == "採用候補" else "", "basis": "", "matched": {g: v for g, v in r["matched"].items() if v}}
+
+
+TITLE_BATCH = 40   # 1回の AI の呼び出しで判定する題名の数
+
+
+def title_todo(cqid):
+    return [c for c in query("CAND", f"{cqid}#") if c.get("source") in DB_SOURCES and c.get("title") and not c.get("ai_title")]
+
+
+def run_title_screen(ev):
+    """題名スクリーニング(AI)。まだ判定していない題名を、TITLE_BATCH 件ずつ判定し、結果を文献に付ける。残りがあれば、自分自身を呼んで続ける。"""
+    import draft45, title_filter
+    cqid = ev["cq"]; user = ev.get("user") or {"name": "system", "email": ""}; c = get("CQ", cqid); st = get("AISCR", cqid) or {}
+    try:
+        while True:
+            todo = title_todo(cqid); batch = todo[:TITLE_BATCH]
+            if not batch: break
+            absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}
+            out = draft45.screen_titles(c["title"], title_filter.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "terms": title_filter.title_terms(cd["title"])} for cd in batch])
+            for cd in batch:
+                t = {**title_filter.check_title_result(cd["title"], out.get(cd["pmid"]) or {}), "model": draft45.MODEL_ID, "at": now()}
+                table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_title = :t, ai_s1 = :a",
+                                    ExpressionAttributeValues={":t": t, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": absd.get(cd["pmid"], "")}, t)})
+            st = put("AISCR", cqid, {"cq": cqid, "status": "実行中", "done": int(st.get("done", 0)) + len(batch), "left": len(todo) - len(batch), "at": now()}); bump(cqid)
+            if len(todo) > len(batch) and FUNCTION:   # 残りは、次の呼び出しで続ける(1回の実行の時間の上限のため)
+                boto3.client("lambda").invoke(FunctionName=FUNCTION, InvocationType="Event", Payload=json.dumps(ev, ensure_ascii=False).encode()); return {"ok": True}
+        n = sum(1 for cd in query("CAND", f"{cqid}#") if (cd.get("ai_title") or {}).get("decision") == "除外")
+        put("AISCR", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "at": now()})
+        if st.get("done"): audit(user, "AI の題名スクリーニング", cqid, f"判定 {st.get('done')}件、うち題名から除外とした文献 {n}件(下書き。判定は委員が記録する)。モデル {draft45.MODEL_ID}")
+    except Exception as ex:
+        put("AISCR", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": int(st.get("done", 0)), "left": len(title_todo(cqid)), "at": now()})
+    return {"ok": True}
 
 
 def ai_screen_all(user):
-    """登録済みの文献(データベース検索の文献)の AI の一次スクリーニングを、現在の規則でやり直す(規則を変えた後に使う。検索はやり直さない)。委員の判定の記録は変えない。"""
+    """登録済みの文献(データベース検索の文献)の AI の一次スクリーニングを、現在の規則でやり直す(検索はやり直さない)。委員の判定の記録は変えない。
+    題名スクリーニングがまだの文献がある CQ は、題名スクリーニング(AI)を始める。"""
     out = {}
     for c in in_plan_order(query("CQ")):
-        cqid = c["id"]; absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}; n = {"採用候補": 0, "保留": 0, "除外": 0}; changed = 0
+        cqid = c["id"]; absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}; n = {"採用候補": 0, "判定なし": 0, "除外": 0}; changed = 0
         for cd in query("CAND", f"{cqid}#"):
             if cd.get("source") not in DB_SOURCES or not cd.get("title"): continue
-            new = ai_screen(cqid, {"title": cd.get("title", ""), "abstract": absd.get(cd["pmid"], "")})
-            if new.get("decision"): n[new["decision"]] += 1
+            new = ai_screen(cqid, {"title": cd.get("title", ""), "abstract": absd.get(cd["pmid"], "")}, cd.get("ai_title"))
+            n[new["decision"]] += 1
             if new != (cd.get("ai_s1") or {}):
                 table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_s1 = :a", ExpressionAttributeValues={":a": new}); changed += 1
-        if changed: bump(cqid); audit(user, "AI の一次スクリーニングのやり直し", cqid, f"採用候補 {n['採用候補']}件、保留 {n['保留']}件、除外 {n['除外']}件(変更 {changed}件)")
-        if sum(n.values()): out[cqid] = {"title": c["title"], **n, "changed": changed}
+        if changed: bump(cqid)
+        pending = len(title_todo(cqid)); st = get("AISCR", cqid) or {}
+        try: stale = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(st.get("at", ""))).total_seconds() > 600   # 10分より前の「実行中」は、途中で止まったものとして、再開する
+        except ValueError: stale = True
+        if pending and (st.get("status") != "実行中" or stale):
+            ev = {"task": "title_screen", "cq": cqid, "user": {"name": user.get("name", ""), "email": user.get("email", ""), "groups": list(user.get("groups", []))}}
+            put("AISCR", cqid, {"cq": cqid, "status": "実行中", "done": 0, "left": pending, "at": now()})
+            if FUNCTION: boto3.client("lambda").invoke(FunctionName=FUNCTION, InvocationType="Event", Payload=json.dumps(ev, ensure_ascii=False).encode())
+            else: run_title_screen(ev)
+        if sum(n.values()): out[cqid] = {"title": c["title"], **n, "changed": changed, "title_pending": pending}
+    return out
+
+
+def ai_screen_status():
+    """題名スクリーニング(AI)の状態と、AI の一次スクリーニングの件数。"""
+    out = {}
+    for c in in_plan_order(query("CQ")):
+        cqid = c["id"]; st = get("AISCR", cqid)
+        if not st: continue
+        n = {"採用候補": 0, "判定なし": 0, "除外": 0}
+        for cd in query("CAND", f"{cqid}#"):
+            d = (cd.get("ai_s1") or {}).get("decision")
+            if d in n: n[d] += 1
+        out[cqid] = {"title": c["title"], "status": st.get("status"), "error": st.get("error", ""), "left": len(title_todo(cqid)), **n}
     return out
 
 
@@ -1631,7 +1692,7 @@ def flow(cqid, cands=None, recs=None):
          "cand_db": len(L["db"]), "cand_other": len(L["other"]), "cands": len(L["all"]), "s2_reasons": {}}
     for k in ("s1_target", "s1_include", "s1_hold", "s1_exclude", "s1_open", "s1_conflict", "direct", "s2_target", "s2_include", "s2_exclude", "s2_open", "s2_conflict"): f[k] = len(L[k])
     for _, _, r2 in L["s2_exclude"]: f["s2_reasons"][r2.get("reason") or "理由の記録なし"] = f["s2_reasons"].get(r2.get("reason") or "理由の記録なし", 0) + 1
-    f["ai"] = {k: sum(1 for c, _, _ in L["all"] if (c.get("ai_s1") or {}).get("decision") == k) for k in ("採用候補", "保留", "除外")}   # AI の一次スクリーニング(下書き)の件数
+    f["ai"] = {k: sum(1 for c, _, _ in L["all"] if (c.get("ai_s1") or {}).get("decision") == k) for k in ("採用候補", "判定なし", "除外")}   # AI の一次スクリーニング(下書き)の件数
     papers = {p["pmid"] for p in query("PAPER", f"{cqid}#")}
     f["registered"] = sum(1 for c, _, _ in L["s2_include"] if c["pmid"] in papers)
     f["papers"] = len(papers); f["papers_unscreened"] = len(papers - {c["pmid"] for c in cands})   # スクリーニングの記録がなく登録済みの論文(2023年版の引用文献として取り込んだ論文など)
@@ -1664,7 +1725,7 @@ def cand_row(cd, rs, name, mine, lead):
     """画面に返す 1 文献の行。抄録は含めない(別に取得する)。2名独立: 担当委員には、自分がその段階を判定するまで、他の委員の判定を返さない。"""
     my = next((r for r in rs if r["reviewer"] == name), None) or {}
     row = {k: cd.get(k, "") for k in ("pmid", "title", "authors", "journal", "year", "source", "added_by", "added_why")}
-    row.update({"has_abstract": bool(cd.get("has_abstract")), "direct": bool(cd.get("direct")), "ai": {k: (cd.get("ai_s1") or {}).get(k, "") for k in ("decision", "reason")}, "final": cd.get("final") or {}, "mine": {k: my.get(k) for k in ("s1", "s2", "ft", "note", "history")}})
+    row.update({"has_abstract": bool(cd.get("has_abstract")), "direct": bool(cd.get("direct")), "ai": {k: (cd.get("ai_s1") or {}).get(k, "") for k in ("decision", "reason", "stage", "basis")}, "final": cd.get("final") or {}, "mine": {k: my.get(k) for k in ("s1", "s2", "ft", "note", "history")}})
     for st in ("s1", "s2"):
         row[st] = stage_result(cd, rs, st)
         show = (lead and not mine) or bool((my.get(st) or {}).get("decision"))
