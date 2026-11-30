@@ -12,7 +12,7 @@
 import json, os, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-EXPECT_DOCS = ["操作マニュアル", "SR委員の手順書", "SR委員長の業務手順", "論文PDFの入手", "総説執筆者の手順書", "用語の定義", "統括委員会へのお願い"]
+EXPECT_DOCS = ["操作マニュアル", "SR委員の手順書", "SR委員長の業務手順", "論文PDFの入手", "総説執筆者の手順書", "用語の定義", "統括委員会の検討事項"]
 
 
 def verify(tok):

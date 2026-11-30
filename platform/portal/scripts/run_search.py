@@ -4,6 +4,8 @@
   python3 platform/portal/scripts/run_search.py --fetch --only P1-1,T1-1      指定した検索だけ(未確認の式は、--only で指定したときだけ取得する)
   python3 platform/portal/scripts/run_search.py --import <メールアドレス> --searcher <検索者の氏名> --dir <保存先>
                                                                       保存した結果を、ポータルの「検索の記録」と「スクリーニング」に登録する
+  python3 platform/portal/scripts/run_search.py --run <メールアドレス>      ポータル(AWS)の側で、検索計画の検索を実行し、スクリーニングの対象を登録する(確認済みの式だけ)
+検索の記録の「検索者」は、プログラムと記す。題名による選別は行わない(規則が決まっていない)。
 保存先(既定): リポジトリの search_results/<実行日>/(git には入らない)。--out <フォルダ> で変える。
 保存するもの: 検索ごとの <id>_<フォルダ名>.json(検索式、検索日時、件数、PubMed が解釈した式、文献)と .csv(No・PMID・題名・著者・誌名・年・DOI)、検索の記録.csv(一覧)。
 件数(PubMed の検索結果の件数)と、取得した文献の数が一致しない検索は、その旨を表示し、ポータルに登録しない。"""
@@ -98,6 +100,12 @@ def main(argv):
         if not arg("--searcher") or not arg("--dir"): sys.exit("--searcher <検索者の氏名> と --dir <保存先> が必要です")
         from admin_user import email_arg
         return import_all(token(email_arg([arg("--import") or ""])), arg("--dir"), arg("--searcher"))
+    if "--run" in argv:   # ポータル(AWS)の側で、検索計画の検索(確認済みの式で、記録のないもの)を実行し、スクリーニングの対象を登録する。画面からは実行しない
+        from admin_user import token, email_arg
+        tok = token(email_arg([arg("--run") or ""]))
+        for c in tok.call("GET", "/cq"):
+            r = tok.call("POST", f"/search/{c['id']}/run", {}); print(c["title"], "→", r.get("status") or r.get("error") or r)
+        return
     if "--fetch" in argv:
         out = arg("--out") or os.path.join(os.path.dirname(ROOT), "search_results", datetime.date.today().isoformat())
         return fetch_all(plan, out, set(arg("--only").split(",")) if arg("--only") else None)

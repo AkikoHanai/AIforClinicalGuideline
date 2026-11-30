@@ -970,10 +970,8 @@ def etd(method, parts, body, user):
         e = get("ETD", cqid) or {"cq": cqid, "rec_draft": "", "strength": "", "certainty": "", "scope_note": "", "considerations": {k: {"text": "", "evidence": []} for k, _ in ETD_CONSIDERATIONS}, "vote": {}, "status": "下書き"}
         sr = {r["outcome"]: r for r in query("SR8", f"{cqid}#")}
         return resp(200, {"etd": e, "gl2023": get("GL2023", cqid), "sr8": sr, "considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT})
-    # 推奨文案と解説の下書きは、その CQ の担当の委員(企画書の「執筆担当」。SR・解説執筆)、作成グループ、統括委員会、SR委員長が書く。確定は、統括委員会
-    writer = is_assignee(user, c) or bool(set(user["groups"]) & (ROLE_GROUP | ROLE_LEAD))
     if method == "POST" and parts[2:3] == ["draft"]:
-        if not writer: raise Forbidden("この CQ の担当の委員、作成グループ、統括委員会、SR委員長に限ります")
+        require(user, ROLE_GROUP | ROLE_LEAD)
         if not query("SR8", f"{cqid}#"): return resp(409, {"error": "SR-8 が未記入です。SR-8 の記入後に下書きを作ります"})
         e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}, "status": "下書き"}
         e["ai_draft"] = {"status": "作成中", "requested_by": user["name"], "at": now()}; put("ETD", cqid, e)
@@ -982,7 +980,7 @@ def etd(method, parts, body, user):
         else: run_draft_etd(ev)
         audit(user, "EtD下書きを依頼", cqid); return resp(202, {"status": "作成中"})
     if method == "PUT":
-        if not writer: raise Forbidden("この CQ の担当の委員、作成グループ、統括委員会、SR委員長に限ります")
+        require(user, ROLE_GROUP | ROLE_LEAD)
         e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}}
         if e.get("status") == "確定" and body.get("status") != "下書き": require(user, {"統括委員会"})
         for k in ("rec_draft", "scope_note", "narrative"):
@@ -1306,7 +1304,8 @@ def update(method, parts, body, user):
 # (ファイル名に含む語, 対象, 閲覧できる役割。None は全員)
 DOCS = [("操作マニュアル", "全委員", None), ("SR委員の手順書", "SR委員", {"統括委員会", "事務局", "SR委員長", "SR委員", "作成グループ"}), ("SR委員長の業務手順", "SR委員長", ROLE_LEAD),
         ("論文PDFの入手", "SR委員", {"統括委員会", "事務局", "SR委員長", "SR委員"}), 
-        ("総説執筆者の手順書", "総論の執筆者", {"統括委員会", "事務局", "総説執筆者"}), ("用語の定義", "全委員", None), ("統括委員会へのお願い", "統括委員会", ROLE_ADMIN)]
+        ("総説執筆者の手順書", "総論の執筆者", {"統括委員会", "事務局", "総説執筆者"}), ("用語の定義", "全委員", None), ("統括委員会の検討事項", "統括委員会", ROLE_ADMIN)]
+DOC_OLD_NAMES = {"統括委員会の検討事項": ["2_統括委員会へのお願い_スケジュールとアプリの精査.docx"]}   # 名前を変えた文書の、以前のファイル名(共有ドライブのファイルを、新しい名前に変えるため)
 
 
 def doc_list(g, kind, show_missing):
@@ -1330,7 +1329,7 @@ def doc_list(g, kind, show_missing):
     for k, target, roles in DOCS:
         if roles is not None and not (g & roles): continue
         o = next((x for x in objs if k in x["Key"]), None)
-        if o: out.append(row(o, target))
+        if o: out.append({**row(o, target), "old_names": DOC_OLD_NAMES.get(k, [])})
         elif show_missing: out.append(miss(k, target))
     return out
 
@@ -1436,7 +1435,8 @@ def search_todo(cqid):
 
 
 def run_search(ev):
-    """決定済みの式・期間で PubMed を検索し、検索の記録と、スクリーニングの対象を登録する。人は、検索も、結果の貼り付けもしない。"""
+    """検索計画(search_plan.json)の式・期間で PubMed を検索し、検索の記録と、スクリーニングの対象を登録する(scripts/run_search.py --run から呼ぶ。画面からは実行しない)。
+    検索の記録の「検索者」は、プログラムと記す(委員が検索したと記さない)。題名による選別は行わない(規則が決まっていない)。"""
     import pubmed
     cqid = ev["cq"]; user = ev["user"]; who = user.get("name") or user.get("email", ""); out = []
     try:
@@ -1445,7 +1445,7 @@ def run_search(ev):
             for st in range(0, min(n, pubmed.ESEARCH_MAX), 500): ids += pubmed.esearch(term, retstart=st, retmax=500)["ids"]
             have = {x["pmid"] for x in query("CAND", f"{cqid}#")}; meta = pubmed.fetch([i for i in ids if i not in have])
             sid = new_id(); today = (datetime.datetime.utcnow() + datetime.timedelta(hours=9)).strftime("%Y-%m-%d")
-            put("SEARCH", f"{cqid}#{sid}", {"cq": cqid, "id": sid, "plan_id": s_["id"], "database": "PubMed", "date": today, "searcher": who, "period": f"{s_.get('start', '')}〜{s_.get('end', '')}", "query": term, "hits": n,
+            put("SEARCH", f"{cqid}#{sid}", {"cq": cqid, "id": sid, "plan_id": s_["id"], "database": "PubMed", "date": today, "searcher": "プログラム(検索計画の式と期間)", "period": f"{s_.get('start', '')}〜{s_.get('end', '')}", "query": term, "hits": n,
                                            "note": str(s_.get("formula_kind", "")), "created_by": who})
             audit(user, "検索の実行", cqid, f"PubMed {today} {n}件 期間 {s_.get('start', '')}〜{s_.get('end', '')} 式: {term}"[:1000])
             r = import_candidates(user, cqid, "検索(PubMed)", [{"pmid": i, **meta.get(i, {})} for i in ids], search_id=sid) or {"added": 0, "duplicates": 0, "error": f"対象が {MAX_CANDS} 件を超えるため、登録していません"}

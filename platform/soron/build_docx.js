@@ -15,9 +15,10 @@ const cell = (children, w, shade) => new TableCell({ width: { size: w, type: Wid
   shading: shade ? { type: ShadingType.CLEAR, fill: "EDEDED", color: "auto" } : undefined, children });
 const W = 9638; // A4、余白 20mm の本文幅
 
-function memoTable() {
+function memoTable(isNew) {   // 新設の項目は、2023年版に本文がないため、2023年版との違いを問う行を置かない
   const w = [3200, W - 3200];
-  const rows = [["項目", "ご記入欄"], ["改訂の要点(2023年版から変える点)", ""], ["追加・変更する表と図", ""], ["追加する文献(PMID)", ""], ["2023年版から削除する記述", ""]];
+  const rows = isNew ? [["項目", "ご記入欄"], ["執筆の要点", ""], ["表と図", ""], ["文献(PMID)", ""]]
+    : [["項目", "ご記入欄"], ["改訂の要点(2023年版から変える点)", ""], ["追加・変更する表と図", ""], ["追加する文献(PMID)", ""], ["2023年版から削除する記述", ""]];
   return new Table({ columnWidths: w, width: { size: W, type: WidthType.DXA },
     rows: rows.map((r, i) => new TableRow({ children: r.map((c, j) => cell([new Paragraph({ children: [run(c, { bold: i === 0 || j === 0, font: i === 0 || j === 0 ? GO : MIN })] })], w[j], i === 0 || j === 0)) })) });
 }
@@ -104,7 +105,7 @@ async function main() {
         "追加される文献には、PMID をお書き添えください。",
         "表は、紙面の画像の下に、編集できる表をお付けしております。表を変更される場合は、編集用の表をご修正ください。図を変更される場合は、新しい図を挿入してください。",
         "下の表に、改訂の要点をご記入ください。",
-        "原稿は、GL作成ポータルの「総論の執筆・査読」の画面からご提出ください。提出の時期と書き方は、同じポータルの「手順書」にある「総説執筆者の手順書」に記載しております。"]),
+        "原稿は、GL作成ポータルの「総論の執筆・査読」の画面からご提出ください。書き方は、同じポータルの「手順書」にある「総説執筆者の手順書」に記載しております。"]),
       para("ご不明の点は、統括委員長(華井)までお問い合わせください。ご多用のところ恐れ入りますが、よろしくお願い申し上げます。", { indent: { firstLine: 210 }, spacing: { before: 80, after: 160 } }),
       memoTable(),
       head("2. 2023年版の全文(原文のまま)", HeadingLevel.HEADING_1, 26),
@@ -134,9 +135,9 @@ async function main() {
       para("この項目は、2028年版で新設いたします。2023年版の第2章 総論には該当する節がないため、前版の本文の掲載はございません。", { indent: { firstLine: 210 } }),
       ...polite(["引用される文献には、PMID をお書き添えください。",
         "下の表に、執筆の要点をご記入ください。",
-        "原稿は、GL作成ポータルの「総論の執筆・査読」の画面からご提出ください。提出の時期と書き方は、同じポータルの「手順書」にある「総説執筆者の手順書」に記載しております。"]),
+        "原稿は、GL作成ポータルの「総論の執筆・査読」の画面からご提出ください。書き方は、同じポータルの「手順書」にある「総説執筆者の手順書」に記載しております。"]),
       para("ご不明の点は、統括委員長(華井)までお問い合わせください。ご多用のところ恐れ入りますが、よろしくお願い申し上げます。", { indent: { firstLine: 210 }, spacing: { before: 80, after: 160 } }),
-      memoTable(),
+      memoTable(true),
     ];
     const name = `総論${key}_${safe(title)}_新設.docx`;
     const doc = new Document({ styles: { default: { document: { run: { font: MIN, size: 21 } } } },

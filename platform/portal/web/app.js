@@ -132,7 +132,7 @@
     async papers(m) {
       const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const c = S.cqs.find((x) => x.id === cqid);
       const list = await api("/papers/" + cqid); const ed = own(c) || isLead();
-      m.innerHTML = `<h2>論文</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("手順4 採用した論文の登録")}</div>
+      m.innerHTML = `<h2>論文</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("採用した論文の登録")}</div>
         <p class="small">二次スクリーニングで採用した論文を、PMID と PDF で登録する。</p>
         ${ed ? `<div class="card"><div class="row"><input id="pmid" placeholder="PMID" size="10"><input id="ptitle" placeholder="題名(任意)" size="40"><input type="file" id="pdf" accept="application/pdf"><button id="regBtn" class="primary">登録する</button></div></div>` : ""}
         <div class="scroll"><table style="margin-top:12px"><tr><th>PMID</th><th>筆頭著者・雑誌・発行年</th><th>題名</th><th>研究デザイン</th><th>対象者数<br><span class="small">全体 / 介入群</span></th><th>介入</th><th>対照</th><th>評価時点</th><th>担当の記録</th><th></th></tr>
@@ -182,7 +182,7 @@
       const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const c = S.cqs.find((x) => x.id === cqid);
       const papers = await api("/papers/" + cqid); const pmid = q.pmid || papers[0]?.pmid; const outcome = q.outcome || (c.outcomes || [])[0];
       m.innerHTML = `<h2>SR-5 個別研究評価シート(介入研究)</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} 論文 <select id="pmSel">${papers.map((p) => `<option value="${esc(p.pmid)}" ${p.pmid === pmid ? "selected" : ""}>${esc(p.pmid)} ${esc((p.title || "").slice(0, 40))}</option>`).join("")}</select>
-        アウトカム <select id="outSel">${(c.outcomes || []).map((o) => `<option ${o === outcome ? "selected" : ""}>${esc(o)}</option>`).join("")}</select> ${manual("手順6 個別研究の評価")}</div><div id="f45body"></div>`;
+        アウトカム <select id="outSel">${(c.outcomes || []).map((o) => `<option ${o === outcome ? "selected" : ""}>${esc(o)}</option>`).join("")}</select> ${manual("個別研究の評価(SR-5)")}</div><div id="f45body"></div>`;
       const nav = () => go("f45", { cq: $("#cqSel").value, pmid: $("#pmSel").value, outcome: $("#outSel").value });
       ["#cqSel", "#pmSel", "#outSel"].forEach((s) => $(s).addEventListener("change", nav));
       if (!pmid) return ($("#f45body").innerHTML = `<p class="muted">この CQ に登録された論文はありません。<a href="#papers?cq=${esc(cqid)}">論文</a>で登録してください。</p>`);
@@ -208,7 +208,7 @@
         <div class="card"><h3>判定(0 / -1 / -2) ${mine.submitted ? tag("提出済み", "ok") : ""} ${fin ? tag("確定", "ok") : d.reconcile_open ? tag("照合中", "run") : ""}</h3>
           <ol class="steps">${ai?.items
             ? `<li>AI下書きを確認する(段落 ID を押すと、本文の該当箇所に移る)</li><li>判定が異なる項目だけ修正し、理由を書く</li><li>「承認する」を押す。2名の内容が一致すると、確定する</li>`
-            : `<li>${ai?.status === "作成中" ? "AI下書きを作成中(1〜2分後に再読み込み)" : "「AI下書きを作る」を押す、または自分で判定する"}</li><li>「承認する」を押す。2名の内容が一致すると、確定する</li>`}
+            : `<li>${ai?.status === "作成中" ? "AI下書きを作成中(再読み込みで表示)" : "「AI下書きを作る」を押す、または自分で判定する"}</li><li>「承認する」を押す。2名の内容が一致すると、確定する</li>`}
             ${d.reconcile_open ? "<li>2名の内容が違う。照合し、「照合の結果を確定する」を押す</li>" : ""}</ol>
           <p class="note">${fin ? `確定済み(${esc(fin.fixed_by || "")})` : d.reconcile_open ? "2名が提出済み" : `提出済み: ${d.submitted.length} 名(${esc(d.submitted.join("・")) || "なし"})。相手の判定は、2名の提出後に表示される`}。盲検化の 2 項目は -2 を使わない。</p>
           <div class="row">${ed && text && !ai?.items ? `<button id="draftBtn">AI下書きを作る</button>` : ""}  ${ai && ai.status !== "下書き" ? `<span class="small">AI下書き: ${esc(ai.status || "")} ${ai.error ? esc(ai.error) : ""}</span>` : ""}</div>
@@ -237,16 +237,16 @@
       $("#submit45")?.addEventListener("click", async () => { const b = collect("mine"); if (K.some((k) => b.items[k].v === null)) return toast("未判定の項目があります。該当しない項目は -1 とし、備考に理由を書いてください", true);
         try { const r = await api(path, "PUT", { ...b, submitted: true }); toast(r.final ? "2名の承認が一致し、確定しました" : "承認しました"); render(); } catch (e) { toast(e.message, true); } });
       $("#final45")?.addEventListener("click", async () => { try { await api(path + "/final", "PUT", collect("final")); toast("確定しました"); render(); } catch (e) { toast(e.message, true); } });
-      $("#draftBtn")?.addEventListener("click", async () => { try { await api(path + "/draft", "POST", {}); toast("AI下書きを作成中です(1〜2分後に再読み込み)"); setTimeout(render, 60000); } catch (e) { toast(e.message, true); } });
+      $("#draftBtn")?.addEventListener("click", async () => { try { await api(path + "/draft", "POST", {}); toast("AI下書きを作成中です(再読み込みで表示)"); setTimeout(render, 60000); } catch (e) { toast(e.message, true); } });
     },
 
     async sr8(m) {
       const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const c = S.cqs.find((x) => x.id === cqid); const d = await api("/sr8/" + cqid); const ed = own(c) || isLead();
       m.innerHTML = `<h2>SR-8 エビデンス総体評価シート</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")}</div>
-        <div class="row">${manual("手順7 エビデンス総体")}</div>
+        <div class="row">${manual("エビデンス総体の評価(SR-8)")}</div>
         ${d.outcomes.map((o) => { const ai = o.ai && o.ai.status === "下書き" ? o.ai : null, r = ed ? (o.mine || ai || o.sr8 || {}) : (o.sr8 || {}); /* 担当の委員には、自分の承認(なければ AI下書き)。それ以外には、2名の承認が一致した内容 */ const SL = { rob: "バイアスリスク", inconsistency: "非一貫性", imprecision: "不精確性", indirectness: "非直接性", publication_bias: "その他", upgrade: "上昇要因", certainty: "確実性", eff_val: "統合値", eff_ci: "95%信頼区間", abs_val: "絶対効果" };
           return `<div class="card" style="margin-bottom:12px" data-o="${esc(o.outcome)}"><h3>${esc(o.outcome)} <span class="small">確定した SR-5: ${o.n_studies} 研究。${okLine(o.approved_by, o.state, c)}</span></h3>
-          <p class="small">${o.mine ? "自分が承認した内容" : ai ? "AI下書き(確定した SR-5 から)。確かめ、違う欄を直して承認する" : o.ai?.status === "作成中" ? "AI下書きを作成中(1〜2分後に再読み込み)" : o.ai?.status === "失敗" ? "AI下書きに失敗: " + esc(o.ai.error || "") : "AI下書きなし"}${ed && !ai && o.n_studies && o.ai?.status !== "作成中" ? ' <button data-act="draft">AI下書きを作る</button>' : ""}</p>
+          <p class="small">${o.mine ? "自分が承認した内容" : ai ? "AI下書き(確定した SR-5 から)。確かめ、違う欄を直して承認する" : o.ai?.status === "作成中" ? "AI下書きを作成中(再読み込みで表示)" : o.ai?.status === "失敗" ? "AI下書きに失敗: " + esc(o.ai.error || "") : "AI下書きなし"}${ed && !ai && o.n_studies && o.ai?.status !== "作成中" ? ' <button data-act="draft">AI下書きを作る</button>' : ""}</p>
           ${ai && !o.mine ? `<details><summary>AI下書きの理由</summary>${Object.entries(ai.reasons || {}).filter(([, v]) => v).map(([k, v]) => `<div class="small"><b>${esc(SL[k] || k)}</b> ${esc(v)}</div>`).join("")}</details>` : ""}
           ${o.state === "不一致" ? `<div class="note need">${diffs(o.mine, o.others, SL, c)}</div>` : ""}
           <table><tr><th>化学療法の分類</th><th>研究(PMID)</th><th>バイアスリスク(まとめ)</th><th>非直接性(まとめ)</th><th>効果指標</th></tr>
@@ -263,17 +263,17 @@
           <div class="row"><label class="small">化学療法の分類ごとの結論 <input data-k="strata" value="${esc(r.strata || "")}" size="40" ${ed ? "" : "readonly"}></label><label class="small">効果の要約 <input data-k="effect_summary" value="${esc(r.effect_summary || "")}" size="40" ${ed ? "" : "readonly"}></label><label class="small">備考 <input data-k="note" value="${esc(r.note || "")}" size="30" ${ed ? "" : "readonly"}></label>${ed ? '<button data-act="save" class="approve">承認する</button>' : ""}</div></div>`; }).join("") || '<p class="muted">アウトカムが登録されていません。</p>'}`;
       $("#cqSel").addEventListener("change", () => go("sr8", { cq: $("#cqSel").value }));
       m.querySelectorAll("button[data-sum]").forEach((b) => b.addEventListener("click", () => { const s = JSON.parse(b.dataset.sum), c = b.closest(".card"); Object.entries(s).forEach(([k, v]) => { c.querySelector(`[data-k="${k}"]`).value = v; }); }));
-      m.querySelectorAll("button[data-act=draft]").forEach((b) => b.addEventListener("click", async () => { try { await api(`/sr8/${cqid}/${encodeURIComponent(b.closest(".card").dataset.o)}/draft`, "POST", {}); toast("AI下書きを作成中です(1〜2分後に再読み込み)"); setTimeout(render, 60000); render(); } catch (e) { toast(e.message, true); } }));
+      m.querySelectorAll("button[data-act=draft]").forEach((b) => b.addEventListener("click", async () => { try { await api(`/sr8/${cqid}/${encodeURIComponent(b.closest(".card").dataset.o)}/draft`, "POST", {}); toast("AI下書きを作成中です(再読み込みで表示)"); setTimeout(render, 60000); render(); } catch (e) { toast(e.message, true); } }));
       m.querySelectorAll("button[data-act=save]").forEach((b) => b.addEventListener("click", async () => { const d2 = b.closest(".card"); const body = {}; d2.querySelectorAll("[data-k]").forEach((i) => (body[i.dataset.k] = i.value));
         try { const r2 = await api(`/sr8/${cqid}/${encodeURIComponent(d2.dataset.o)}`, "PUT", body); toast((r2.agreed_by || []).length ? "2名の承認が一致しました" : "承認しました"); render(); } catch (e) { toast(e.message, true); } }));
     },
 
     async etd(m) {
-      const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const d = await api("/etd/" + cqid); const e = d.etd; const g = d.gl2023; const ed = isGroup() || own(S.cqs.find((x) => x.id === cqid));   // 担当の委員は、担当の項目の推奨文案と解説を書く
+      const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const d = await api("/etd/" + cqid); const e = d.etd; const g = d.gl2023; const ed = isGroup();
       const cons = S.meta.etd_considerations;
       m.innerHTML = `<h2>EtD・推奨</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${tag(e.status)}</div>
         <ol class="steps"><li>2023年版の記述と、<a href="#sr8?cq=${esc(cqid)}">SR-8</a> の確実性を確認する</li><li>「2028年版(案)」に記入し、状態を「協議中」にして保存する</li>
-          <li><a href="#vote?cq=${esc(cqid)}">推奨の投票</a>で投票する</li><li>統括委員会が確定する</li></ol><div class="row">${manual("手順8 推奨文案と解説")} <a class="tag" href="#view?u=cq/${esc(cqid)}">Update 版(Word)</a></div>
+          <li><a href="#vote?cq=${esc(cqid)}">推奨の投票</a>で投票する</li><li>統括委員会が確定する</li></ol><div class="row">${manual("推奨の投票", "操作マニュアル")} <a class="tag" href="#view?u=cq/${esc(cqid)}">Update 版(Word)</a></div>
         <div class="split">
           <div class="card"><h3>2023年版</h3>${g ? `<p><b>推奨文</b> ${esc(g.rec)}</p><p>推奨の強さ ${esc(g.strength)} / エビデンスの確実性 ${esc(g.certainty)} ${g.votes ? `/ 投票 ${g.votes.denominator} 名(強さ 1〜5 の順: ${(g.votes.counts || []).join("・")}。除外: COI ${g.votes.coi}、SR担当 ${g.votes.sr})` : ""}</p>
             <div class="paras">${(g.paragraphs || []).map((p) => `<div class="para"><span class="pid">${esc(p.id)}</span><div>${esc(p.text)}</div></div>`).join("")}</div>` : '<p class="muted">2023年版の記述は、登録されていません。</p>'}
@@ -292,7 +292,7 @@
               ${e.ai_draft.rec_draft ? `<p><b>推奨文案</b> ${esc(e.ai_draft.rec_draft)}</p>${cons.map(([k, ja]) => `<p><b>${esc(ja)}</b> ${esc(e.ai_draft.considerations?.[k]?.text || "")} <span class="small">${esc((e.ai_draft.considerations?.[k]?.evidence || []).join(", "))}</span></p>`).join("")}<p><b>解説文案</b><br>${esc(e.ai_draft.narrative || "").replace(/\n/g, "<br>")}</p><p class="small">2023年版からの変更点: ${esc(e.ai_draft.changes_from_2023 || "")}</p>
               ${ed ? '<button id="etdCopy">入力欄に写す</button>' : ""}<p class="small">根拠の ID: SR8=SR-8、F45=SR-5、GL2023=2023年版の段落。推奨の強さと確実性は、下書きに含まない。</p>` : ""}</div>` : ""}</div></div>`;
       $("#cqSel").addEventListener("change", () => go("etd", { cq: $("#cqSel").value }));
-      $("#etdDraft")?.addEventListener("click", async () => { try { await api("/etd/" + cqid + "/draft", "POST", {}); toast("AI下書きを作成中です(1〜2分後に再読み込み)"); setTimeout(render, 60000); } catch (e2) { toast(e2.message, true); } });
+      $("#etdDraft")?.addEventListener("click", async () => { try { await api("/etd/" + cqid + "/draft", "POST", {}); toast("AI下書きを作成中です(再読み込みで表示)"); setTimeout(render, 60000); } catch (e2) { toast(e2.message, true); } });
       $("#exportBtn")?.addEventListener("click", async () => { try { const r = await api("/export/" + cqid); toast(`出力しました(${r.sheets.join("・")})`); if (r.url) window.open(r.url, "_blank"); } catch (e2) { toast(e2.message, true); } });
       $("#etdCopy")?.addEventListener("click", () => { const a = e.ai_draft; $("#rec").value = a.rec_draft || ""; cons.forEach(([k]) => { m.querySelector(`[data-ck="${k}"][data-f="text"]`).value = a.considerations?.[k]?.text || ""; m.querySelector(`[data-ck="${k}"][data-f="evidence"]`).value = (a.considerations?.[k]?.evidence || []).join(","); }); $("#narr").value = a.narrative || ""; toast("写しました。修正して保存してください"); });
       const saveEtd = async (status) => { const considerations = {}; cons.forEach(([k]) => (considerations[k] = { text: m.querySelector(`[data-ck="${k}"][data-f="text"]`).value, evidence: m.querySelector(`[data-ck="${k}"][data-f="evidence"]`).value.split(/[,\s]+/).filter(Boolean) }));
@@ -338,18 +338,17 @@
       const [list, ref, run] = await Promise.all([api("/search/" + cqid), api(`/search/${cqid}/reference`), api(`/search/${cqid}/run`)]); const cur = list.find((r) => r.id === q.edit) || {};
       const old = (d) => String(d || "").replace(/^CQ\d+-/, ""), ends = (ref.last_search_end_2023 || []).map(old);   // 2023年版の作業フォルダの名前(CQ1-… など)は、名称だけを示す
       const refCard = !(ref.formula || []).length && !(ref.prior || []).length ? "" : `<div class="card"><h3>参考: 検索式の案、2023年版の検索過程</h3>
-        ${ends.length ? `<p>2023年版の検索の終了日: <b>${esc(ends.length === 1 ? ends[0].split(": ").pop() : ends.join("、"))}</b>(今回の検索期間: この翌日 〜 2026-10-01)</p>` : '<p>2023年版の検索の終了日: 記録なし(SR委員長に確認する)</p>'}
+        ${ends.length ? `<p>2023年版の検索の終了日: <b>${esc(ends.length === 1 ? ends[0].split(": ").pop() : ends.join("、"))}</b>(今回の検索期間: この翌日 〜 2026-10-01)</p>` : '<p>2023年版の検索の終了日: 記録なし</p>'}
         ${(ref.formula || []).map((f, i) => `<p><b>検索式の案${ref.formula.length > 1 ? `(${esc(old(f.dir))})` : ""}</b> 介入語: ${esc(f.terms)}<br><span class="mono">${esc(f.query)}</span>${ed ? `<br><button data-fill="${i}">検索式の欄に写す(日付の条件を追加する)</button>` : ""}</p>`).join("")}
         ${(ref.prior || []).length ? `<details><summary>2023年版の検索過程(${ref.prior.length} 件)</summary><table><tr><th>CQ</th><th>文書</th><th>データベース</th><th>検索期間(原文)</th><th>検索式(原文)</th><th>件数・除外の記載(原文)</th></tr>
           ${ref.prior.map((p) => `<tr><td>${esc(old(p.dir))}</td><td>${esc(p.file)}</td><td>${esc(p.database)}</td><td>${esc(p.period_text)}</td><td class="w">${esc(p.query)}</td><td class="w">${esc((p.flow_lines || []).join(" / "))}</td></tr>`).join("")}</table></details>` : ""}
         ${(ref.notes || []).map((n) => `<p class="small">${esc(n)}</p>`).join("")}</div>`;
       const total = list.reduce((a, r) => a + Number(r.hits || 0), 0);
-      const recOf = (pl) => list.find((r) => r.plan_id === pl.id), todo = (ref.plan || []).filter((pl) => pl.confirmed && !recOf(pl));
+      const recOf = (pl) => list.find((r) => r.plan_id === pl.id);
       const planCard = !(ref.plan || []).length ? "" : `<div class="card"><h3>検索(PubMed)</h3>
-        <table><tr><th>検索式</th><th>検索期間</th><th>実行</th><th class="nw">件数</th></tr>${ref.plan.map((pl) => { const r = recOf(pl); return `<tr><td class="w mono">${esc(pl.query)}</td><td class="nw">${esc(pl.start)}〜${esc(pl.end)}</td>
-          <td class="nw">${r ? `${esc(r.date)} ${esc(r.searcher)}` : pl.confirmed ? "記録なし" : "式が未確認(統括委員会が確認する)"}</td><td class="num">${r ? esc(r.hits) : ""}</td></tr>`; }).join("")}</table>
-        ${run.status === "実行中" ? `<p class="note">検索を実行中(${esc((run.at || "").slice(11, 16))} UTC 開始)。1〜2分後に再読み込みしてください。</p>` : run.status === "失敗" ? `<p class="note need">検索に失敗しました: ${esc(run.error || "")}</p>` : ""}
-        ${isAdmin() && todo.length ? `<div class="row"><button id="runBtn" class="primary">検索を実行し、スクリーニングの対象に登録する(${todo.length} 件)</button><button id="runAll">全 CQ・FRQ の検索を実行する</button></div>` : ""}
+        <table><tr><th>検索式</th><th>検索期間</th><th>検索日・検索者</th><th class="nw">件数</th></tr>${ref.plan.map((pl) => { const r = recOf(pl); return `<tr><td class="w mono">${esc(pl.query)}</td><td class="nw">${esc(pl.start)}〜${esc(pl.end)}</td>
+          <td class="nw">${r ? `${esc(r.date)} ${esc(r.searcher)}` : pl.confirmed ? "記録なし" : "式が未確認"}</td><td class="num">${r ? esc(r.hits) : ""}</td></tr>`; }).join("")}</table>
+        ${run.status === "実行中" ? `<p class="note">検索を実行中(${esc((run.at || "").slice(11, 16))} UTC 開始)。再読み込みで、結果を表示します。</p>` : run.status === "失敗" ? `<p class="note need">検索に失敗しました: ${esc(run.error || "")}</p>` : ""}
         ${list.some((r) => r.plan_id) ? `<p><a href="#screening?cq=${esc(cqid)}">スクリーニングを開く</a></p>` : ""}</div>`;
       m.innerHTML = `<h2>検索の記録(Minds SR-1 データベース検索結果)</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("文献を選ぶ基準")}</div>
         ${planCard}
@@ -365,10 +364,6 @@
           <div class="row"><label>検索式<br><textarea id="sQuery" rows="4" cols="90">${esc(cur.query || "")}</textarea></label></div>
           <div class="row"><label>備考 <input id="sNote" size="70" value="${esc(cur.note || "")}"></label><button id="sSave" class="primary">${cur.id ? "修正を保存" : "記録する"}</button>${cur.id ? ` <a href="#search?cq=${esc(cqid)}">修正をやめる</a>` : ""}</div></details>` : ""}
         ${refCard}`;
-      $("#runBtn")?.addEventListener("click", async () => { try { await api(`/search/${cqid}/run`, "POST", {}); toast("検索を実行しています"); setTimeout(render, 15000); render(); } catch (e) { toast(e.message, true); } });
-      $("#runAll")?.addEventListener("click", async () => { if (!confirm("全 CQ・FRQ の、決定済みの検索を実行します。")) return; let n = 0;
-        for (const c2 of S.cqs) { try { await api(`/search/${c2.id}/run`, "POST", {}); n++; } catch (e) { if (e.status !== 409) return toast(`${c2.title}: ${e.message}`, true); } }
-        toast(`${n} 件の CQ・FRQ で、検索を実行しています`); setTimeout(render, 15000); render(); });
       $("#cqSel").addEventListener("change", () => go("search", { cq: $("#cqSel").value }));
       $("#sSave")?.addEventListener("click", async () => {
         const b = { database: $("#sDb").value, date: $("#sDate").value, searcher: $("#sWho").value, period: $("#sPeriod").value, query: $("#sQuery").value, hits: $("#sHits").value, note: $("#sNote").value };
@@ -424,7 +419,7 @@
           <div class="row">${Object.entries(FIL).filter(([k]) => d.reviewer || !k.startsWith("my")).map(([k, [ja, fn]]) => `<button class="tag ${k === show ? "run" : ""}" data-show="${k}">${esc(ja)} ${P.filter(fn).length}</button>`).join("")}</div>
           <table class="scr"><tr><th>PMID</th><th>文献</th><th>一次(題名・抄録)</th><th>二次(全文)</th></tr>${view.map(rowHtml).join("") || '<tr><td colspan="4" class="muted">該当する文献はありません</td></tr>'}</table>
           <div class="row">${page > 0 ? `<button data-page="${page - 1}">前の ${PER} 件</button>` : ""} ${rows.length ? `${page * PER + 1}〜${Math.min(rows.length, (page + 1) * PER)} 件目` : ""} ${(page + 1) * PER < rows.length ? `<button data-page="${page + 1}">次の ${PER} 件</button>` : ""}</div>`; };
-      m.innerHTML = `<h2>スクリーニング(一次・二次)と文献選択の流れ図</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("手順1 一次スクリーニング")}</div>
+      m.innerHTML = `<h2>スクリーニング(一次・二次)と文献選択の流れ図</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("一次スクリーニング(題名と抄録)")}</div>
         <div id="scrSteps"></div>
         <div class="card"><h3>文献選択の流れ図(Minds SR-2 文献検索フローチャート)</h3>${flowHtml}
           <div class="row"><button id="scrReload">件数を更新</button><button id="scrExport" class="primary">別添(文献の一覧。xlsx)を出力</button></div></div>

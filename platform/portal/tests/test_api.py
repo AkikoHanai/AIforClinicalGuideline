@@ -158,10 +158,7 @@ def test_etd_2023_reference_and_vote(env):
     c, r = call("POST", "/gl2023", {"items": [{"plan_id": "P1", "title": "牛車腎気丸", "rec": "2023年版の推奨文。", "strength": "2", "certainty": "C", "narrative": "解説の一文目。解説の二文目。", "votes": {"n": 15, "coi": 1, "sr": 2, "counts": [0, 12, 3, 0, 0], "denominator": 15}}]})
     assert c == 200 and r["imported"] == 1
     c, d = call("GET", "/etd/P1", who=R1); assert d["gl2023"]["paragraphs"][0]["id"] == "GL2023-P1-p001" and len(d["gl2023"]["paragraphs"]) == 2
-    # 推奨文案と解説の下書きは、その CQ の担当の委員(企画書の「執筆担当」)が書く。担当でない CQ は書けない。確定はできない
-    assert call("PUT", "/etd/P2", {"rec_draft": "x"}, R1)[0] == 403 and call("POST", "/etd/P2/draft", {}, R1)[0] == 403
-    assert call("PUT", "/etd/P1", {"rec_draft": "担当の委員の下書き", "status": "協議中"}, R1)[0] == 200 and call("PUT", "/etd/P1", {"status": "確定"}, R1)[0] == 403
-    assert call("PUT", "/etd/P1", {"rec_draft": "", "status": "下書き"}, R1)[0] == 200
+    assert call("PUT", "/etd/P1", {"rec_draft": "x"}, R1)[0] == 403 and call("POST", "/etd/P1/draft", {}, R1)[0] == 403  # 推奨文案は、作成グループと統括委員会が書く。SR委員は書けない
     body = {"rec_draft": "タキサン系薬剤によるCIPNの予防に冷却療法を提案する", "strength": "2 弱く推奨", "certainty": "C(弱)",
             "considerations": {"benefit_harm": {"text": "Grade2以上の減少", "evidence": ["12345678-p009", "GL2023-P1-p001"]}},
             }
@@ -302,7 +299,7 @@ def test_web_style_rules():
     assert "対応が必要なもの" in js and "<h3>担当 CQ</h3>" in js                                  # ホームは、利用者ごとの内容
     for gone in ("現在の段階", "承認(確定)の記録がない件", "統括委員長承認済み", "手順1 CQ・PICO", "PICO は", "論文(PDF登録・本文)", "自分の欄に取り込んで修正する"): assert gone not in js, gone   # 削除した文言(推測の状態・承認の説明・PICO の入力・過剰な作業)
     for gone in ("相手の判定は、自分がその文献のその段階を判定した後に表示される(2名独立)", "検索結果(「検索の記録」の件数の文献)と", "件数は、検索の記録とスクリーニングの記録から数えた値である", "この枠は参考資料であり", "Word を開く"): assert gone not in js, gone   # 説明文は、手順のリンクに置き換えた
-    assert 'data-show="${k}"' in js and "#search?cq=${esc(cqid)}" in js and "#papers?cq=${esc(cqid)}" in js and 'manual("手順1 一次スクリーニング")' in js      # スクリーニングの手順は、その操作の場所へのリンク
+    assert 'data-show="${k}"' in js and "#search?cq=${esc(cqid)}" in js and "#papers?cq=${esc(cqid)}" in js and 'manual("一次スクリーニング(題名と抄録)")' in js      # スクリーニングの手順は、その操作の場所へのリンク
     assert "#view?name=${encodeURIComponent(d.name)}" in js and "Google Drive" in js and "ダウンロード" in js                                    # 文書の「開く」は、画面の中で表示する
     shown = re.sub(r"(?m)^\s*//.*$|\s{2,}//.*$|/\*.*?\*/", "", js, flags=re.S) + html                                                         # コメントを除いた、画面に出る文言
     for gone in ("Cognito", "CORS", "check_site", "トークン", "etd_2023.json", "CQ・PICO", "OCR", "Claude", "承認: ", "2023年版の体裁", "論文×アウトカム", "癌腫", "がん腫", "下書きは出発点", "重要性(1〜9)", "取り込みのときに登録済み", "自分が未判定", "記録の合計"):
@@ -342,7 +339,7 @@ def test_draft_normalize_keeps_only_existing_paragraph_ids():
 
 def test_docs_are_listed_by_role(env):
     """手順書は、ポータルから役割に応じて受け取る"""
-    for n in ("1_操作マニュアル.docx", "4_SR委員の手順書.docx", "5_総説執筆者の手順書.docx", "2_統括委員会へのお願い_スケジュールとアプリの精査.docx"):
+    for n in ("1_操作マニュアル.docx", "4_SR委員の手順書.docx", "5_総説執筆者の手順書.docx", "2_統括委員会の検討事項.docx"):
         c, r = call("POST", "/docs/upload-url", {"filename": n}); assert c == 200
         boto3.client("s3").put_object(Bucket=H.BUCKET, Key=r["key"], Body=b"x")
     assert call("POST", "/docs/upload-url", {"filename": "4_SR委員の手順書.docx"}, R1)[0] == 403            # 置けるのは統括委員会・事務局
@@ -739,7 +736,7 @@ def test_docs_missing_list_and_setup_verify(env):
         def call(self, method, path, body=None): return call(method, path, body)[1]
     res = SP.verify(Tok()); ok = {m.split(":")[0]: o for o, m in res}
     assert ok["手順書・Scope"] is False and ok["2023年版の総論の本文"] is False and ok["2023年版の CQ の記述"] is False and "SR委員の手順書" in [m for o, m in res if m.startswith("手順書")][0]
-    for n in ("2_統括委員会へのお願い.docx", "3_SR委員長の業務手順.docx", "4_SR委員の手順書.docx", "5_総説執筆者の手順書.docx", "6_論文PDFの入手と配置の手順.docx", "6_用語の定義.docx"): boto3.client("s3").put_object(Bucket=H.BUCKET, Key="docs/" + n, Body=b"x")
+    for n in ("2_統括委員会の検討事項.docx", "3_SR委員長の業務手順.docx", "4_SR委員の手順書.docx", "5_総説執筆者の手順書.docx", "6_論文PDFの入手と配置の手順.docx", "6_用語の定義.docx"): boto3.client("s3").put_object(Bucket=H.BUCKET, Key="docs/" + n, Body=b"x")
     plan = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
     for n in ["SC-1_a.xlsx", "SC-2_a.xlsx", "SC-3_a.xlsx"] + [f"SC-4_{i['名称']}.xlsx" for i in plan["SR項目"] + plan["FRQ項目"]]: boto3.client("s3").put_object(Bucket=H.BUCKET, Key="scope/" + n, Body=b"x")
     for u in json.load(open(os.path.join(HERE, "..", "..", "data", "gl2023", "units.json"), encoding="utf-8")): H.put("GL2023S", u["key"], {"key": u["key"], "title": "x", "paragraphs": [{"id": f"{u['key']}-1", "text": "t"}], "docx_key": f"soron2023/{u['key']}/a.docx"})
@@ -830,7 +827,7 @@ def test_documents_open_in_browser_with_drive_links(env, tmp_path):
     import importlib, urllib.parse
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SD = importlib.import_module("sync_drive"); s3c = boto3.client("s3"); root = os.path.join(HERE, "..", "..")
     src = {"SC-3_スコープ.xlsx": os.path.join(root, "scope", "out", "minds", "SC-3_スコープ.xlsx"), "SC-2_診療アルゴリズム.xlsx": os.path.join(root, "scope", "out", "minds", "SC-2_診療アルゴリズム.xlsx"),
-           "4_SR委員の手順書.docx": os.path.join(root, "manuals", "out", "4_SR委員の手順書.docx"), "2_統括委員会へのお願い_スケジュールとアプリの精査.docx": os.path.join(root, "manuals", "out", "2_統括委員会へのお願い_スケジュールとアプリの精査.docx")}
+           "4_SR委員の手順書.docx": os.path.join(root, "manuals", "out", "4_SR委員の手順書.docx"), "2_統括委員会の検討事項.docx": os.path.join(root, "manuals", "out", "2_統括委員会の検討事項.docx")}
     for n, f in src.items():
         c, r = call("POST", "/docs/upload-url", {"filename": n}); assert c == 200; s3c.put_object(Bucket=H.BUCKET, Key=r["key"], Body=open(f, "rb").read())
     q = lambda **kw: "/docs/view?" + urllib.parse.urlencode(kw)
@@ -844,7 +841,7 @@ def test_documents_open_in_browser_with_drive_links(env, tmp_path):
     c, v2 = call("GET", q(name="SC-2_診療アルゴリズム.xlsx")); t2 = [x.get("v", "") for row in v2["sheets"][0]["rows"] for x in row if x]; assert "薬物療法による予防(CQ)" in t2 and not any("カルニチン" in x for x in t2)
     c, d = call("GET", q(doc="SR委員の手順書"), who=R1); assert c == 200 and d["kind"] == "docx" and d["name"] == "4_SR委員の手順書.docx"
     kinds = {b["t"] for b in d["blocks"]}; assert {"title", "h1", "p", "li", "table"} <= kinds and any(b["t"] == "h2" and "手順1 一次スクリーニング" in b["text"] for b in d["blocks"])
-    assert call("GET", q(name="2_統括委員会へのお願い_スケジュールとアプリの精査.docx"), who=R1)[0] == 404 and call("GET", q(name="2_統括委員会へのお願い_スケジュールとアプリの精査.docx"))[0] == 200   # 役割で見えない文書は、表示もしない
+    assert call("GET", q(name="2_統括委員会の検討事項.docx"), who=R1)[0] == 404 and call("GET", q(name="2_統括委員会の検討事項.docx"))[0] == 200   # 役割で見えない文書は、表示もしない
     assert call("GET", q(name="ない.xlsx"))[0] == 404 and call("GET", q(doc=""))[0] == 404 and call("GET", q(doc="SC-3"), who=R1)[0] == 404
     assert call("GET", q(name="SC-3_スコープ.xlsx"), who=dict(email="x@example.org", groups=()))[0] == 403           # 承認前の利用者には出さない
     # Google Drive のリンク: 統括委員会・事務局だけが登録できる。drive.google.com 以外の URL は登録しない
@@ -865,7 +862,7 @@ def test_documents_open_in_browser_with_drive_links(env, tmp_path):
         return {"SC-3_スコープ.xlsx": "1AbCdEfGhIjKlMnOpQrStUvWxYz012345", "SC-2_診療アルゴリズム.xlsx": "1ZZZdEfGhIjKlMnOpQrStUvWxYz0SC2xx", "4_SR委員の手順書.docx": "1MMMdEfGhIjKlMnOpQrStUvWxYz0man4x"}.get(base)
     slept = []; placed = {x["name"]: (os.path.join(drive, x["name"]), x["drive"]) for x in call("GET", "/docs?kind=all")[1]}
     new, pending, seen = SD.register_links(Tok(), placed, ids=ids, wait=60, sleep=slept.append)
-    assert seen and new == 2 and pending == ["2_統括委員会へのお願い_スケジュールとアプリの精査.docx"] and slept and sum(slept) <= 60    # SC-3 は登録済みのため、新規は SC-2 と手順書。ID のないファイルは未登録
+    assert seen and new == 2 and pending == ["2_統括委員会の検討事項.docx"] and slept and sum(slept) <= 60    # SC-3 は登録済みのため、新規は SC-2 と手順書。ID のないファイルは未登録
     got = {x["name"]: x["drive"] for x in call("GET", "/docs?kind=all")[1]}; assert got["SC-2_診療アルゴリズム.xlsx"] == "https://drive.google.com/file/d/1ZZZdEfGhIjKlMnOpQrStUvWxYz0SC2xx/view" and got["4_SR委員の手順書.docx"].endswith("/view")
     slept3 = []; late = lambda p: ("1LateLateLateLateLateLateLateLate00" if sum(slept3) >= 120 else "local-x") if os.path.basename(p).startswith("2_") else ids(p)
     assert SD.register_links(Tok(), placed, ids=late, sleep=slept3.append)[1] == [] and 120 <= sum(slept3) <= 300                    # 同期に 2分かかっても、待って登録する(もう一度実行しなくてよい)
@@ -943,7 +940,7 @@ def test_member_manuals_state_only_decided_facts():
     for n, t in docs.items():
         for ng in ("更新検索を行う", "検索の更新", "事務局が保管", "2027年3月に更新"): assert ng not in t, (n, ng)
         for ng in ("もう1名が確認", "1名が記入し", "確認して提出", "ポータルに戻らない(転送はポータルからドライブへの一方向)"): assert ng not in t, (n, ng)   # 研究特性・SR-5・SR-8 は、AI下書き → 2名がそれぞれ承認(統括委員長の決定 2026-11-27)
-        if not n.startswith("2_"):   # 統括委員会へのお願い(統括委員会だけが見る)は、日程の案を、案として載せる
+        if True:   # 日程は、どの文書にも載せない(統括委員長の指示)
             assert not re.search(r"20\d\d年[0-9〜]+月(末|上旬|中旬|下旬)|2027年[0-9]|期限は案", t), (n, re.findall(r".{0,20}(?:20\d\d年[0-9〜]+月(?:末|上旬|中旬|下旬)|2027年[0-9]).{0,10}", t)[:3])
     # 手順書は、各病院の委員の先生方にお願いする作業の手順書(統括委員長の指示 2026-11-29)。事務局は、統括委員長が操作する Claude Code だけで、人の役割ではない
     for n, t in docs.items(): assert "事務局" not in t, n
@@ -952,9 +949,14 @@ def test_member_manuals_state_only_decided_facts():
         for ng in ("統括委員長の決定", "根拠:", "企画書", "前回Scope", "ポータルが行うこと", "python3", "fetch.sh", "Cognito", "DynamoDB", "である。"): assert ng not in t, (n, ng)
         assert "統括委員長(華井)に連絡してください" in t and "委員以外の方に見せないでください" in t and ("統括委員長からのメールにあるアドレス" in t or n.startswith("6_")), n   # 論文PDFの手順は、SR委員の手順書の一部の詳細
     sr = docs["4_SR委員の手順書.docx"]; plan_ = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
-    for h in ("手順1 一次スクリーニング(題名と抄録)", "手順2 判定が分かれた文献", "手順3 二次スクリーニング(全文)", "手順4 採用した論文の登録", "手順5 研究特性の確認", "手順6 個別研究の評価(SR-5)",
-              "手順7 エビデンス総体の評価(SR-8)", "手順8 推奨文案と解説の下書き", "4.1 文献を選ぶ基準", "4.2 個別研究の評価の基準", "4.3 エビデンス総体の評価の基準"): assert h in sr, h
-    assert "ほかの担当の先生の判定を見ずに" in sr and "担当の先生 2名の内容が同じになると、確定します" in sr and "-2 は使いません" in sr and len(sr) < 5200, len(sr)
+    for h in ("手順1 一次スクリーニング(題名と抄録)", "手順2 判定が分かれた文献", "手順3 二次スクリーニング(全文)", "手順4 ハンドサーチで見つけた文献の追加", "手順5 採用した論文の登録", "手順6 研究特性の確認",
+              "手順7 個別研究の評価(SR-5)", "手順8 エビデンス総体の評価(SR-8)", "4.1 文献を選ぶ基準", "4.2 個別研究の評価の基準", "4.3 エビデンス総体の評価の基準"): assert h in sr, h
+    assert "ほかの担当の先生の判定を見ずに" in sr and "担当の先生 2名の内容が同じになると、確定します" in sr and "-2 は使いません" in sr and len(sr) < 4500, len(sr)
+    # 統括委員長の指示(2026-11-29): 文献の検索と登録は、統括委員長の作業ではない。SR委員の仕事は、一次・二次スクリーニングの確認と、ハンドサーチの追加。Minds にない運用は、論文 PDF の取り寄せの依頼だけ
+    assert "一次スクリーニングと二次スクリーニングの確認、ハンドサーチで見つけた文献の追加" in sr and "あらかじめ選んで、ポータルに保存してあります" in sr and "統括委員長(華井)に取り寄せを依頼してください" in sr
+    for n, t in members.items():
+        for ng in ("統括委員長が行い", "検索を実行", "推奨文案と解説の下書き", "題名の選別", "タイトルフィルタ", "COI 申告書", "メールでお知らせ", "状況を聞き", "アウトカムを理由に"): assert ng not in t, (n, ng)   # 根拠のない記載を書かない
+    assert "SR-5" not in docs["3_SR委員長の業務手順.docx"] and "第三者としてのご意見" in docs["3_SR委員長の業務手順.docx"]
     for it in plan_["SR項目"] + plan_["FRQ項目"]: assert it["名称"] in sr and "・".join(it["担当"] + (["公募"] if it.get("公募") else [])) in sr, it["名称"]     # 誰が担当かを、氏名で示す
     assert all(len(t) < 1700 for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}                            # 長くしない
     # 手順書の「」の中のボタン名・欄名は、画面に実在する(画面の外の語は、下の一覧だけ)
@@ -963,7 +965,7 @@ def test_member_manuals_state_only_decided_facts():
     for n, t in members.items():
         for q_ in re.findall(r"「([^」]+)」", t): assert q_ in web or q_ in outside or q_ in t.replace("「" + q_ + "」", ""), (n, q_)
     # 各画面の「手順書」は、手順書の該当の見出しを開く
-    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); hs = re.findall(r'manual\("([^"]+)"\)', js); assert len(hs) >= 6
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); hs = re.findall(r'manual\("([^"]+)"\)', js); assert len(hs) == 5 and 'manual("推奨の投票", "操作マニュアル")' in js and "3. 推奨の投票" in docs["1_操作マニュアル.docx"]
     for h in hs: assert h in sr, h
     assert 'manual("3. 手順", "総説執筆者の手順書")' in js and "\n3. 手順\n" in docs["5_総説執筆者の手順書.docx"] and "ガイドライン_Update版" in docs["5_総説執筆者の手順書.docx"]
     plan = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8")); dec = "\n".join(plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"])
@@ -971,7 +973,8 @@ def test_member_manuals_state_only_decided_facts():
 
 
 def test_search_runs_in_portal_without_manual_steps(env, monkeypatch):
-    """検索は、ポータルが実行する。決定済みの式・期間で PubMed を検索し、検索の記録と、スクリーニングの対象(題名・抄録つき)を登録する。人は、検索も、結果の貼り付けもしない。式が未確認の検索は、実行しない。"""
+    """スクリーニングの対象の文献は、あらかじめ選んで、ポータルに保存する(統括委員長の指示 2026-11-29。統括委員長の作業ではない)。プログラム(scripts/run_search.py --run)が、検索計画の式・期間で PubMed を検索し、
+    検索の記録と、スクリーニングの対象(題名・抄録つき)を登録する。検索の記録の検索者は「プログラム」。画面に、検索を実行するボタンを置かない。式が未確認の検索は、実行しない。"""
     import pubmed
     plan = [{"id": "P1-1", "query": "goshajinkigan neuropathy", "full_query": '(goshajinkigan neuropathy) AND ("2021/07/01"[dp] : "2026/10/01"[dp])', "start": "2021/07/01", "end": "2026/10/01", "confirmed": True, "proposal": False, "formula_kind": "手引き2017 の式"},
             {"id": "P1-2", "query": "x", "full_query": "x", "start": "2021/07/01", "end": "2026/10/01", "confirmed": False, "proposal": False, "formula_kind": "ASCO の式(P・C)+介入語"}]
@@ -980,10 +983,12 @@ def test_search_runs_in_portal_without_manual_steps(env, monkeypatch):
     ids = [str(40000000 + i) for i in range(7)]; asked = []
     def esearch(term, retstart=0, retmax=0): asked.append((term, retstart, retmax)); return {"count": len(ids), "ids": ids[retstart:retstart + retmax], "translation": "", "warnings": {}}
     monkeypatch.setattr(pubmed, "esearch", esearch); monkeypatch.setattr(pubmed, "fetch", lambda pm: {i: {"title": "T" + i, "authors": "A B", "authors_all": "A B", "journal": "J", "year": "2024", "doi": "", "abstract": "Abs " + i} for i in pm})
-    assert call("POST", "/search/P1/run", {}, R1)[0] == 403                                                                  # 実行は、統括委員会・事務局(決定 2026-11-20: 検索は事務局が実行する)
+    assert call("POST", "/search/P1/run", {}, R1)[0] == 403                                                                  # 委員は実行しない(プログラムが、統括委員会の権限で呼ぶ)
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert "runBtn" not in js and "検索を実行し、スクリーニングの対象に登録する" not in js and "全 CQ・FRQ の検索を実行する" not in js
+    assert '"--run" in argv' in open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read()
     c, r = call("POST", "/search/P1/run", {}); assert c == 200 and r["status"] == "完了" and r["results"] == [{"plan_id": "P1-1", "hits": 7, "added": 7, "duplicates": 0, "invalid": 0}]
     assert all(t == plan[0]["full_query"] for t, _, _ in asked)                                                              # 決定済みの式だけを使う(未確認の P1-2 は実行しない)
-    recs = call("GET", "/search/P1", who=R1)[1]; assert len(recs) == 1 and recs[0]["plan_id"] == "P1-1" and recs[0]["hits"] == 7 and recs[0]["query"] == plan[0]["full_query"] and recs[0]["period"] == "2021/07/01〜2026/10/01" and recs[0]["searcher"] == "華井明子"
+    recs = call("GET", "/search/P1", who=R1)[1]; assert len(recs) == 1 and recs[0]["plan_id"] == "P1-1" and recs[0]["hits"] == 7 and recs[0]["query"] == plan[0]["full_query"] and recs[0]["period"] == "2021/07/01〜2026/10/01" and recs[0]["searcher"] == "プログラム(検索計画の式と期間)"
     d = call("GET", "/screening/P1", who=R1)[1]; assert len(d["candidates"]) == 7 and all(x["title"].startswith("T4") and x["has_abstract"] and x["source"] == "検索(PubMed)" for x in d["candidates"]) and d["flow"]["db_hits"] == 7
     assert call("GET", f"/screening/P1/{ids[0]}/abstract", who=R1)[1]["abstract"] == "Abs " + ids[0]
     assert call("POST", "/search/P1/run", {})[0] == 409 and len(call("GET", "/search/P1")[1]) == 1                            # 実行済みの検索は、繰り返さない
@@ -1158,6 +1163,7 @@ def test_renamed_items_keep_their_files_in_drive(env, tmp_path):
     assert SD.carry(d3, [], True, "総論J_2_", ".docx") and not os.path.exists(d3) and SD.carry(d3, [], False, "総論J_2_", ".docx") and os.listdir(f3) == [os.path.basename(d3)]   # dry は表示だけ
     # Scope と Minds 様式のファイルにも、以前の名前を付ける
     s3c.put_object(Bucket=H.BUCKET, Key="scope/SC-4_鍼灸による予防.xlsx", Body=b"x"); d = next(x for x in call("GET", "/docs?kind=all")[1] if x["name"] == "SC-4_鍼灸による予防.xlsx"); assert d["old_names"] == ["SC-4_鍼灸(予防).xlsx"]
+    s3c.put_object(Bucket=H.BUCKET, Key="docs/2_統括委員会の検討事項.docx", Body=b"x"); d = next(x for x in call("GET", "/docs?kind=all")[1] if x["name"] == "2_統括委員会の検討事項.docx"); assert d["old_names"] == ["2_統括委員会へのお願い_スケジュールとアプリの精査.docx"]   # 名前を変えた文書は、共有ドライブのファイルの名前を変える
     fm = call("GET", "/export/N3/forms?sync=1")[1]["forms"]; assert fm[0]["name"] == "chap4_SR_1_鍼灸による予防.xlsx" and fm[0]["old_names"] == ["chap4_SR_1_鍼灸(予防).xlsx"] and call("GET", "/export/P1/forms?sync=1")[1]["forms"][0]["old_names"] == []
     assert os.path.exists(os.path.join(HERE, "..", "..", "soron", "out", "総論J_2_薬物療法の考え方(実際の処方)デュロキセチン.docx")) and not os.path.exists(os.path.join(HERE, "..", "..", "soron", "out", "総論J_2_デュロキセチン.docx"))
     SD.RENAMED.clear()
