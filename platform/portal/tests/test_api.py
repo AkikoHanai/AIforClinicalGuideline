@@ -461,27 +461,27 @@ def test_run_search_saves_and_imports_exact_lists(env, monkeypatch, tmp_path):
     import importlib, re
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); RS = importlib.import_module("run_search"); import pubmed
     plan = json.load(open(RS.PLAN, encoding="utf-8"))["searches"]
-    p22 = next(s for s in plan if s["id"] == "P2-2"); assert p22["proposal"] and not p22["confirmed"] and p22["query"].endswith("AND Mirogabalin") and p22["cq_name"] == "ガバペンチノイド(プレガバリン、ミロガバリン)(予防)"   # 予防へのミロガバリンの追加は、案(統括委員長の確認まで実行しない)
-    assert len(plan) == 21 and sum(s["proposal"] for s in plan) == 4 and sum(s["confirmed"] and not s["proposal"] for s in plan) == 10 and all(s["end"] == "2026/10/01" and s["full_query"].endswith(f'AND ("{s["start"]}"[dp] : "2026/10/01"[dp])') for s in plan)
-    assert next(s for s in plan if s["id"] == "T1-1")["start"] == "2021/12/13" and next(s for s in plan if s["id"] == "P1-1")["query"].startswith("goshajinkigan (neuropathy OR neurotoxi*)")
+    p22 = next(s for s in plan if s["id"] == "P2-M2"); assert p22["confirmed"] and not p22["proposal"] and p22["query"].endswith("AND Mirogabalin") and p22["cq_name"] == "ガバペンチノイド(プレガバリン、ミロガバリン)(予防)"   # 検索式は、共通+介入成分名(統括委員長の指示 2026-11-30)。ミロガバリンは MeSH の見出し語がないため、成分名
+    assert len(plan) == 18 and sum(s["proposal"] for s in plan) == 0 and sum(s["confirmed"] for s in plan) == 17 and all(s["end"] == "2026/10/01" and s["full_query"].endswith(f'AND ("{s["start"]}"[dp] : "2026/10/01"[dp])') for s in plan)
+    assert next(s for s in plan if s["id"] == "T1-M1")["start"] == "2021/12/13" and next(s for s in plan if s["id"] == "T1-M1")["query"].endswith('AND "Duloxetine Hydrochloride"[Mesh]') and next(s for s in plan if s["id"] == "P1-M1")["query"].endswith("AND goshajinkigan")
     # 模擬の PubMed: 文献ごとに出版日を持ち、期間で絞る
-    base = RS.s2d("2021/07/01"); DB = {"goshajinkigan": [(str(40000000 + i), base + __import__("datetime").timedelta(days=i * 37)) for i in range(25)], "duloxetine": [(str(41000000 + i), RS.s2d("2022/01/01")) for i in range(3)]}
+    base = RS.s2d("2021/07/01"); DB = {"goshajinkigan": [(str(40000000 + i), base + __import__("datetime").timedelta(days=i * 37)) for i in range(25)], "Duloxetine": [(str(41000000 + i), RS.s2d("2022/01/01")) for i in range(3)]}
     def esearch(term, retstart=0, retmax=0):
         key = next((k for k in DB if k in term), None); a, b = [RS.s2d(x) for x in re.findall(r'"(\d{4}/\d{2}/\d{2})"\[dp\]', term)]
         ids = [pm for pm, dt in DB.get(key, []) if a <= dt <= b]; return {"count": len(ids), "ids": ids[:retmax], "translation": "T(" + (key or "") + ")", "warnings": {}}
     monkeypatch.setattr(pubmed, "esearch", esearch)
     monkeypatch.setattr(pubmed, "fetch", lambda pmids, batch=200: {pm: {"title": "Title " + pm, "authors": "A B, et al", "authors_all": "A B, C D, E F, G H", "journal": "J", "year": "2023", "doi": "10.1/" + pm, "abstract": "Abs " + pm} for pm in pmids if pm != "40000003"})
     ids, n = RS.all_pmids("goshajinkigan", RS.s2d("2021/07/01"), RS.s2d("2026/10/01"), limit=4); assert n == 25 and len(ids) == 25 and len(set(ids)) == 25      # 上限 4 件でも、期間を分けて全件
-    out = str(tmp_path / "res"); summ = RS.fetch_all(plan, out, only={"P1-1", "T1-1", "T2-1"}, limit=4)
-    assert [(x[0], x[7], x[8], x[9], x[10]) for x in summ] == [("P1-1", 25, 25, "一致", 1), ("T1-1", 3, 3, "一致", 0), ("T2-1", 0, 0, "一致", 0)]
-    rows = list(__import__("csv").reader(open(os.path.join(out, "P1-1_CQ1-牛車腎気丸.csv"), encoding="utf-8-sig"))); assert len(rows) == 26 and rows[1][1:4] == ["40000000", "Title 40000000", "A B, C D, E F, G H"]
-    assert RS.fetch_all(plan, str(tmp_path / "res2"), limit=4) and os.path.exists(os.path.join(str(tmp_path / "res2"), "T2-1_CQ2-アミトリプチリン.json")) and not any(os.path.exists(os.path.join(str(tmp_path / "res2"), f)) for f in ("T2-2_CQ2-アミトリプチリン.json", "N1-3_CQ1-冷却・圧迫.json", "F4-2_CQ2-薬物の併用療法.json", "F4-1_CQ2-薬物の併用療法.json", "T3-2_CQ2-ミロガバリン.json"))               # 未確認の式は、指定しない限り取得しない
+    out = str(tmp_path / "res"); summ = RS.fetch_all(plan, out, only={"P1-M1", "T1-M1", "T2-M1"}, limit=4)
+    assert [(x[0], x[7], x[8], x[9], x[10]) for x in summ] == [("P1-M1", 25, 25, "一致", 1), ("T1-M1", 3, 3, "一致", 0), ("T2-M1", 0, 0, "一致", 0)]
+    rows = list(__import__("csv").reader(open(os.path.join(out, "P1-M1_CQ1-牛車腎気丸.csv"), encoding="utf-8-sig"))); assert len(rows) == 26 and rows[1][1:4] == ["40000000", "Title 40000000", "A B, C D, E F, G H"]
+    assert RS.fetch_all(plan, str(tmp_path / "res2"), limit=4) and os.path.exists(os.path.join(str(tmp_path / "res2"), "T2-M1_CQ2-アミトリプチリン.json")) and not any(os.path.exists(os.path.join(str(tmp_path / "res2"), f)) for f in ("F4-M1_CQ2-薬物の併用療法.json",))               # 未確認の式は、指定しない限り取得しない
     class Tok:
         def call(self, method, path, body=None): return call(method, path, body, R1 if path.endswith("/P1") or "/P1/" in path else CHAIR)[1]
     call("POST", "/screening/P1/candidates", {"source": "ハンドサーチ", "why": "先に登録", "items": [{"pmid": "40000001"}]}, R1)
-    done = RS.import_all(Tok(), out, "元雄良治", batch=10); assert ("P1-1", 25, 24, 1) in done and ("T1-1", 3, 3, 0) in done
+    done = RS.import_all(Tok(), out, "元雄良治", batch=10); assert ("P1-M1", 25, 24, 1) in done and ("T1-M1", 3, 3, 0) in done
     assert RS.import_all(Tok(), out, "元雄良治") == []                                                                                           # 同じ検索を二重に登録しない
-    s = call("GET", "/search/P1", who=R1)[1][0]; assert s["hits"] == 25 and s["searcher"] == "元雄良治" and s["period"] == "2021/07/01〜2026/10/01" and "手引き2017" in s["note"]
+    s = call("GET", "/search/P1", who=R1)[1][0]; assert s["hits"] == 25 and s["searcher"] == "元雄良治" and s["period"] == "2021/07/01〜2026/10/01" and "共通+介入成分名" in s["note"]
     f = call("GET", "/screening/P1", who=R1)[1]["flow"]; assert (f["db_hits"], f["cand_db"], f["cand_other"], f["duplicates"], f["cands"]) == (25, 24, 1, 1, 25)
     assert call("GET", "/screening/P1/40000002/abstract", who=R1)[1]["abstract"] == "Abs 40000002"
     import openpyxl
@@ -1251,9 +1251,13 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
     import pubmed, title_filter, json as J
     R = title_filter.RULES; assert R["論理式"] == "(A OR (B AND C)) AND D" and len(R["A"]) == 5 and len(R["B"]) == 8 and len(R["C"]) == 13
     assert R["A"][0] == "CIPN" and "neuropath*" in R["B"] and "eribulin" in R["C"] and "paraesthes*" in R["B"]
-    plan_ = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8"))["searches"]
-    for cq, terms in R["D"].items():   # D 群は、その CQ の確認済みの検索式にある介入語だけ(語を足していない)
-        qs = " ".join(s_["query"].lower() for s_ in plan_ if s_["cq"] == cq and s_["confirmed"]); assert qs, cq
+    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); plan_ = sp["searches"]
+    for s_ in plan_:   # 検索式は、共通(ASCO の式の P・C)+介入成分名(統括委員長の指示 2026-11-30)。MeSH の見出し語がない成分は、成分名
+        assert s_["query"].startswith('((survivor OR (survivor AND cancer) OR "cancer survivor" OR cancer)) AND ((neuropathy OR ') and not s_["proposal"], s_["id"]
+        term = s_["query"].split("neoplasms/complications)) AND ", 1)[1]; assert "[Mesh]" in term or term in ("goshajinkigan", "Mirogabalin"), s_["id"]
+    assert len(plan_) == 18 and [s_["id"] for s_ in plan_ if not s_["confirmed"]] == ["F4-M1"] and len(sp["replaced"]) == 21        # 併用療法は、件数が上限を超えるため、実行しない。以前の式は、記録として残す
+    for cq, terms in R["D"].items():   # D 群は、その CQ の検索式(現在の式、以前の式)と、前回Scope の ASCO の式にある介入語だけ(語を足していない)
+        qs = " ".join([s_["query"] for s_ in plan_ if s_["cq"] == cq] + [o["query"] for o in sp["replaced"] if o["cq"] == cq] + [sp["scope_formula"]["formula"]]).lower(); assert any(s_["cq"] == cq and s_["confirmed"] for s_ in plan_), cq
         for t in terms: assert t.lower() in qs, (cq, t)
     sc = lambda cq, ti, ab: title_filter.screen(cq, ti, ab)
     assert sc("T1", "Duloxetine for chemotherapy-induced peripheral neuropathy", "x")["decision"] == "採用候補"                       # A と D

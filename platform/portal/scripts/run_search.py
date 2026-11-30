@@ -1,7 +1,7 @@
 """検索計画(platform/data/search_plan.json)の検索を PubMed で実行し、結果(件数と、PMID・題名・著者の一覧)を保存する(Mac で実行。AWS は不要)。
   python3 platform/portal/scripts/run_search.py                      件数だけを調べる(全検索。未確認の式も、件数は調べる)
   python3 platform/portal/scripts/run_search.py --fetch              確認済みの検索の文献を取得して保存する
-  python3 platform/portal/scripts/run_search.py --fetch --only P1-1,T1-1      指定した検索だけ(未確認の式は、--only で指定したときだけ取得する)
+  python3 platform/portal/scripts/run_search.py --fetch --only P1-M1,T1-M1      指定した検索だけ(未確認の式は、--only で指定したときだけ取得する)
   python3 platform/portal/scripts/run_search.py --import <メールアドレス> --searcher <検索者の氏名> --dir <保存先>
                                                                       保存した結果を、ポータルの「検索の記録」と「スクリーニング」に登録する
   python3 platform/portal/scripts/run_search.py --run <メールアドレス>      ポータル(AWS)の側で、検索計画の検索を実行し、スクリーニングの対象を登録する(確認済みの式だけ)

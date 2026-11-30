@@ -292,7 +292,7 @@
  ],
  "運営方針": "前回のものを踏襲しAIなどで効率化を図る。総論執筆を謝金対象業務とし、WG委員が総論執筆を担当。文献複写が必要なものは監修者に相談後、華井が取り寄せる(千葉大経由で無料)",
  "企画書に記載がない事項": [
-  "選択基準(前回Scope踏襲と解釈。変更は承認が必要)。検索期間の終了日と検索式は決定済み(2026-11-20)。前回の式が記録に残っていない検索(search_plan.json の「未確認」)の式は、統括委員会が確認する",
+  "選択基準(前回Scope踏襲と解釈。変更は承認が必要)。検索期間の終了日は決定済み(2026-11-20)。検索式は、共通＋介入成分名の規則で決まる(2026-11-30)。併用療法の介入成分名は、決まっていない",
   "スケジュール(公開時期の日付)",
   "推奨作成会議の運営",
   "新規介入の追加(記載なし=追加しない)",
@@ -403,6 +403,7 @@
     "AI の一次スクリーニング(題名による選別)の規則。A群(CIPN特異的用語): CIPN, chemotherapy-induced peripheral neuropathy, chemotherapy-induced neuropathy, chemotherapy-related neuropathy, chemotherapy-induced neurotoxicity。B群(神経障害関連用語): neuropath*, neurotox*, paresthes*, paraesthes*, dysesthes*, dysaesthes*, numbness, tingling。C群(抗がん薬関連用語): chemotherap*, antineoplastic*, anticancer*, taxane*, platinum, paclitaxel, docetaxel, oxaliplatin, cisplatin, carboplatin, vincristine, bortezomib, eribulin等。D群(介入関連用語): 各CQに規定された介入名およびその同義語。採用候補の論理式: (A OR (B AND C)) AND D。AIが各CQの検索式により取得された全データベースの文献検索結果を対象とし、重複文献を除去した後、題名および抄録に基づく一次スクリーニングを実施し、適格性の判断が困難な文献は全文評価の対象とする(統括委員長の指示 2026-11-30)",
     "「予防」は被疑薬投与前から投与中の症状出現前の介入、「治療」は被疑薬投与後にCIPN症状を認めた後での介入とする(統括委員長の指示 2026-11-30)",
     "旧文書 2件(1_Scope改訂案.docx、2_患者代表への依頼書と回答用紙.docx)を削除する(統括委員長の指示 2026-11-30)",
-    "AIによるSRの確認・修正が可能かつ、ハンドサーチ論文の事後登録が可能なシステムとして構築する(統括委員長の指示 2026-11-30)"
+    "AIによるSRの確認・修正が可能かつ、ハンドサーチ論文の事後登録が可能なシステムとして構築する(統括委員長の指示 2026-11-30)",
+    "検索式は、共通＋介入成分名(なるべくMesh)のルールに従う(統括委員長の指示 2026-11-30)"
  ]
 }

@@ -347,7 +347,7 @@
       const recOf = (pl) => list.find((r) => r.plan_id === pl.id);
       const planCard = !(ref.plan || []).length ? "" : `<div class="card"><h3>検索(PubMed)</h3>
         <table><tr><th>検索式</th><th>検索期間</th><th>検索日・検索者</th><th class="nw">件数</th></tr>${ref.plan.map((pl) => { const r = recOf(pl); return `<tr><td class="w mono">${esc(pl.query)}</td><td class="nw">${esc(pl.start)}〜${esc(pl.end)}</td>
-          <td class="nw">${r ? `${esc(r.date)} ${esc(r.searcher)}` : pl.confirmed ? "記録なし" : "式が未確認"}</td><td class="num">${r ? esc(r.hits) : ""}</td></tr>`; }).join("")}</table>
+          <td class="nw">${r ? `${esc(r.date)} ${esc(r.searcher)}` : pl.confirmed ? "記録なし" : "実行しない(件数が上限を超える)"}</td><td class="num">${r ? esc(r.hits) : ""}</td></tr>`; }).join("")}</table>
         ${run.status === "実行中" ? `<p class="note">検索を実行中(${esc((run.at || "").slice(11, 16))} UTC 開始)。再読み込みで、結果を表示します。</p>` : run.status === "失敗" ? `<p class="note need">検索に失敗しました: ${esc(run.error || "")}</p>` : ""}
         ${list.some((r) => r.plan_id) ? `<p><a href="#screening?cq=${esc(cqid)}">スクリーニングを開く</a></p>` : ""}</div>`;
       m.innerHTML = `<h2>検索の記録(Minds SR-1 データベース検索結果)</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("文献を選ぶ基準")}</div>

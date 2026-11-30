@@ -6,7 +6,7 @@
  2. 根拠の引用文は、その出典(企画書、提案書v2、前回Scope、統括委員長の決定の記録、プログラム)の本文に、その文字のまま存在する(存在しなければ NG)。
  3. 文中の「 」の語(画面のボタン名・欄名)は、画面のプログラムに、その文字のまま存在する(存在しなければ NG)。
  4. 担当表の氏名と項目名は、企画書の機械可読版(approved_plan.json)に存在する(存在しなければ NG)。
- 5. AI の一次スクリーニングの規則の表の語は、規則のファイル(title_filter.json)にあり、A〜C 群は統括委員長の指示の文に、D 群は確認済みの検索式にある。
+ 5. AI の一次スクリーニングの規則の表の語は、規則のファイル(title_filter.json)にあり、A〜C 群は統括委員長の指示の文に、D 群は検索式(現在の式と、以前の式)にある。
 このリポジトリの中で照合できない根拠(Minds のマニュアル、ログイン画面の表記など)は、「照合できない」として一覧に出す。"""
 import glob, html, json, os, re, sys, unicodedata, zipfile
 import xml.etree.ElementTree as ET
@@ -54,7 +54,8 @@ def load():
             "決定": "\n".join(P[dkey]), "記載がない事項": "\n".join(P[ukey]), "規則": rd("..", "CLAUDE.md"),
             "計画": json.dumps({k: P[k] for k in ("タイトル", "体制", "SR項目", "FRQ項目", "総論")}, ensure_ascii=False),
             "画面": ui, "handler": rd("portal", "api", "handler.py"), "units2023": json.load(open(os.path.join(ROOT, "data", "gl2023", "units.json"), encoding="utf-8")),
-            "検索計画": json.load(open(os.path.join(ROOT, "data", "search_plan.json"), encoding="utf-8"))["searches"], "rd": rd}
+            "検索計画": json.load(open(os.path.join(ROOT, "data", "search_plan.json"), encoding="utf-8"))["searches"], "rd": rd,
+            "検索式の全文": (lambda sp: " ".join([x["query"] for x in sp["searches"]] + [x["query"] for x in sp.get("replaced", [])] + [sp["scope_formula"]["formula"]]).lower())(json.load(open(os.path.join(ROOT, "data", "search_plan.json"), encoding="utf-8")))}
 
 
 KIND_LABEL = {"企画書": "企画書 Ver1.2", "提案書v2": "提案書v2", "前回Scope": "前回Scope(2021年)", "決定": "統括委員長の決定の記録", "記載がない事項": "企画書に記載がない事項の記録", "規則": "CLAUDE.md(統括委員長の規則)",
@@ -89,11 +90,11 @@ def check_basis(b, text, C, others):
     if k == "2023年版":
         u = next((u for u in C["units2023"] if norm(u["chapter_title"]) in norm(text) and norm(u.get("section_title", "")) in norm(text) and norm(u["author2023"]) in norm(text)), None)
         return ("OK" if u and norm(u["chapter_pages"]) in norm(text) else "NG", "章の題名・ページ・執筆者が、2023年版のデータ(data/gl2023/units.json)と一致")
-    if k == "規則の語":   # 規則の表の語が、規則のファイルにあり、A〜C 群は統括委員長の指示の文に、D 群は確認済みの検索式にある
+    if k == "規則の語":   # 規則の表の語が、規則のファイルにあり、A〜C 群は統括委員長の指示の文に、D 群は検索式(現在の式と、以前の式)にある
         TF = json.loads(C["rd"]("portal", "api", "title_filter.json")); g = text[0]; terms = text.split(" | ", 1)[1].split("、")
-        pool = TF[g] if g in "ABC" else [t for v in TF["D"].values() for t in v]; qs = " ".join(s_["query"].lower() for s_ in C["検索計画"] if s_.get("confirmed"))
+        pool = TF[g] if g in "ABC" else [t for v in TF["D"].values() for t in v]; qs = C["検索式の全文"]
         bad = [t for t in terms if t not in pool or (norm(t) not in norm(C["決定"]) if g in "ABC" else t.lower() not in qs)]
-        return ("NG" if bad else "OK", ("規則のファイルと、" + ("統括委員長の指示の文" if g in "ABC" else "確認済みの検索式") + "に、全ての語がある") if not bad else "ない語: " + "、".join(bad))
+        return ("NG" if bad else "OK", ("規則のファイルと、" + ("統括委員長の指示の文" if g in "ABC" else "検索式(現在の式と、以前の式)") + "に、全ての語がある") if not bad else "ない語: " + "、".join(bad))
     if k == "決定なし": return ("OK" if norm(b["absent"]) not in norm(C["決定"]) else "NG", f"決定の記録に「{b['absent']}」がない")
     if k == "文書内": return ("OK" if any(norm(q) in norm(o) for o in others) else "NG", q)
     if k == "見出し": return ("対象外", "")

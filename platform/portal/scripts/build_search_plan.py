@@ -1,8 +1,8 @@
 """検索計画(platform/data/search_plan.json)を作る。
   python3 platform/portal/scripts/build_search_plan.py
-統括委員長の決定(2026-11-20): 検索期間は 2026年10月1日まで。検索式は前回(2023年版)の式。
-前回の式は、2023年版の検索過程の記録(platform/prior_worksheets)から写す。記録に式が残っていない検索は「未確認」とし、
-統括委員会(または SR担当)が式を確認するまで、文献の取得と登録を行わない(件数の確認だけを行う)。"""
+統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。
+共通は、前回Scope の ASCO の式の P節と C節。介入成分名は、MeSH の見出し語がある成分は "見出し語"[Mesh]、ない成分(牛車腎気丸、ミロガバリン)は成分名。見出し語は PubMed で確認した(2026-11-30)。
+検索期間は 2026年10月1日まで(2026-11-20 の決定)。開始日は、前回の検索の終了日の翌日。2026-11-29 までの式(前回の式と案)は、OLD に記録として残す。"""
 import json, os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,6 +42,25 @@ S = [
  ("F4-2", "F4", "CQ2-薬物の併用療法", '((survivor OR (survivor AND cancer) OR "cancer survivor" OR cancer)) AND ("combination therapy"[tiab] OR "combined therapy"[tiab]) AND (neuropathy[tiab] OR "chemotherapy-induced peripheral neuropathy"[tiab] OR CIPN[tiab])', "案(神経障害の語を題名・抄録に限定した式)", "F4-1 の C 節を、題名・抄録の神経障害の語に限定した案。コネクタでの確認では 57 件(2021/07〜2026/10)。CIPN の語に限ると 11 件。統括委員会の承認が必要", False, "", "2021/07/01", GL, ["案である。F4-1 の代わりに使う場合は、統括委員会の承認が必要。前回の式ではない"]),
 ]
 
+OLD = S   # 2026-11-29 までの式(前回の式と案)。search_plan.json の replaced に、記録として残す
+RULE = "共通+介入成分名(MeSH)"; RULE_N = "共通+介入成分名(MeSH の見出し語がない成分)"
+SRC = "統括委員長の指示(2026-11-30): 共通＋介入成分名(なるべくMesh)。見出し語と件数は、PubMed で確認した(2026-11-30)"
+# (以前の検索の ID, 新しい ID, 介入成分名, MeSH の見出し語か, 実行するか, 件数(2026-11-30 PubMed), 注意)
+MAP = [("P1-1", "P1-M1", "goshajinkigan", False, True, 18, ["牛車腎気丸は MeSH の見出し語がない(補助概念 gosha-jinki-gan)。成分名で検索する"]),
+       ("P2-1", "P2-M1", '"Pregabalin"[Mesh]', True, True, 34, []), ("P2-2", "P2-M2", "Mirogabalin", False, True, 21, ["ミロガバリンは MeSH の見出し語がない(補助概念)。成分名で検索する"]),
+       ("P3-1", "P3-M1", '"Acetylcarnitine"[Mesh]', True, True, 7, []), ("N1-1", "N1-M1", '"Cryotherapy"[Mesh]', True, True, 128, []), ("N1-2", "N1-M2", '"Compression Bandages"[Mesh]', True, True, 30, []),
+       ("N2-1", "N2-M1", '("Exercise"[Mesh] OR "Exercise Therapy"[Mesh])', True, True, 1086, []), ("N3-1", "N3-M1", '"Acupuncture Therapy"[Mesh]', True, True, 327, []),
+       ("T1-1", "T1-M1", '"Duloxetine Hydrochloride"[Mesh]', True, True, 40, []), ("T2-1", "T2-M1", '"Amitriptyline"[Mesh]', True, True, 12, []),
+       ("T3-1", "T3-M1", '"Pregabalin"[Mesh]', True, True, 34, []), ("T3-2", "T3-M2", "Mirogabalin", False, True, 21, ["ミロガバリンは MeSH の見出し語がない(補助概念)。成分名で検索する"]),
+       ("N4-1", "N4-M1", '("Exercise"[Mesh] OR "Exercise Therapy"[Mesh])', True, True, 1086, []), ("N5-1", "N5-M1", '"Acupuncture Therapy"[Mesh]', True, True, 327, []),
+       ("F1-1", "F1-M1", '"Vitamin B 12"[Mesh]', True, True, 45, []), ("F2-1", "F2-M1", '"Anti-Inflammatory Agents, Non-Steroidal"[Mesh]', True, True, 355, []),
+       ("F3-1", "F3-M1", '"Analgesics, Opioid"[Mesh]', True, True, 856, []),
+       ("F4-1", "F4-M1", '"Drug Therapy, Combination"[Mesh]', True, False, 25840, ["25,840 件で、ポータルの 1つの CQ の上限(8,000 件)を超えるため、実行しない。併用療法の介入成分名を、統括委員長が決める"])]
+S = []; COUNTS = {}
+for old_id, new_id, term, mesh, ok, n, notes in MAP:
+    o = next(x for x in OLD if x[0] == old_id); COUNTS[new_id] = n
+    S.append((new_id, o[1], o[2], asco(term), RULE if mesh else RULE_N, SRC, ok, o[7], o[8], o[9], notes))
+
 plan = json.load(open(os.path.join(ROOT, "governance", "approved_plan.json"), encoding="utf-8"))
 names = {it["id"]: it["名称"] for it in plan["SR項目"] + plan["FRQ項目"]}; dirs = {d for it in plan["SR項目"] + plan["FRQ項目"] for d in it["dir"]}
 out = []
@@ -49,10 +68,13 @@ for sid, cq, d, q, kind, src, ok, prior_end, start, basis, notes in S:
     assert cq in names and d in dirs and q.count("(") == q.count(")"), sid
     out.append({"id": sid, "cq": cq, "cq_name": names[cq], "dir": d, "database": "PubMed", "query": q, "formula_kind": kind, "formula_source": src, "confirmed": ok, "prior_end": prior_end,
                 "start": start, "start_basis": basis, "end": END, "notes": notes, "full_query": f'({q}) AND ("{start}"[dp] : "{END}"[dp])'})
-for s_ in out: s_["proposal"] = s_["id"] in ("N1-3", "T2-2", "F4-2", "P2-2")   # 案は、確認済み・未確認の件数に数えず、--only で指定したときだけ取得する
+for s_ in out: s_["proposal"] = False   # 案はない(全ての式が、規則で決まる)
 assert {s["cq"] for s in out} == set(names)
-_old = os.path.join(ROOT, "data", "search_plan.json"); _keep = {k: v for k, v in (json.load(open(_old, encoding="utf-8")) if os.path.exists(_old) else {}).items() if k not in ("decision", "date_field", "searches")}   # 確認結果(mesh_check、count_check、recall_check)は残す
-json.dump({**_keep, "decision": "統括委員長の決定(2026-11-20): 検索期間は 2026年10月1日まで。検索式は前回(2023年版)の式。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
+_old = os.path.join(ROOT, "data", "search_plan.json"); _keep = {k: v for k, v in (json.load(open(_old, encoding="utf-8")) if os.path.exists(_old) else {}).items() if k not in ("decision", "date_field", "searches", "replaced", "counts_2026-11-30")}   # 確認結果(mesh_check、count_check、recall_check)は残す
+json.dump({**_keep, "decision": "統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。検索期間は 2026年10月1日まで(2026-11-20)。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
+           "counts_2026-11-30": {"by": "式と期間をそのまま検索した件数。P1-M1・P2-M1・P3-M1・N1-M1・N3-M1・N5-M1・T1-M1・T2-M1・T3-M1・F2-M1・F4-M1 は PubMed コネクタ(2026-11-30)。N1-M2・N2-M1・N4-M1・F1-M1・F3-M1 は 2026-11-22 の件数、P2-M2・T3-M2 は 2026-11-27 の件数(式が同じ)", "counts": COUNTS,
+                                 "比較(同じ期間。以前の式の件数は 2026-11-22・11-27 の記録)": {"プレガバリン": "成分名 73 → MeSH 34", "アセチルLカルニチン": "成分名 14 → MeSH 7", "冷却": "成分名 242 → MeSH 128", "鍼灸": "成分名 734 → MeSH 327", "デュロキセチン": "成分名 114 → MeSH 40", "ミロガバリン": "成分名 21、補助概念の指定 9", "牛車腎気丸": "手引き2017 の式 19、成分名 18、補助概念の指定 6", "NSAIDs": "手引き2017 の式 22 → MeSH 355", "アミトリプチリン": "amitriptyline/ketamine 31 → MeSH 12"}},
+           "replaced": [{"id": o[0], "cq": o[1], "query": o[3], "formula_kind": o[4]} for o in OLD],
            "date_field": "dp(出版日。2023年版の記録と同じ)", "searches": out}, open(os.path.join(ROOT, "data", "search_plan.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 print(len(out), "検索(案を除く", sum(not s["proposal"] for s in out), "。確認済み", sum(s["confirmed"] for s in out), "/ 未確認", sum(not s["confirmed"] and not s["proposal"] for s in out), "/ 案", sum(s["proposal"] for s in out), ")")
 

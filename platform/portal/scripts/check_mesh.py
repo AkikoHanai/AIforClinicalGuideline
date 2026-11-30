@@ -1,6 +1,6 @@
 """検索式の用語を、PubMed のシソーラス(MeSH)で確認する(Mac で実行。AWS は不要)。
   python3 platform/portal/scripts/check_mesh.py
-内容: 検索計画(platform/data/search_plan.json)の 17 検索について、PubMed が解釈した式(querytranslation)と件数を表示する。
+内容: 検索計画(platform/data/search_plan.json)の検索について、PubMed が解釈した式(querytranslation)と件数を表示する。
       式に含まれる [Mesh] の見出し語は、1 語ずつ [MeSH Terms] で検索し、件数が 0 の語(見出し語でない語)を表示する。
       PubMed の警告(認識できなかった語句)も表示する。結果は search_results/mesh_check.csv にも保存する。"""
 import csv, json, os, re, sys
