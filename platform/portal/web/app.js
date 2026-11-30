@@ -338,7 +338,7 @@
       const [list, ref, run] = await Promise.all([api("/search/" + cqid), api(`/search/${cqid}/reference`), api(`/search/${cqid}/run`)]); const cur = list.find((r) => r.id === q.edit) || {};
       const old = (d) => String(d || "").replace(/^CQ\d+-/, ""), ends = (ref.last_search_end_2023 || []).map(old);   // 2023年版の作業フォルダの名前(CQ1-… など)は、名称だけを示す
       const refCard = !(ref.formula || []).length && !(ref.prior || []).length ? "" : `<div class="card"><h3>参考: 検索式の案、2023年版の検索過程</h3>
-        ${ends.length ? `<p>2023年版の検索の終了日: <b>${esc(ends.length === 1 ? ends[0].split(": ").pop() : ends.join("、"))}</b>(今回の検索期間: この翌日 〜 2026-10-01)</p>` : '<p>2023年版の検索の終了日: 記録なし</p>'}
+        ${ends.length ? `<p>2023年版の検索の終了日: <b>${esc(ends.length === 1 ? ends[0].split(": ").pop() : ends.join("、"))}</b>(今回の検索期間: この翌日 〜 ${esc(((ref.plan || [])[0] || {}).end || "")})</p>` : '<p>2023年版の検索の終了日: 記録なし</p>'}
         ${(ref.formula || []).map((f, i) => `<p><b>検索式の案${ref.formula.length > 1 ? `(${esc(old(f.dir))})` : ""}</b> 介入語: ${esc(f.terms)}<br><span class="mono">${esc(f.query)}</span>${ed ? `<br><button data-fill="${i}">検索式の欄に写す(日付の条件を追加する)</button>` : ""}</p>`).join("")}
         ${(ref.prior || []).length ? `<details><summary>2023年版の検索過程(${ref.prior.length} 件)</summary><table><tr><th>CQ</th><th>文書</th><th>データベース</th><th>検索期間(原文)</th><th>検索式(原文)</th><th>件数・除外の記載(原文)</th></tr>
           ${ref.prior.map((p) => `<tr><td>${esc(old(p.dir))}</td><td>${esc(p.file)}</td><td>${esc(p.database)}</td><td>${esc(p.period_text)}</td><td class="w">${esc(p.query)}</td><td class="w">${esc((p.flow_lines || []).join(" / "))}</td></tr>`).join("")}</table></details>` : ""}
@@ -359,7 +359,7 @@
           </div>
         ${ed ? `<details class="card" ${cur.id ? "open" : ""}><summary>担当委員が自分で検索した場合の記録</summary>
           <div class="row"><label>データベース <input id="sDb" size="14" value="${esc(cur.database || "PubMed")}"></label><label>検索日 <input id="sDate" type="date" value="${esc(cur.date || "")}"></label>
-            <label>検索者 <input id="sWho" size="14" value="${esc(cur.searcher || S.me.name || "")}"></label><label>検索期間 <input id="sPeriod" size="26" placeholder="例: 2021-07-01〜2026-10-01" value="${esc(cur.period || "")}"></label>
+            <label>検索者 <input id="sWho" size="14" value="${esc(cur.searcher || S.me.name || "")}"></label><label>検索期間 <input id="sPeriod" size="26" placeholder="例: 2021-07-01〜2026-11-30" value="${esc(cur.period || "")}"></label>
             <label>件数 <input id="sHits" type="number" min="0" size="8" value="${esc(cur.hits ?? "")}"></label></div>
           <div class="row"><label>検索式<br><textarea id="sQuery" rows="4" cols="90">${esc(cur.query || "")}</textarea></label></div>
           <div class="row"><label>備考 <input id="sNote" size="70" value="${esc(cur.note || "")}"></label><button id="sSave" class="primary">${cur.id ? "修正を保存" : "記録する"}</button>${cur.id ? ` <a href="#search?cq=${esc(cqid)}">修正をやめる</a>` : ""}</div></details>` : ""}

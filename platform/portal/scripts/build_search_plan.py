@@ -2,11 +2,11 @@
   python3 platform/portal/scripts/build_search_plan.py
 統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。
 共通は、前回Scope の ASCO の式の P節と C節。介入成分名は、MeSH の見出し語がある成分は "見出し語"[Mesh]、ない成分(牛車腎気丸、ミロガバリン)は成分名。見出し語は PubMed で確認した(2026-11-30)。
-検索期間は 2026年10月1日まで(2026-11-20 の決定)。開始日は、前回の検索の終了日の翌日。2026-11-29 までの式(前回の式と案)は、OLD に記録として残す。"""
+検索期間は 2026年11月30日まで(統括委員長の指示 2026-11-30。2026-11-20 の決定の 10月1日から延ばした)。開始日は、前回の検索の終了日の翌日。2026-11-29 までの式(前回の式と案)は、OLD に記録として残す。"""
 import json, os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-END = "2026/10/01"
+END = "2026/11/30"
 P = '((survivor OR (survivor AND cancer) OR "cancer survivor" OR cancer))'
 C = ('((neuropathy OR "neuropathy" OR "neuropathies" OR chemotherapy-induced OR "chemotherapy-induced neuropathy" OR "chemotherapy-induced peripheral neuropathy" OR CIPN '
      'OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications))')
@@ -74,9 +74,9 @@ for sid, cq, d, q, kind, src, ok, prior_end, start, basis, notes in S:
 for s_ in out: s_["proposal"] = False   # 案はない(全ての式が、規則で決まる)
 assert {s["cq"] for s in out} == set(names)
 _old = os.path.join(ROOT, "data", "search_plan.json"); _keep = {k: v for k, v in (json.load(open(_old, encoding="utf-8")) if os.path.exists(_old) else {}).items() if k not in ("decision", "date_field", "searches", "replaced", "counts_2026-11-30", "sr_version")}   # 確認結果(mesh_check、count_check、recall_check)は残す
-json.dump({**_keep, "sr_version": "2026-11-30",   # SR の版(統括委員長の指示 2026-11-30: 11月30日付で再SR)。版を変えると、setup_portal.sh が、以前の検索の記録と文献を除いて、検索し直す
-           "decision": "統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。検索期間は 2026年10月1日まで(2026-11-20)。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
-           "counts_2026-11-30": {"by": "式と期間をそのまま検索した件数。P1-M1・P2-M1・P3-M1・N1-M1・N3-M1・N5-M1・T1-M1・T2-M1・T3-M1・F2-M1・F4-M1 は PubMed コネクタ(2026-11-30)。N1-M2・N2-M1・N4-M1・F1-M1・F3-M1 は 2026-11-22 の件数、P2-M2・T3-M2 は 2026-11-27 の件数(式が同じ)", "counts": COUNTS,
+json.dump({**_keep, "sr_version": "2026-11-30(検索期間 2026/11/30 まで)",   # SR の版(統括委員長の指示 2026-11-30: 11月30日付で再SR)。版を変えると、setup_portal.sh が、以前の検索の記録と文献を除いて、検索し直す
+           "decision": "統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。検索期間は 2026年11月30日まで(2026-11-30 に、10月1日から延ばした)。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
+           "counts_2026-11-30": {"period_end": "2026/10/01(件数を数えた時の検索期間の終わり。2026/11/30 までの件数は、実行した時の検索の記録に出る)", "by": "式と期間をそのまま検索した件数。P1-M1・P2-M1・P3-M1・N1-M1・N3-M1・N5-M1・T1-M1・T2-M1・T3-M1・F2-M1・F4-M1 は PubMed コネクタ(2026-11-30)。N1-M2・N2-M1・N4-M1・F1-M1・F3-M1 は 2026-11-22 の件数、P2-M2・T3-M2 は 2026-11-27 の件数(式が同じ)", "counts": COUNTS,
                                  "比較(同じ期間。以前の式の件数は 2026-11-22・11-27 の記録)": {"プレガバリン": "成分名 73 → MeSH 34", "アセチルLカルニチン": "成分名 14 → MeSH 7", "冷却": "成分名 242 → MeSH 128", "鍼灸": "成分名 734 → MeSH 327", "デュロキセチン": "成分名 114 → MeSH 40", "ミロガバリン": "成分名 21、補助概念の指定 9", "牛車腎気丸": "手引き2017 の式 19、成分名 18、補助概念の指定 6", "NSAIDs": "手引き2017 の式 22 → MeSH 355", "アミトリプチリン": "amitriptyline/ketamine 31 → MeSH 12"},
                                  "併用療法の条件ごとの件数(2021/07/01〜2026/10/01)": {"共通 AND Drug Therapy, Combination[Mesh]": 25840, "共通 AND Drug Therapy, Combination[Mesh:NoExp](がんの併用化学療法の見出し語を含めない)": 528,
                                                                              "Combination[Mesh] AND CIPN(MeSH または A群)": 119, "同 NOT Antineoplastic Combined Chemotherapy Protocols[Mesh]": 0, "Combination[Mesh:NoExp] AND CIPN(MeSH または A群)": 0,

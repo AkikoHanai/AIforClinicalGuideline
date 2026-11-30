@@ -462,7 +462,7 @@ def test_run_search_saves_and_imports_exact_lists(env, monkeypatch, tmp_path):
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); RS = importlib.import_module("run_search"); import pubmed
     plan = json.load(open(RS.PLAN, encoding="utf-8"))["searches"]
     p22 = next(s for s in plan if s["id"] == "P2-M2"); assert p22["confirmed"] and not p22["proposal"] and p22["query"].endswith("AND Mirogabalin") and p22["cq_name"] == "ガバペンチノイド(プレガバリン、ミロガバリン)(予防)"   # 検索式は、共通+介入成分名(統括委員長の指示 2026-11-30)。ミロガバリンは MeSH の見出し語がないため、成分名
-    assert len(plan) == 18 and sum(s["proposal"] for s in plan) == 0 and sum(s["confirmed"] for s in plan) == 18 and all(s["end"] == "2026/10/01" and s["full_query"].endswith(f'AND ("{s["start"]}"[dp] : "2026/10/01"[dp])') for s in plan)
+    assert len(plan) == 18 and sum(s["proposal"] for s in plan) == 0 and sum(s["confirmed"] for s in plan) == 18 and all(s["end"] == "2026/11/30" and s["full_query"].endswith(f'AND ("{s["start"]}"[dp] : "2026/11/30"[dp])') for s in plan)   # 検索期間は 2026年11月30日まで(統括委員長の指示 2026-11-30)
     assert next(s for s in plan if s["id"] == "T1-M1")["start"] == "2021/12/13" and next(s for s in plan if s["id"] == "T1-M1")["query"].endswith('AND "Duloxetine Hydrochloride"[Mesh]') and next(s for s in plan if s["id"] == "P1-M1")["query"].endswith("AND goshajinkigan")
     # 模擬の PubMed: 文献ごとに出版日を持ち、期間で絞る
     base = RS.s2d("2021/07/01"); DB = {"goshajinkigan": [(str(40000000 + i), base + __import__("datetime").timedelta(days=i * 37)) for i in range(25)], "Duloxetine": [(str(41000000 + i), RS.s2d("2022/01/01")) for i in range(3)]}
@@ -481,7 +481,7 @@ def test_run_search_saves_and_imports_exact_lists(env, monkeypatch, tmp_path):
     call("POST", "/screening/P1/candidates", {"source": "ハンドサーチ", "why": "先に登録", "items": [{"pmid": "40000001"}]}, R1)
     done = RS.import_all(Tok(), out, "元雄良治", batch=10); assert ("P1-M1", 25, 24, 1) in done and ("T1-M1", 3, 3, 0) in done
     assert RS.import_all(Tok(), out, "元雄良治") == []                                                                                           # 同じ検索を二重に登録しない
-    s = call("GET", "/search/P1", who=R1)[1][0]; assert s["hits"] == 25 and s["searcher"] == "元雄良治" and s["period"] == "2021/07/01〜2026/10/01" and "共通+介入成分名" in s["note"]
+    s = call("GET", "/search/P1", who=R1)[1][0]; assert s["hits"] == 25 and s["searcher"] == "元雄良治" and s["period"] == "2021/07/01〜2026/11/30" and "共通+介入成分名" in s["note"]
     f = call("GET", "/screening/P1", who=R1)[1]["flow"]; assert (f["db_hits"], f["cand_db"], f["cand_other"], f["duplicates"], f["cands"]) == (25, 24, 1, 1, 25)
     assert call("GET", "/screening/P1/40000002/abstract", who=R1)[1]["abstract"] == "Abs 40000002"
     import openpyxl
@@ -1392,5 +1392,5 @@ def test_redo_sr_removes_old_search_results_once(env, monkeypatch):
     res = call("POST", "/search/P1/run", {})[1]["results"][0]; assert (res["plan_id"], res["hits"], res["added"], res["duplicates"]) == ("P1-M1", 3, 2, 1)
     assert call("POST", "/admin/redo-sr", {"version": "2026-11-30"})[1]["reset"] is False and len(call("GET", "/screening/P1", who=R1)[1]["candidates"]) == 4   # やり直した後の検索の結果は、除かない
     assert any(a["action"] == "SR のやり直し" and "以前の検索の記録 1件と、その検索で登録した文献 3件を除いた。委員の判定または登録がある文献 1件は残した" in a["detail"] for a in call("GET", "/audit")[1])
-    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); assert sp["sr_version"] == "2026-11-30"
+    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); assert sp["sr_version"] == "2026-11-30(検索期間 2026/11/30 まで)"
     assert 'tok.call("POST", "/admin/redo-sr", {"version": ver})' in open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read()   # setup_portal.sh が、検索の前に行う
