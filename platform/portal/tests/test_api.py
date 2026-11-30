@@ -951,9 +951,9 @@ def test_member_manuals_state_only_decided_facts():
     sr = docs["4_SR委員の手順書.docx"]; plan_ = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
     for h in ("手順1 一次スクリーニング(題名と抄録)", "手順2 判定が分かれた文献", "手順3 二次スクリーニング(全文)", "手順4 ハンドサーチで見つけた文献の追加", "手順5 採用した論文の登録", "手順6 研究特性の確認",
               "手順7 個別研究の評価(SR-5)", "手順8 エビデンス総体の評価(SR-8)", "4.1 文献を選ぶ基準", "4.2 個別研究の評価の基準", "4.3 エビデンス総体の評価の基準"): assert h in sr, h
-    assert "ほかの担当の先生の判定を見ずに" in sr and "担当の先生 2名の内容が同じになると、確定します" in sr and "-2 は使いません" in sr and len(sr) < 4500, len(sr)
+    assert "ほかの担当の先生の判定を見ずに" in sr and "担当の先生 2名の内容が同じになると、確定します" in sr and "-2 は使いません" in sr and len(sr.split("\n4.4 AI の一次スクリーニングの規則\n")[0]) < 4500, len(sr)   # 長さの上限は、規則の表(4.4。語の一覧)を除いて数える
     # 統括委員長の指示(2026-11-29): 文献の検索と登録は、統括委員長の作業ではない。SR委員の仕事は、一次・二次スクリーニングの確認と、ハンドサーチの追加。Minds にない運用は、論文 PDF の取り寄せの依頼だけ
-    assert "一次スクリーニングと二次スクリーニングの確認、ハンドサーチで見つけた文献の追加" in sr and "あらかじめ選んで、ポータルに保存してあります" in sr and "統括委員長(華井)に取り寄せを依頼してください" in sr
+    assert "一次スクリーニングと二次スクリーニングの確認、ハンドサーチで見つけた文献の追加" in sr and "AI が、題名と抄録による一次スクリーニングを行い" in sr and "その確認と修正をお願いします" in sr and "AI の結果は下書きです" in sr and "(A または (B かつ C)) かつ D" in sr and "統括委員長(華井)に取り寄せを依頼してください" in sr
     for n, t in members.items():
         for ng in ("統括委員長が行い", "検索を実行", "推奨文案と解説の下書き", "題名の選別", "タイトルフィルタ", "COI 申告書", "メールでお知らせ", "状況を聞き", "アウトカムを理由に"): assert ng not in t, (n, ng)   # 根拠のない記載を書かない
     assert "SR-5" not in docs["3_SR委員長の業務手順.docx"] and "第三者としてのご意見" in docs["3_SR委員長の業務手順.docx"]
@@ -1243,3 +1243,52 @@ def test_electronic_vote(env):
         for i, who in enumerate((G(1), G(2), G(3), G(4), G(5), CHAIR)): call("POST", "/vote/P2/cast", {"round": n, "choice": str(1 + i % 4)}, who)
         r3 = call("POST", "/vote/P2/close", {})[1]
     assert r3["passed"] is False and r3["final_none"] is True and call("GET", "/etd/P2")[1]["etd"]["strength"] == "3 推奨なし" and call("POST", "/vote/P2/open", {})[0] == 409
+
+
+def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
+    """AI の一次スクリーニング(統括委員長の指示 2026-11-30): 検索で得た文献の題名と抄録に、規則 (A OR (B AND C)) AND D を当て、採用候補・保留・除外を、下書きとして付ける。
+    AI の結果は、判定の記録ではない。担当の委員が、確認・修正して、自分の判定として記録する(2名の一致で、結果になる)。規則を変えたときは、検索をやり直さずに、付け直す。"""
+    import pubmed, title_filter, json as J
+    R = title_filter.RULES; assert R["論理式"] == "(A OR (B AND C)) AND D" and len(R["A"]) == 5 and len(R["B"]) == 8 and len(R["C"]) == 13
+    assert R["A"][0] == "CIPN" and "neuropath*" in R["B"] and "eribulin" in R["C"] and "paraesthes*" in R["B"]
+    plan_ = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8"))["searches"]
+    for cq, terms in R["D"].items():   # D 群は、その CQ の確認済みの検索式にある介入語だけ(語を足していない)
+        qs = " ".join(s_["query"].lower() for s_ in plan_ if s_["cq"] == cq and s_["confirmed"]); assert qs, cq
+        for t in terms: assert t.lower() in qs, (cq, t)
+    sc = lambda cq, ti, ab: title_filter.screen(cq, ti, ab)
+    assert sc("T1", "Duloxetine for chemotherapy-induced peripheral neuropathy", "x")["decision"] == "採用候補"                       # A と D
+    assert sc("T1", "Duloxetine for painful Neuropathy after Oxaliplatin", "y")["decision"] == "採用候補"                               # B と C と D。大文字と小文字を区別しない
+    assert sc("T1", "Duloxetine for numbness", "no drug named")["reason"] == "CIPNに関する研究でない"                                  # B だけでは当たらない(C がない)
+    assert sc("T1", "Pregabalin for CIPN", "placebo")["reason"] == "本CQの介入を評価していない" and sc("T1", "Duloxetine in cancer pain", "")["decision"] == "保留"   # 抄録がなく、判断できない文献は保留
+    assert sc("T1", "Trial", "duloxetine reduced chemotherapy induced neuropathy")["decision"] == "採用候補"                           # 抄録も対象。ハイフンは空白と同じ
+    assert title_filter.hits(R["C"], "cisplatinum; platinum-based") == ["platinum"] and sc("F3", "x", "y")["decision"] == ""           # 語の全体の一致。D がない CQ は判定しない
+    plan = [{"id": "P1-1", "query": "goshajinkigan neuropathy", "full_query": "q", "start": "2021/07/01", "end": "2026/10/01", "confirmed": True, "proposal": False, "formula_kind": "手引き2017 の式"}]
+    assert call("POST", "/search/P1/reference", {"formula": [], "prior": [], "last_search_end_2023": [], "notes": [], "plan": plan})[0] == 200
+    recs = {"41000001": ("Goshajinkigan for oxaliplatin-induced peripheral neuropathy", "A randomized trial."), "41000002": ("Goshajinkigan in diabetic neuropathy", "Patients with diabetes."),
+            "41000003": ("Duloxetine for CIPN", "Duloxetine versus placebo."), "41000004": ("Goshajinkigan and cancer", ""), "41000005": ("Chemotherapy-induced peripheral neuropathy: a review", "Goshajinkigan was studied.")}
+    monkeypatch.setattr(pubmed, "esearch", lambda term, retstart=0, retmax=0: {"count": len(recs), "ids": list(recs)[retstart:retstart + retmax], "translation": "", "warnings": {}})
+    monkeypatch.setattr(pubmed, "fetch", lambda pm: {i: {"title": recs[i][0], "authors": "A", "authors_all": "A", "journal": "J", "year": "2024", "doi": "", "abstract": recs[i][1]} for i in pm})
+    assert call("POST", "/search/P1/run", {})[1]["status"] == "完了"
+    d = call("GET", "/screening/P1", who=R1)[1]; ai = {x["pmid"]: (x["ai"]["decision"], x["ai"]["reason"]) for x in d["candidates"]}
+    assert ai == {"41000001": ("採用候補", ""), "41000002": ("除外", "CIPNに関する研究でない"), "41000003": ("除外", "本CQの介入を評価していない"), "41000004": ("保留", ""), "41000005": ("採用候補", "")}
+    f = d["flow"]; assert f["ai"] == {"採用候補": 2, "保留": 1, "除外": 2} and f["cands"] == 5 and f["s1_exclude"] == 0 and f["s1_open"] == 5       # AI の結果は、判定の記録ではない
+    assert call("POST", "/screening/P1/ai-confirm", {})[0] == 403                                                                    # 記録するのは、担当の委員
+    assert call("PUT", "/screening/P1/41000002", {"stage": "s1", "decision": "保留"}, R2)[0] == 200                                   # 修正: AI が除外とした文献を、委員が保留にする
+    assert call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 2} and call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 0}
+    assert call("GET", "/screening/P1", who=R1)[1]["flow"]["s1_exclude"] == 0                                                        # 1名の確認では、結果にならない
+    assert call("POST", "/screening/P1/ai-confirm", {}, R2)[1] == {"recorded": 1}                                                    # R2 は、41000002 を自分で保留にしたため、残りの 1件
+    d = call("GET", "/screening/P1", who=R1)[1]; row = {x["pmid"]: x for x in d["candidates"]}
+    assert d["flow"]["s1_exclude"] == 1 and row["41000003"]["s1"]["decision"] == "除外" and row["41000003"]["s1"]["by"] == "2名の一致" and row["41000003"]["s1"]["reason"] == "本CQの介入を評価していない"
+    assert row["41000002"]["s1"]["state"] == "不一致" and d["flow"]["s1_conflict"] == 1                                               # 確認(除外)と修正(保留)が分かれた文献は、協議する
+    assert any(a["action"] == "スクリーニングの判定(一次)" and "AI の一次スクリーニングの結果の確認を記録(2件)" in a["detail"] for a in call("GET", "/audit")[1])
+    assert call("POST", "/admin/ai-screen", {}, R1)[0] == 403
+    r = call("POST", "/admin/ai-screen", {})[1]; assert r["P1"]["採用候補"] == 2 and r["P1"]["保留"] == 1 and r["P1"]["除外"] == 2 and r["P1"]["changed"] == 0
+    monkeypatch.setitem(title_filter.RULES["D"], "P1", ["goshajinkigan", "duloxetine"])                                              # 規則を変える(D 群に語を加える)
+    r = call("POST", "/admin/ai-screen", {})[1]; assert r["P1"] == {"title": r["P1"]["title"], "採用候補": 3, "保留": 1, "除外": 1, "changed": 1}
+    d = call("GET", "/screening/P1", who=R1)[1]; row = {x["pmid"]: x for x in d["candidates"]}
+    assert row["41000003"]["ai"]["decision"] == "採用候補" and row["41000003"]["s1"]["decision"] == "除外"                             # 付け直しは、委員の判定の記録を変えない
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert "AI 除外" in js and "aiConfirm" in js and "ai-confirm" in js
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import run_search as RS
+    class Tok:
+        def call(self, m, p, b=None): return call(m, p, b)[1]
+    assert RS.run_in_portal(Tok(), sleep=lambda s: None) == [] and "search_step" in open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read()       # setup_portal.sh が、検索と AI の一次スクリーニングを行う

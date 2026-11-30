@@ -1,0 +1,24 @@
+{
+ "根拠": "統括委員長の指示(2026-11-30)。語は、指示の文字のまま",
+ "論理式": "(A OR (B AND C)) AND D",
+ "対象": "各 CQ の検索式で取得した文献(重複を除いた後)の、題名と抄録",
+ "A": ["CIPN", "chemotherapy-induced peripheral neuropathy", "chemotherapy-induced neuropathy", "chemotherapy-related neuropathy", "chemotherapy-induced neurotoxicity"],
+ "B": ["neuropath*", "neurotox*", "paresthes*", "paraesthes*", "dysesthes*", "dysaesthes*", "numbness", "tingling"],
+ "C": ["chemotherap*", "antineoplastic*", "anticancer*", "taxane*", "platinum", "paclitaxel", "docetaxel", "oxaliplatin", "cisplatin", "carboplatin", "vincristine", "bortezomib", "eribulin"],
+ "C_未指定": "指示の「等」に当たる語は、指定がないため、入れていない",
+ "D": {
+  "P1": ["goshajinkigan"],
+  "P2": ["pregabalin"],
+  "P3": ["acetyl-L-carnitine"],
+  "N1": ["cryotherapy"],
+  "N3": ["acupuncture"],
+  "T1": ["duloxetine"],
+  "T2": ["amitriptyline", "ketamine"],
+  "T3": ["pregabalin"],
+  "N5": ["acupuncture"],
+  "F2": ["non steroidal anti inflammatory drugs", "NSAIDs", "aspirin", "acemetacin", "ampiroxicam", "ibuprofen", "indometacin", "ethenzamide", "etodolac", "oxaprozin", "zaltoprofen", "diclofenac", "sulindac", "celecoxib", "tiaprofenic acid", "nabumetone", "naproxen", "piroxicam", "pranoprofen", "flufenamic acid", "mefenamic acid", "meloxicam", "loxoprofen", "lornoxicam", "ketoprofen", "sodium salicylate"]
+ },
+ "D_出典": "検索計画(platform/data/search_plan.json)の、確認済みの式の介入語。同義語は、指定がないため、入れていない。式が未確認の検索の CQ は、D がない(検索を実行しない)",
+ "照合の方法": ["大文字と小文字を区別しない", "ハイフンは、空白と同じに扱う", "末尾が * の語は、語の先頭が一致すれば当たり(例: neuropath* は neuropathy、neuropathic)", "* のない語は、語の全体が一致したときだけ当たり(例: platinum は platinum-based に当たり、cisplatinum には当たらない)"],
+ "結果": {"採用候補": "論理式に当たる", "保留": "抄録がなく、題名だけでは論理式に当たらない(適格性の判断が困難。全文評価の対象)", "除外": "抄録があり、論理式に当たらない。理由は、(A OR (B AND C)) に当たらないとき「CIPNに関する研究でない」、D に当たらないとき「本CQの介入を評価していない」"}
+}

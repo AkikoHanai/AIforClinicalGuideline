@@ -4,7 +4,7 @@
  1. 企画書(docx)のSHA-256が approved_plan.json の値と一致する(企画書が書き換えられていない)。項目の数は、SR項目10・FRQ項目5
  2. 作業フォルダ(CQ名)がすべて企画書のSR項目・FRQ項目に対応する(企画書にない項目が無い)
  3. 生成物(scope / procedures / review / core / README)に、企画書にない介入名・旧体制の氏名が現れない
- 4. Scope改訂案に、企画書のSR項目・FRQ項目の名称がすべて載っている
+ 4. Minds 形式の Scope(scope/out/minds の SC-3、SC-4)に、企画書のタイトルと、全ての SR項目・FRQ項目が載っている
  5. 委員に渡す文書(手順書、用語の定義、総論の依頼書)の全ての文に、根拠の記載があり、根拠の引用文が、出典の本文と一致する(claim_audit.py。結果は out/根拠対応表.html)
 隔離フォルダ(_企画書外_保留)、governance、総論の元原稿(soron)は検査しない。"""
 import hashlib, json, os, re, sys, zipfile, glob
@@ -63,14 +63,20 @@ if os.path.exists(rd):
     for w in bad:
         if w in t: errs.append(f"企画書にない語「{w}」: README.md")
 
-# 4
-sc = os.path.join(ROOT, "scope", "out", "1_Scope改訂案.docx")
-if os.path.exists(sc):
-    t = text_of(sc)
+# 4 Minds 形式の Scope(SC-1〜SC-4)に、企画書のタイトルと、全ての SR項目・FRQ項目が載っている
+import unicodedata
+def xlsx_text(path):
+    z = zipfile.ZipFile(path); return re.sub(r"<[^>]+>", " ", " ".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist() if n.startswith("xl/") and n.endswith(".xml")))
+nf = lambda t: re.sub(r"\s+", "", unicodedata.normalize("NFKC", t))
+md = os.path.join(ROOT, "scope", "out", "minds"); sc3 = os.path.join(md, "SC-3_スコープ.xlsx")
+if not os.path.exists(sc3): errs.append("Minds 形式の Scope(scope/out/minds/SC-3_スコープ.xlsx)がありません")
+else:
+    t3 = nf(xlsx_text(sc3)); files = [unicodedata.normalize("NFC", os.path.basename(f)) for f in glob.glob(os.path.join(md, "SC-4_*.xlsx"))]
+    if nf(P["タイトル"]) not in t3: errs.append("Scope(SC-3)のタイトルが「" + P["タイトル"] + "」になっていません")
     for it in P["SR項目"] + P["FRQ項目"]:
-        key = it["キー"]
-        if key not in t: errs.append(f"Scope改訂案に企画書の項目がありません: {it['名称']}")
-    if P["タイトル"] not in t: errs.append("Scope改訂案のタイトルが「" + P["タイトル"] + "」になっていません")
+        if nf(it["名称"]) not in t3: errs.append(f"Scope(SC-3)に企画書の項目がありません: {it['名称']}")
+        if f"SC-4_{it['名称']}.xlsx" not in files: errs.append(f"Scope(SC-4)に企画書の項目のファイルがありません: {it['名称']}")
+    if len(files) != len(P["SR項目"] + P["FRQ項目"]): errs.append(f"Scope(SC-4)のファイルの数が、企画書の項目の数と違います: {len(files)}")
 
 # 5 委員に渡す文書の全ての文に、根拠の記載があり、引用文が出典の本文と一致する(claim_audit.py)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

@@ -5,7 +5,7 @@
   python3 platform/portal/scripts/run_search.py --import <メールアドレス> --searcher <検索者の氏名> --dir <保存先>
                                                                       保存した結果を、ポータルの「検索の記録」と「スクリーニング」に登録する
   python3 platform/portal/scripts/run_search.py --run <メールアドレス>      ポータル(AWS)の側で、検索計画の検索を実行し、スクリーニングの対象を登録する(確認済みの式だけ)
-検索の記録の「検索者」は、プログラムと記す。題名による選別は行わない(規則が決まっていない)。
+検索の記録の「検索者」は、プログラムと記す。登録した文献に、AI の一次スクリーニング(題名・抄録の規則。portal/api/title_filter.json)の結果を、下書きとして付ける。--run は、setup_portal.sh が呼ぶ。
 保存先(既定): リポジトリの search_results/<実行日>/(git には入らない)。--out <フォルダ> で変える。
 保存するもの: 検索ごとの <id>_<フォルダ名>.json(検索式、検索日時、件数、PubMed が解釈した式、文献)と .csv(No・PMID・題名・著者・誌名・年・DOI)、検索の記録.csv(一覧)。
 件数(PubMed の検索結果の件数)と、取得した文献の数が一致しない検索は、その旨を表示し、ポータルに登録しない。"""
@@ -92,6 +92,31 @@ def import_all(tok, folder, searcher, batch=200):
     return done
 
 
+def run_in_portal(tok, wait=600, sleep=None):
+    """ポータル(AWS)の側で、検索計画の検索(確認済みの式で、記録のないもの)を実行し、文献を登録する。続けて、AI の一次スクリーニング(題名・抄録の規則)を、現在の規則で付け直す。
+    setup_portal.sh から呼ぶ(人は、検索も登録もしない)。戻り値: 失敗の一覧"""
+    import time
+    sleep = sleep or time.sleep; started = []; bad = []
+    for c in tok.call("GET", "/cq"):
+        r = tok.call("POST", f"/search/{c['id']}/run", {})
+        if isinstance(r, dict) and r.get("status"): started.append(c)
+    t = 0
+    while started and t < wait:   # 検索は、ポータルの側で順に進む。終わるまで待つ
+        left = [c for c in started if (tok.call("GET", f"/search/{c['id']}/run") or {}).get("status") == "実行中"]
+        if not left: break
+        print(f"  検索を実行中: 残り {len(left)} 件の CQ・FRQ"); sleep(10); t += 10
+    for c in started:
+        r = tok.call("GET", f"/search/{c['id']}/run") or {}
+        if r.get("status") != "完了": bad.append(f"{c['title']}: {r.get('status', '')} {r.get('error', '')}".strip())
+        for x in r.get("results") or []: print(f"  {c['title']}: 検索 {x.get('hits')}件 → 登録 {x.get('added')}件、重複 {x.get('duplicates')}件" + (f"。{x['error']}" if x.get("error") else ""))
+    ai = tok.call("POST", "/admin/ai-screen", {})
+    if not isinstance(ai, dict) or "error" in ai: bad.append(f"AI の一次スクリーニング: {ai}")
+    else:
+        for cq, n in ai.items(): print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {n['採用候補']}件、保留 {n['保留']}件、除外 {n['除外']}件")
+        if not ai: print("  AI の一次スクリーニング: 対象の文献がありません")
+    return bad
+
+
 def main(argv):
     plan = json.load(open(PLAN, encoding="utf-8"))["searches"]
     arg = lambda k: argv[argv.index(k) + 1] if k in argv else None
@@ -102,10 +127,7 @@ def main(argv):
         return import_all(token(email_arg([arg("--import") or ""])), arg("--dir"), arg("--searcher"))
     if "--run" in argv:   # ポータル(AWS)の側で、検索計画の検索(確認済みの式で、記録のないもの)を実行し、スクリーニングの対象を登録する。画面からは実行しない
         from admin_user import token, email_arg
-        tok = token(email_arg([arg("--run") or ""]))
-        for c in tok.call("GET", "/cq"):
-            r = tok.call("POST", f"/search/{c['id']}/run", {}); print(c["title"], "→", r.get("status") or r.get("error") or r)
-        return
+        return run_in_portal(token(email_arg([arg("--run") or ""])))
     if "--fetch" in argv:
         out = arg("--out") or os.path.join(os.path.dirname(ROOT), "search_results", datetime.date.today().isoformat())
         return fetch_all(plan, out, set(arg("--only").split(",")) if arg("--only") else None)

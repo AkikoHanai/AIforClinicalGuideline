@@ -378,6 +378,8 @@ def route(method, parts, body, user):
         return resp(200, dashboard(user))
     if head == "admin" and parts[1:2] == ["seed"] and method == "POST":
         require(user, ROLE_ADMIN); return resp(200, seed(user))
+    if head == "admin" and parts[1:2] == ["ai-screen"] and method == "POST":
+        require(user, ROLE_ADMIN); return resp(200, ai_screen_all(user))
     if head == "phase":
         if method == "PUT":
             require(user, ROLE_ADMIN)
@@ -1436,7 +1438,8 @@ def search_todo(cqid):
 
 def run_search(ev):
     """検索計画(search_plan.json)の式・期間で PubMed を検索し、検索の記録と、スクリーニングの対象を登録する(scripts/run_search.py --run から呼ぶ。画面からは実行しない)。
-    検索の記録の「検索者」は、プログラムと記す(委員が検索したと記さない)。題名による選別は行わない(規則が決まっていない)。"""
+    検索の記録の「検索者」は、プログラムと記す(委員が検索したと記さない)。
+    取得した文献の題名と抄録に、AI の一次スクリーニングの規則(title_filter.json。統括委員長の指示 2026-11-30)を当て、結果(採用候補・保留・除外)を、下書きとして文献に付ける。判定の記録は、委員が行う。"""
     import pubmed
     cqid = ev["cq"]; user = ev["user"]; who = user.get("name") or user.get("email", ""); out = []
     try:
@@ -1448,12 +1451,35 @@ def run_search(ev):
             put("SEARCH", f"{cqid}#{sid}", {"cq": cqid, "id": sid, "plan_id": s_["id"], "database": "PubMed", "date": today, "searcher": "プログラム(検索計画の式と期間)", "period": f"{s_.get('start', '')}〜{s_.get('end', '')}", "query": term, "hits": n,
                                            "note": str(s_.get("formula_kind", "")), "created_by": who})
             audit(user, "検索の実行", cqid, f"PubMed {today} {n}件 期間 {s_.get('start', '')}〜{s_.get('end', '')} 式: {term}"[:1000])
-            r = import_candidates(user, cqid, "検索(PubMed)", [{"pmid": i, **meta.get(i, {})} for i in ids], search_id=sid) or {"added": 0, "duplicates": 0, "error": f"対象が {MAX_CANDS} 件を超えるため、登録していません"}
+            r = import_candidates(user, cqid, "検索(PubMed)", [{"pmid": i, **meta.get(i, {}), **({"ai_s1": ai_screen(cqid, meta[i])} if i in meta else {})} for i in ids], search_id=sid) or {"added": 0, "duplicates": 0, "error": f"対象が {MAX_CANDS} 件を超えるため、登録していません"}
             out.append({"plan_id": s_["id"], "hits": n, **r})
         put("SEARCHRUN", cqid, {"cq": cqid, "status": "完了", "by": who, "at": now(), "results": out})
     except Exception as e:
         put("SEARCHRUN", cqid, {"cq": cqid, "status": "失敗", "by": who, "at": now(), "error": f"{type(e).__name__}: {e}"[:300], "results": out})
     return {"ok": True}
+
+
+def ai_screen(cqid, m):
+    """AI の一次スクリーニング(題名と抄録に、title_filter.json の規則を当てる)。下書きであり、判定の記録ではない。規則の対象でない CQ(D がない)は、空。"""
+    import title_filter
+    r = title_filter.screen(cqid, m.get("title", ""), m.get("abstract", ""))
+    return {"decision": r["decision"], "reason": r["reason"], "matched": {g: v for g, v in r["matched"].items() if v}} if r["decision"] else {}
+
+
+def ai_screen_all(user):
+    """登録済みの文献(データベース検索の文献)の AI の一次スクリーニングを、現在の規則でやり直す(規則を変えた後に使う。検索はやり直さない)。委員の判定の記録は変えない。"""
+    out = {}
+    for c in in_plan_order(query("CQ")):
+        cqid = c["id"]; absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}; n = {"採用候補": 0, "保留": 0, "除外": 0}; changed = 0
+        for cd in query("CAND", f"{cqid}#"):
+            if cd.get("source") not in DB_SOURCES or not cd.get("title"): continue
+            new = ai_screen(cqid, {"title": cd.get("title", ""), "abstract": absd.get(cd["pmid"], "")})
+            if new.get("decision"): n[new["decision"]] += 1
+            if new != (cd.get("ai_s1") or {}):
+                table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_s1 = :a", ExpressionAttributeValues={":a": new}); changed += 1
+        if changed: bump(cqid); audit(user, "AI の一次スクリーニングのやり直し", cqid, f"採用候補 {n['採用候補']}件、保留 {n['保留']}件、除外 {n['除外']}件(変更 {changed}件)")
+        if sum(n.values()): out[cqid] = {"title": c["title"], **n, "changed": changed}
+    return out
 
 
 def import_candidates(user, cqid, src, items, search_id="", direct=False, why=""):
@@ -1472,7 +1498,7 @@ def import_candidates(user, cqid, src, items, search_id="", direct=False, why=""
             bw.put_item(Item=_py({"pk": "CAND", "sk": f"{cqid}#{pmid}", "updated_at": now(), "cq": cqid, "pmid": pmid, "title": str(it.get("title", ""))[:500], "authors": str(it.get("authors", ""))[:300],
                                   "authors_all": str(it.get("authors_all", ""))[:3000], "journal": str(it.get("journal", ""))[:200], "year": str(it.get("year", ""))[:10], "doi": str(it.get("doi", ""))[:100],
                                   "has_abstract": bool(ab), "meta_fetched": now() if it.get("title") and "abstract" in it else "", "source": src, "search_id": str(search_id), "direct": direct,
-                                  "added_by": name, "added_why": why}))
+                                  "added_by": name, "added_why": why, "ai_s1": it.get("ai_s1") or {}}))
             if ab: bw.put_item(Item={"pk": "ABS", "sk": f"{cqid}#{pmid}", "abstract": ab})
     dup = sorted(set(dup))
     put("SCRIMP", f"{cqid}#{new_id()}", {"cq": cqid, "at": now(), "by": name, "source": src, "search_id": str(search_id), "direct": direct, "why": why, "added": added, "duplicates": dup, "invalid": bad})
@@ -1589,6 +1615,7 @@ def flow(cqid, cands=None, recs=None):
          "cand_db": len(L["db"]), "cand_other": len(L["other"]), "cands": len(L["all"]), "s2_reasons": {}}
     for k in ("s1_target", "s1_include", "s1_hold", "s1_exclude", "s1_open", "s1_conflict", "direct", "s2_target", "s2_include", "s2_exclude", "s2_open", "s2_conflict"): f[k] = len(L[k])
     for _, _, r2 in L["s2_exclude"]: f["s2_reasons"][r2.get("reason") or "理由の記録なし"] = f["s2_reasons"].get(r2.get("reason") or "理由の記録なし", 0) + 1
+    f["ai"] = {k: sum(1 for c, _, _ in L["all"] if (c.get("ai_s1") or {}).get("decision") == k) for k in ("採用候補", "保留", "除外")}   # AI の一次スクリーニング(下書き)の件数
     papers = {p["pmid"] for p in query("PAPER", f"{cqid}#")}
     f["registered"] = sum(1 for c, _, _ in L["s2_include"] if c["pmid"] in papers)
     f["papers"] = len(papers); f["papers_unscreened"] = len(papers - {c["pmid"] for c in cands})   # スクリーニングの記録がなく登録済みの論文(2023年版の引用文献として取り込んだ論文など)
@@ -1621,7 +1648,7 @@ def cand_row(cd, rs, name, mine, lead):
     """画面に返す 1 文献の行。抄録は含めない(別に取得する)。2名独立: 担当委員には、自分がその段階を判定するまで、他の委員の判定を返さない。"""
     my = next((r for r in rs if r["reviewer"] == name), None) or {}
     row = {k: cd.get(k, "") for k in ("pmid", "title", "authors", "journal", "year", "source", "added_by", "added_why")}
-    row.update({"has_abstract": bool(cd.get("has_abstract")), "direct": bool(cd.get("direct")), "final": cd.get("final") or {}, "mine": {k: my.get(k) for k in ("s1", "s2", "ft", "note", "history")}})
+    row.update({"has_abstract": bool(cd.get("has_abstract")), "direct": bool(cd.get("direct")), "ai": {k: (cd.get("ai_s1") or {}).get(k, "") for k in ("decision", "reason")}, "final": cd.get("final") or {}, "mine": {k: my.get(k) for k in ("s1", "s2", "ft", "note", "history")}})
     for st in ("s1", "s2"):
         row[st] = stage_result(cd, rs, st)
         show = (lead and not mine) or bool((my.get(st) or {}).get("decision"))
@@ -1652,12 +1679,24 @@ def screening(method, parts, body, user):
     if method == "GET" and parts[3:4] == ["abstract"]:
         a = get("ABS", f"{cqid}#{re.sub(r'[^0-9]', '', sub)}"); return resp(200, {"abstract": (a or {}).get("abstract", "")})
     if not (mine or lead): raise Forbidden("この CQ の担当委員、SR委員長、統括委員会に限ります")
+    if method == "POST" and sub == "ai-confirm":
+        # AI の一次スクリーニングで「除外」になった文献を、自分の一次の判定(除外。除外理由は AI の除外理由)として記録する。記録は、この委員の判定である(AI の結果は下書き)
+        if not mine or not name: raise Forbidden("判定を入力できるのは、この CQ の担当委員です")
+        cands, recs = screen_data(cqid); n = 0
+        for cd in cands:
+            ai = cd.get("ai_s1") or {}
+            if ai.get("decision") != "除外" or cd.get("direct") or ai.get("reason") not in SCREEN_REASONS: continue
+            r = next((x for x in recs.get(cd["pmid"], []) if x["reviewer"] == name), None) or {"cq": cqid, "pmid": cd["pmid"], "reviewer": name, "s1": {}, "s2": {}, "ft": "未入手", "note": "", "history": []}
+            if (r.get("s1") or {}).get("decision"): continue
+            r["s1"] = {"decision": "除外", "reason": ai["reason"], "at": now(), "via": "AI の除外を確認"}; put("SCR", f"{cqid}#{cd['pmid']}#{name}", r); n += 1
+        if n: bump(cqid); audit(user, "スクリーニングの判定(一次)", cqid, f"AI の一次スクリーニングの結果の確認を記録({n}件)")
+        return resp(200, {"recorded": n})
     if method == "POST" and sub == "candidates":
         src = str(body.get("source", "")); direct = bool(body.get("direct")); why = str(body.get("why", "")).strip()
         if src not in SCREEN_SOURCES: return resp(400, {"error": "出典は " + " / ".join(SCREEN_SOURCES)})
         if src not in DB_SOURCES and not why: return resp(400, {"error": "データベース検索以外の文献は、追加の理由が必要です"})
         if direct and src in DB_SOURCES: return resp(400, {"error": "データベース検索の文献は、一次スクリーニングを経ます"})
-        items = body.get("items") or []
+        items = [{k: v for k, v in it.items() if k != "ai_s1"} for it in (body.get("items") or []) if isinstance(it, dict)]   # AI の一次スクリーニングの結果は、プログラムだけが付ける(画面から受け取らない)
         if len(items) > 1000: return resp(400, {"error": "1回に取り込めるのは 1000 件までです"})
         r = import_candidates(user, cqid, src, items, search_id=str(body.get("search_id", "")), direct=direct, why=why)
         if r is None: return resp(409, {"error": f"1つの CQ の対象は {MAX_CANDS} 件までです。検索式を統括委員会で確認してください"})
