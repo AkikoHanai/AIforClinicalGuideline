@@ -248,7 +248,7 @@ class Session:
             self.fn = cands[0]
             groups = [g["GroupName"] for g in idp.admin_list_groups_for_user(UserPoolId=OUT["UserPoolId"], Username=email)["Groups"]]
             if not groups: raise RuntimeError(f"{email} はどのグループにも入っていません")
-            self.claims = {"email": email, "cognito:groups": groups}
+            self.claims = {"email": email, "email_verified": "true", "cognito:groups": groups}   # IAM の権限で、関数を直接呼ぶ(API の認証を通らない)
             print(f"AWS 認証情報で実行(利用者 {email}、グループ {'・'.join(groups)})")
         except Exception as e:
             if self.fn is not None or "特定できません" in str(e) or "グループ" in str(e): raise

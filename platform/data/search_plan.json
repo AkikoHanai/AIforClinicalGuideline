@@ -171,7 +171,7 @@
  },
  "decision": "統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。検索期間は 2026年10月1日まで(2026-11-20)。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
  "counts_2026-11-30": {
-  "by": "PubMedコネクタ(式と期間をそのまま検索した件数)",
+  "by": "式と期間をそのまま検索した件数。P1-M1・P2-M1・P3-M1・N1-M1・N3-M1・N5-M1・T1-M1・T2-M1・T3-M1・F2-M1・F4-M1 は PubMed コネクタ(2026-11-30)。N1-M2・N2-M1・N4-M1・F1-M1・F3-M1 は 2026-11-22 の件数、P2-M2・T3-M2 は 2026-11-27 の件数(式が同じ)",
   "counts": {
    "P1-M1": 18,
    "P2-M1": 34,
@@ -190,7 +190,7 @@
    "F1-M1": 45,
    "F2-M1": 355,
    "F3-M1": 856,
-   "F4-M1": 25840
+   "F4-M1": 14
   },
   "比較(同じ期間。以前の式の件数は 2026-11-22・11-27 の記録)": {
    "プレガバリン": "成分名 73 → MeSH 34",
@@ -202,6 +202,15 @@
    "牛車腎気丸": "手引き2017 の式 19、成分名 18、補助概念の指定 6",
    "NSAIDs": "手引き2017 の式 22 → MeSH 355",
    "アミトリプチリン": "amitriptyline/ketamine 31 → MeSH 12"
+  },
+  "併用療法の条件ごとの件数(2021/07/01〜2026/10/01)": {
+   "共通 AND Drug Therapy, Combination[Mesh]": 25840,
+   "共通 AND Drug Therapy, Combination[Mesh:NoExp](がんの併用化学療法の見出し語を含めない)": 528,
+   "Combination[Mesh] AND CIPN(MeSH または A群)": 119,
+   "同 NOT Antineoplastic Combined Chemotherapy Protocols[Mesh]": 0,
+   "Combination[Mesh:NoExp] AND CIPN(MeSH または A群)": 0,
+   "Combination[Mesh:NoExp] AND (neuropathy / neuropathic / neurotoxicity[tiab] または Peripheral Nervous System Diseases[Mesh])": 8,
+   "採用した式(Combination は MeSH NoExp または語、CIPN は MeSH または A群、combination chemotherapy の語を除外)": 14
   }
  },
  "replaced": [
@@ -652,18 +661,20 @@
    "cq_name": "併用療法による治療",
    "dir": "CQ2-薬物の併用療法",
    "database": "PubMed",
-   "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Drug Therapy, Combination\"[Mesh]",
+   "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND (\"Drug Therapy, Combination\"[Mesh:NoExp] OR \"combination therapy\"[tiab] OR \"combined therapy\"[tiab]) AND (\"Peripheral Nervous System Diseases/chemically induced\"[Mesh] OR CIPN OR \"chemotherapy-induced peripheral neuropathy\" OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-related neuropathy\" OR \"chemotherapy-induced neurotoxicity\") NOT \"combination chemotherapy\"[tiab]",
    "formula_kind": "共通+介入成分名(MeSH)",
    "formula_source": "統括委員長の指示(2026-11-30): 共通＋介入成分名(なるべくMesh)。見出し語と件数は、PubMed で確認した(2026-11-30)",
-   "confirmed": false,
+   "confirmed": true,
    "prior_end": "",
    "start": "2021/07/01",
    "start_basis": "2023年版 第1章5「文献検索」と CQ の解説の記載(検索期間 2021年6月)",
    "end": "2026/10/01",
    "notes": [
-    "25,840 件で、ポータルの 1つの CQ の上限(8,000 件)を超えるため、実行しない。併用療法の介入成分名を、統括委員長が決める"
+    "統括委員長の指示(2026-11-30): Combination を必須、CIPN に対するもの、がんの併用化学療法(combination cancer chemotherapy)を除外する",
+    "Combination: MeSH の見出し語(下位の見出し語「Antineoplastic Combined Chemotherapy Protocols」を含めない指定 NoExp)、または題名・抄録の combination therapy / combined therapy。CIPN: MeSH の「Peripheral Nervous System Diseases/chemically induced」、または CIPN 特異的用語(A群)。除外: 題名・抄録の combination chemotherapy",
+    "3条件を MeSH の見出し語だけで書くと 0 件になる(下の「併用療法の条件ごとの件数」)。件数 14 は、PubMed コネクタの演算子の上限のため、共通の部分を同値の短い式((survivor OR cancer))に置き換えて数えた"
    ],
-   "full_query": "(((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Drug Therapy, Combination\"[Mesh]) AND (\"2021/07/01\"[dp] : \"2026/10/01\"[dp])",
+   "full_query": "(((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND (\"Drug Therapy, Combination\"[Mesh:NoExp] OR \"combination therapy\"[tiab] OR \"combined therapy\"[tiab]) AND (\"Peripheral Nervous System Diseases/chemically induced\"[Mesh] OR CIPN OR \"chemotherapy-induced peripheral neuropathy\" OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-related neuropathy\" OR \"chemotherapy-induced neurotoxicity\") NOT \"combination chemotherapy\"[tiab]) AND (\"2021/07/01\"[dp] : \"2026/10/01\"[dp])",
    "proposal": false
   }
  ]

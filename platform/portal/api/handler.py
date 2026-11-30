@@ -112,10 +112,16 @@ def caller(event):
     groups = claims.get("cognito:groups") or []
     if isinstance(groups, str):
         groups = [g for g in re.split(r"[\s,\[\]]+", groups) if g]
-    email = (claims.get("email") or "").lower()
+    email = (claims.get("email") or "").lower(); sub = str(claims.get("sub") or "")
+    # メールアドレスが本人のものと確認されていないログインは、認めない(他人のメールアドレスを名乗れないようにする)
+    if str(claims.get("email_verified", "")).lower() != "true": return {"email": "", "groups": [], "name": "", "sub": sub, "unverified": bool(email)}
     u = get("USER", email) if email else None
-    name = roster_name((u or {}).get("name") or claims.get("name") or "")
-    return {"email": email, "groups": groups, "name": name}
+    # 承認の時に記録したアカウント(sub)と違うアカウントが、同じメールアドレスを名乗るログインは、認めない
+    if u and u.get("sub") and sub and u["sub"] != sub: return {"email": "", "groups": [], "name": "", "sub": sub, "unverified": True}
+    if email and get("REVOKED", email): groups = []   # 削除された利用者は、ログインの有効期限の内でも、役割を持たない
+    # 氏名(担当の判定に使う)は、統括委員長が承認した記録の氏名だけを使う。本人が変えられるログインの属性の氏名は、統括委員会の利用者に限って使う
+    name = roster_name((u or {}).get("name") or (claims.get("name") if set(groups) & ROLE_ADMIN else "") or "")
+    return {"email": email, "groups": groups, "name": name, "sub": sub}
 
 
 def require(user, roles):
@@ -348,7 +354,7 @@ def handler(event, context=None):
     try:
         user = caller(event)
         if not user["email"]:
-            return resp(401, {"error": "ログインが必要です"})
+            return resp(401, {"error": "メールアドレスの確認が済んでいないため、利用できません。統括委員長に連絡してください" if user.get("unverified") else "ログインが必要です"})
         return route(method, [p for p in path.split("/") if p], body, user)
     except Forbidden as e:
         return resp(403, {"error": str(e)})
@@ -356,6 +362,7 @@ def handler(event, context=None):
         return resp(400, {"error": f"項目がありません: {e}"})
 
 
+AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
 SORON_ONLY = {"me", "meta", "dashboard", "soron", "audit", "docs", "access", "update"}  # 総説執筆者だけの利用者が使える範囲(SRの流れとは分離)
 SR_ONLY = {"me", "meta", "dashboard", "cq", "papers", "f45", "sr8", "etd", "gl2023", "screening", "search", "audit", "export", "docs", "access", "update"}
 
@@ -431,22 +438,29 @@ def route(method, parts, body, user):
     if head == "search":
         return search(method, parts, body, user)
     if head == "audit":
-        return resp(200, sorted(query("AUDIT"), key=lambda a: a["sk"], reverse=True))
+        rows = sorted(query("AUDIT"), key=lambda a: a["sk"], reverse=True)
+        if g & ROLE_ADMIN: return resp(200, rows)
+        # 統括委員会以外には、メールアドレスと、利用者の管理・投票除外(COI)の記録を返さない
+        return resp(200, [{k: ("(氏名の登録なし)" if k == "actor" and "@" in str(v) else v) for k, v in a.items() if k != "email"} for a in rows if a.get("action") not in AUDIT_ADMIN_ONLY])
     return resp(404, {"error": "ありません"})
 
 
 # ---------- 利用者(ログイン用。名簿ではない) ----------
 def users(method, parts, body, user):
+    require(user, ROLE_ADMIN)   # 利用者の一覧(氏名・メールアドレス・役割)は、統括委員会だけが見る
     if method == "GET":
         return resp(200, sorted(query("USER"), key=lambda u: u.get("name", "")))
-    require(user, ROLE_ADMIN)
     if method in ("POST", "PUT"):
         email = body["email"].strip().lower(); name = roster_name(body["name"]); roles = [g for g in body.get("roles", []) if g in GROUPS]
-        put("USER", email, {"email": email, "name": name, "roles": roles})
+        put("USER", email, {"email": email, "name": name, "roles": roles}); table().delete_item(Key={"pk": "REVOKED", "sk": email})
         invited = invite(email, name, roles) if body.get("invite") and USER_POOL else False
         audit(user, "利用者の登録" + ("と招待" if invited else ""), name, "役割: " + "・".join(roles)); return resp(200, {"email": email, "name": name, "roles": roles, "invited": invited})
     if method == "DELETE" and len(parts) > 1:
-        table().delete_item(Key={"pk": "USER", "sk": parts[1].lower()}); audit(user, "利用者の削除", parts[1]); return resp(200, {"ok": True})
+        email = parts[1].lower(); table().delete_item(Key={"pk": "USER", "sk": email})
+        put("REVOKED", email, {"email": email, "at": now(), "by": user["name"] or user["email"]})   # 役割を、直ちに止める(ログインの有効期限を待たない)
+        try: revoked = grant(email, [])                                                              # Cognito のグループからも外す
+        except Exception as e: revoked = f"{type(e).__name__}"
+        audit(user, "利用者の削除", email, f"役割の停止: {revoked}"); return resp(200, {"ok": True, "revoked": revoked})
     return resp(405, {"error": "方法が不正です"})
 
 
@@ -529,7 +543,7 @@ def access(method, parts, body, user):
         if not name or len(name) > 40: return resp(400, {"error": "氏名を入力してください(例: 華井明子)"})
         old = get("ACCESS", me)
         if old and old.get("status") == "承認済み": return resp(200, old)
-        rec = put("ACCESS", me, {"email": me, "name": name, "affiliation": aff, "status": "承認待ち", "requested_at": now(), "suggest": roster_roles(name)})
+        rec = put("ACCESS", me, {"email": me, "name": name, "affiliation": aff, "status": "承認待ち", "requested_at": now(), "suggest": roster_roles(name), "sub": user.get("sub", "")})
         audit(user, "利用申請", name, f"所属: {aff}。名簿に基づく役割の候補: {'・'.join(rec['suggest']) or 'なし(名簿に氏名がない)'}"); return resp(200, rec)
     require(user, ROLE_ADMIN)
     if method == "GET" and not sub: return resp(200, sorted(query("ACCESS"), key=lambda a: (a.get("status") != "承認待ち", a.get("requested_at", ""))))
@@ -539,7 +553,9 @@ def access(method, parts, body, user):
     if method == "POST" and act == "approve":
         roles = [g for g in body.get("roles", []) if g in GROUPS]; name = roster_name(body.get("name") or a["name"])
         if not roles: return resp(400, {"error": "役割を 1つ以上、選んでください"})
-        put("USER", a["email"], {"email": a["email"], "name": name, "roles": roles}); granted = grant(a["email"], roles)
+        same = [u["email"] for u in query("USER") if u.get("name") == name and u["email"] != a["email"]]
+        if same: return resp(409, {"error": f"同じ氏名の利用者が、すでに登録されています({'、'.join(same)})。氏名は担当の判定に使うため、同じ氏名を 2つのアカウントに付けられません"})
+        put("USER", a["email"], {"email": a["email"], "name": name, "roles": roles, "sub": a.get("sub", "")}); table().delete_item(Key={"pk": "REVOKED", "sk": a["email"]}); granted = grant(a["email"], roles)
         a.update({"status": "承認済み", "approved_by": user["name"] or user["email"], "approved_at": now(), "roles": roles, "name": name}); put("ACCESS", a["email"], a)
         audit(user, "利用申請の承認", name, "役割: " + "・".join(roles)); return resp(200, {**a, "granted": granted})
     if method == "POST" and act == "reject":

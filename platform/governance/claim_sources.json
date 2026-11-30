@@ -848,20 +848,25 @@
    ]
   },
   {
-   "文": "3 | 併用療法の検索の、介入成分名 | 共通の式に、MeSH の見出し語(Drug Therapy, Combination)を付けると 25,840件で、上限(8,000件)を超えるため、検索しません",
+   "文": "3 | 併用療法の検索式の、3条件(Combination を必須、CIPN に対するもの、がんの併用化学療法を除外)の書き方 | MeSH の見出し語だけで書くと 0件のため、題名・抄録の語(combination therapy、combined therapy)を加え、combination chemotherapy の語がある文献を除いています(14件)",
    "根拠": [
     {
      "k": "決定",
-     "q": "検索式は、共通＋介入成分名(なるべくMesh)のルールに従う"
+     "q": "併用療法の検索は、\" Combination\" を必須、かつ CIPN に対するもの、かつ(combination cancer chemotherapy)を除外する設定とする"
     },
     {
      "k": "検索計画",
-     "unconfirmed": 1
+     "unconfirmed": 0
     },
     {
      "k": "プログラム",
      "f": "data/search_plan.json",
-     "q": "\"F4-M1\": 25840"
+     "q": "\"F4-M1\": 14"
+    },
+    {
+     "k": "プログラム",
+     "f": "data/search_plan.json",
+     "q": "\"Combination[Mesh:NoExp] AND CIPN(MeSH または A群)\": 0"
     }
    ]
   },

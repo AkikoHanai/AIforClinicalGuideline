@@ -55,7 +55,7 @@ class PortalStack(Stack):
 
         papers = s3.Bucket(self, "Papers", bucket_name=f"{name}-papers-{self.account}", block_public_access=s3.BlockPublicAccess.BLOCK_ALL, encryption=s3.BucketEncryption.S3_MANAGED,
                            versioned=True, enforce_ssl=True, removal_policy=RemovalPolicy.RETAIN,
-                           cors=[s3.CorsRule(allowed_methods=[s3.HttpMethods.PUT, s3.HttpMethods.GET], allowed_origins=["*"], allowed_headers=["*"], max_age=3600)])
+                           cors=[s3.CorsRule(allowed_methods=[s3.HttpMethods.PUT, s3.HttpMethods.GET], allowed_origins=[site, local], allowed_headers=["*"], max_age=3600)])   # ブラウザからの受け渡しは、ポータルの画面からだけ
 
 
         client = pool.add_client("WebClient", generate_secret=False, auth_flows=cognito.AuthFlow(user_password=True, user_srp=True),

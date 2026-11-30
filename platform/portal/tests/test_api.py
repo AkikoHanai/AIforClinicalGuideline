@@ -21,8 +21,8 @@ R2 = dict(email="kikuchi@example.org", groups=("SR委員",))
 LEAD = dict(email="lead@example.org", groups=("SR委員長",))
 
 
-def ev(method, path, body=None, email="chair@example.org", groups=("統括委員会",)):
-    return {"requestContext": {"http": {"method": method}, "authorizer": {"jwt": {"claims": {"email": email, "cognito:groups": "[" + " ".join(groups) + "]"}}}},
+def ev(method, path, body=None, email="chair@example.org", groups=("統括委員会",), **claims):
+    return {"requestContext": {"http": {"method": method}, "authorizer": {"jwt": {"claims": {"email": email, "email_verified": "true", "cognito:groups": "[" + " ".join(groups) + "]", **claims}}}},
             "rawPath": path, "body": json.dumps(body, ensure_ascii=False) if body is not None else None}
 
 
@@ -462,7 +462,7 @@ def test_run_search_saves_and_imports_exact_lists(env, monkeypatch, tmp_path):
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); RS = importlib.import_module("run_search"); import pubmed
     plan = json.load(open(RS.PLAN, encoding="utf-8"))["searches"]
     p22 = next(s for s in plan if s["id"] == "P2-M2"); assert p22["confirmed"] and not p22["proposal"] and p22["query"].endswith("AND Mirogabalin") and p22["cq_name"] == "ガバペンチノイド(プレガバリン、ミロガバリン)(予防)"   # 検索式は、共通+介入成分名(統括委員長の指示 2026-11-30)。ミロガバリンは MeSH の見出し語がないため、成分名
-    assert len(plan) == 18 and sum(s["proposal"] for s in plan) == 0 and sum(s["confirmed"] for s in plan) == 17 and all(s["end"] == "2026/10/01" and s["full_query"].endswith(f'AND ("{s["start"]}"[dp] : "2026/10/01"[dp])') for s in plan)
+    assert len(plan) == 18 and sum(s["proposal"] for s in plan) == 0 and sum(s["confirmed"] for s in plan) == 18 and all(s["end"] == "2026/10/01" and s["full_query"].endswith(f'AND ("{s["start"]}"[dp] : "2026/10/01"[dp])') for s in plan)
     assert next(s for s in plan if s["id"] == "T1-M1")["start"] == "2021/12/13" and next(s for s in plan if s["id"] == "T1-M1")["query"].endswith('AND "Duloxetine Hydrochloride"[Mesh]') and next(s for s in plan if s["id"] == "P1-M1")["query"].endswith("AND goshajinkigan")
     # 模擬の PubMed: 文献ごとに出版日を持ち、期間で絞る
     base = RS.s2d("2021/07/01"); DB = {"goshajinkigan": [(str(40000000 + i), base + __import__("datetime").timedelta(days=i * 37)) for i in range(25)], "Duloxetine": [(str(41000000 + i), RS.s2d("2022/01/01")) for i in range(3)]}
@@ -475,7 +475,7 @@ def test_run_search_saves_and_imports_exact_lists(env, monkeypatch, tmp_path):
     out = str(tmp_path / "res"); summ = RS.fetch_all(plan, out, only={"P1-M1", "T1-M1", "T2-M1"}, limit=4)
     assert [(x[0], x[7], x[8], x[9], x[10]) for x in summ] == [("P1-M1", 25, 25, "一致", 1), ("T1-M1", 3, 3, "一致", 0), ("T2-M1", 0, 0, "一致", 0)]
     rows = list(__import__("csv").reader(open(os.path.join(out, "P1-M1_CQ1-牛車腎気丸.csv"), encoding="utf-8-sig"))); assert len(rows) == 26 and rows[1][1:4] == ["40000000", "Title 40000000", "A B, C D, E F, G H"]
-    assert RS.fetch_all(plan, str(tmp_path / "res2"), limit=4) and os.path.exists(os.path.join(str(tmp_path / "res2"), "T2-M1_CQ2-アミトリプチリン.json")) and not any(os.path.exists(os.path.join(str(tmp_path / "res2"), f)) for f in ("F4-M1_CQ2-薬物の併用療法.json",))               # 未確認の式は、指定しない限り取得しない
+    assert RS.fetch_all(plan, str(tmp_path / "res2"), limit=4) and os.path.exists(os.path.join(str(tmp_path / "res2"), "T2-M1_CQ2-アミトリプチリン.json")) and os.path.exists(os.path.join(str(tmp_path / "res2"), "F4-M1_CQ2-薬物の併用療法.json"))   # 全ての式が規則で決まるため、全ての検索を取得する
     class Tok:
         def call(self, method, path, body=None): return call(method, path, body, R1 if path.endswith("/P1") or "/P1/" in path else CHAIR)[1]
     call("POST", "/screening/P1/candidates", {"source": "ハンドサーチ", "why": "先に登録", "items": [{"pmid": "40000001"}]}, R1)
@@ -1193,6 +1193,8 @@ def test_self_registration_and_approval(env):
         d = call("GET", "/dashboard")[1]; assert any(a["kind"] == "利用申請の承認" for a in d["approvals"])                                         # 承認待ちが、進捗ボードに出る
         assert [a["status"] for a in call("GET", "/access")[1]][0] == "承認待ち"
         assert call("POST", "/access/new@example.org/approve", {"roles": []})[0] == 400
+        c, a = call("POST", "/access/new@example.org/approve", {"roles": ["SR委員"]}); assert c == 409 and "motoo@example.org" in a["error"]   # 同じ氏名(元雄良治)の利用者が登録済みの間は、別のアカウントに同じ氏名を付けない(なりすましの防止)
+        H.table().delete_item(Key={"pk": "USER", "sk": "motoo@example.org"})                                                                    # 以前のアカウントの登録を除いた後は、承認できる
         c, a = call("POST", "/access/new@example.org/approve", {"roles": ["SR委員"]}); assert c == 200 and a["status"] == "承認済み" and a["granted"] is True
         assert [g["GroupName"] for g in cog.admin_list_groups_for_user(Username="new@example.org", UserPoolId=pool)["Groups"]] == ["SR委員"]
         assert next(u for u in call("GET", "/users")[1] if u["email"] == "new@example.org")["roles"] == ["SR委員"] and any(x["action"] == "利用申請の承認" for x in call("GET", "/audit")[1])
@@ -1255,7 +1257,9 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
     for s_ in plan_:   # 検索式は、共通(ASCO の式の P・C)+介入成分名(統括委員長の指示 2026-11-30)。MeSH の見出し語がない成分は、成分名
         assert s_["query"].startswith('((survivor OR (survivor AND cancer) OR "cancer survivor" OR cancer)) AND ((neuropathy OR ') and not s_["proposal"], s_["id"]
         term = s_["query"].split("neoplasms/complications)) AND ", 1)[1]; assert "[Mesh]" in term or term in ("goshajinkigan", "Mirogabalin"), s_["id"]
-    assert len(plan_) == 18 and [s_["id"] for s_ in plan_ if not s_["confirmed"]] == ["F4-M1"] and len(sp["replaced"]) == 21        # 併用療法は、件数が上限を超えるため、実行しない。以前の式は、記録として残す
+    assert len(plan_) == 18 and all(s_["confirmed"] for s_ in plan_) and len(sp["replaced"]) == 21                                # 以前の式は、記録として残す
+    f4 = next(s_ for s_ in plan_ if s_["id"] == "F4-M1")["query"]                                                                    # 併用療法: Combination を必須、CIPN に対するもの、がんの併用化学療法を除外(統括委員長の指示 2026-11-30)
+    assert '"Drug Therapy, Combination"[Mesh:NoExp]' in f4 and '"Peripheral Nervous System Diseases/chemically induced"[Mesh] OR CIPN OR' in f4 and f4.endswith('NOT "combination chemotherapy"[tiab]') and sp["counts_2026-11-30"]["counts"]["F4-M1"] == 14
     for cq, terms in R["D"].items():   # D 群は、その CQ の検索式(現在の式、以前の式)と、前回Scope の ASCO の式にある介入語だけ(語を足していない)
         qs = " ".join([s_["query"] for s_ in plan_ if s_["cq"] == cq] + [o["query"] for o in sp["replaced"] if o["cq"] == cq] + [sp["scope_formula"]["formula"]]).lower(); assert any(s_["cq"] == cq and s_["confirmed"] for s_ in plan_), cq
         for t in terms: assert t.lower() in qs, (cq, t)
@@ -1296,3 +1300,43 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
     class Tok:
         def call(self, m, p, b=None): return call(m, p, b)[1]
     assert RS.run_in_portal(Tok(), sleep=lambda s: None) == [] and "search_step" in open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read()       # setup_portal.sh が、検索と AI の一次スクリーニングを行う
+
+
+def test_authentication_and_personal_information(env):
+    """認証と個人情報(統括委員長の指示 2026-11-30 の再確認): 承認の前は何も見えない。メールアドレスが確認されていないログイン、別のアカウントが同じメールアドレスを名乗るログインを、認めない。
+    利用者の一覧(メールアドレス)と、利用者の管理・COI の記録は、統括委員会だけが見る。削除した利用者は、直ちに役割を失う。同じ氏名を、2つのアカウントに付けない。"""
+    N = dict(email="newcomer@example.org", groups=(), sub="sub-new")
+    for path in ("/cq", "/users", "/audit", "/dashboard", "/docs", "/screening/P1", "/vote/P1", "/access", "/soron", "/search/P1", "/papers/P1", "/export/P1/forms"):
+        assert call("GET", path, who=N)[0] == 403, path                                                        # 承認の前は、自分の申請の状態だけ
+    assert call("GET", "/me", who=N)[0] == 200 and call("GET", "/access/me", who=N)[1]["email"] == "newcomer@example.org"
+    assert call("GET", "/cq", who=dict(email="chair@example.org", groups=("統括委員会",), email_verified="false"))[0] == 401   # 確認されていないメールアドレスは、統括委員会の役割があっても認めない
+    r = H.handler({"requestContext": {"http": {"method": "GET"}, "authorizer": {"jwt": {"claims": {"email": "chair@example.org", "cognito:groups": "[統括委員会]"}}}}, "rawPath": "/cq"}); assert r["statusCode"] == 401   # 確認の項目がないログインも認めない
+    assert H.handler({"requestContext": {"http": {"method": "GET"}}, "rawPath": "/cq"})["statusCode"] == 401   # ログインなし
+    # 利用者の一覧と、作成経過の記録
+    for who in (R1, LEAD, dict(email="g@example.org", groups=("作成グループ",)), dict(email="e@example.org", groups=("外部評価委員",))):
+        assert call("GET", "/users", who=who)[0] == 403 and call("POST", "/users", {"email": "x@example.org", "name": "x", "roles": ["統括委員会"]}, who)[0] == 403 and call("GET", "/access", who=who)[0] == 403
+    assert any(u["email"] == "motoo@example.org" for u in call("GET", "/users")[1])
+    assert call("POST", "/access/request", {"name": "山田太郎", "affiliation": "B病院"}, N)[1]["status"] == "承認待ち"
+    assert call("PUT", "/vote/P1/exclusions", {"items": [{"email": "secret@example.org", "reason": "講演料"}]})[0] == 200
+    full = call("GET", "/audit")[1]; assert any(a["action"] == "利用申請" and "B病院" in a["detail"] for a in full) and any("secret@example.org" in a["detail"] for a in full) and all("email" in a for a in full)
+    for who in (R1, LEAD, dict(email="g@example.org", groups=("作成グループ",)), dict(email="w@example.org", groups=("総説執筆者",))):
+        c, rows = call("GET", "/audit", who=who); txt = json.dumps(rows, ensure_ascii=False); assert c == 200
+        assert "@" not in txt and "B病院" not in txt and "講演料" not in txt and not any("email" in a for a in rows) and not any(a["action"] in H.AUDIT_ADMIN_ONLY for a in rows), who
+    d = call("GET", "/dashboard", who=R1)[1]; assert "B病院" not in json.dumps(d, ensure_ascii=False) and "newcomer" not in json.dumps(d, ensure_ascii=False)
+    assert "admin" not in call("GET", "/vote/P1", who=dict(email="g@example.org", groups=("作成グループ",)))[1]            # 投票除外(COI)と未投票者は、統括委員会だけ
+    # 承認: 同じ氏名を 2つのアカウントに付けない。承認の時のアカウント(sub)を記録する
+    assert call("POST", "/access/newcomer@example.org/approve", {"roles": ["SR委員"], "name": "元雄良治"})[0] == 409
+    assert call("POST", "/access/newcomer@example.org/approve", {"roles": ["SR委員"]})[0] == 200
+    A = dict(email="newcomer@example.org", groups=("SR委員",), sub="sub-new")
+    assert call("GET", "/cq", who=A)[0] == 200 and call("GET", "/me", who=A)[1]["name"] == "山田太郎"
+    assert call("GET", "/cq", who={**A, "sub": "sub-other"})[0] == 401                                          # 別のアカウントが、同じメールアドレスを名乗っても認めない
+    assert call("GET", "/me", who={**A, "name": "元雄良治"})[1]["name"] == "山田太郎"                             # 氏名は、承認の記録だけから取る(ログインの属性の氏名を使わない)
+    assert call("GET", "/me", who=dict(email="nouser@example.org", groups=("SR委員",), name="元雄良治"))[1]["name"] == ""   # 承認の記録がない利用者は、氏名を持たない(担当にならない)
+    assert call("PUT", "/screening/P1/1", {"stage": "s1", "decision": "採用"}, dict(email="nouser@example.org", groups=("SR委員",), name="元雄良治"))[0] in (403, 404)
+    # 削除: 直ちに役割を失う。承認し直すと、戻る
+    assert call("DELETE", "/users/newcomer@example.org", who=R1)[0] == 403 and call("DELETE", "/users/newcomer@example.org")[0] == 200
+    assert call("GET", "/cq", who=A)[0] == 403 and call("GET", "/me", who=A)[1]["groups"] == []
+    assert call("POST", "/users", {"email": "newcomer@example.org", "name": "山田太郎", "roles": ["SR委員"]})[0] == 200 and call("GET", "/cq", who=A)[0] == 200
+    src = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read()
+    assert "authorizer=auth" in src and "BlockPublicAccess.BLOCK_ALL" in src and 'allowed_origins=["*"]' not in src and "enforce_ssl=True" in src and "HttpMethod.ANY" not in src.split("add_routes")[1]
+    web = open(os.path.join(HERE, "..", "web", "index.html"), encoding="utf-8").read(); assert "http://" not in web and "https://" not in web   # 画面は、外部のスクリプトを読み込まない
