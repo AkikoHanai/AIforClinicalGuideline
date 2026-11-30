@@ -73,8 +73,9 @@ for sid, cq, d, q, kind, src, ok, prior_end, start, basis, notes in S:
                 "start": start, "start_basis": basis, "end": END, "notes": notes, "full_query": f'({q}) AND ("{start}"[dp] : "{END}"[dp])'})
 for s_ in out: s_["proposal"] = False   # 案はない(全ての式が、規則で決まる)
 assert {s["cq"] for s in out} == set(names)
-_old = os.path.join(ROOT, "data", "search_plan.json"); _keep = {k: v for k, v in (json.load(open(_old, encoding="utf-8")) if os.path.exists(_old) else {}).items() if k not in ("decision", "date_field", "searches", "replaced", "counts_2026-11-30")}   # 確認結果(mesh_check、count_check、recall_check)は残す
-json.dump({**_keep, "decision": "統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。検索期間は 2026年10月1日まで(2026-11-20)。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
+_old = os.path.join(ROOT, "data", "search_plan.json"); _keep = {k: v for k, v in (json.load(open(_old, encoding="utf-8")) if os.path.exists(_old) else {}).items() if k not in ("decision", "date_field", "searches", "replaced", "counts_2026-11-30", "sr_version")}   # 確認結果(mesh_check、count_check、recall_check)は残す
+json.dump({**_keep, "sr_version": "2026-11-30",   # SR の版(統括委員長の指示 2026-11-30: 11月30日付で再SR)。版を変えると、setup_portal.sh が、以前の検索の記録と文献を除いて、検索し直す
+           "decision": "統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。検索期間は 2026年10月1日まで(2026-11-20)。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
            "counts_2026-11-30": {"by": "式と期間をそのまま検索した件数。P1-M1・P2-M1・P3-M1・N1-M1・N3-M1・N5-M1・T1-M1・T2-M1・T3-M1・F2-M1・F4-M1 は PubMed コネクタ(2026-11-30)。N1-M2・N2-M1・N4-M1・F1-M1・F3-M1 は 2026-11-22 の件数、P2-M2・T3-M2 は 2026-11-27 の件数(式が同じ)", "counts": COUNTS,
                                  "比較(同じ期間。以前の式の件数は 2026-11-22・11-27 の記録)": {"プレガバリン": "成分名 73 → MeSH 34", "アセチルLカルニチン": "成分名 14 → MeSH 7", "冷却": "成分名 242 → MeSH 128", "鍼灸": "成分名 734 → MeSH 327", "デュロキセチン": "成分名 114 → MeSH 40", "ミロガバリン": "成分名 21、補助概念の指定 9", "牛車腎気丸": "手引き2017 の式 19、成分名 18、補助概念の指定 6", "NSAIDs": "手引き2017 の式 22 → MeSH 355", "アミトリプチリン": "amitriptyline/ketamine 31 → MeSH 12"},
                                  "併用療法の条件ごとの件数(2021/07/01〜2026/10/01)": {"共通 AND Drug Therapy, Combination[Mesh]": 25840, "共通 AND Drug Therapy, Combination[Mesh:NoExp](がんの併用化学療法の見出し語を含めない)": 528,

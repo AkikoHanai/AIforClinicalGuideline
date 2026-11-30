@@ -1365,3 +1365,32 @@ def test_authentication_and_personal_information(env):
     src = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read()
     assert "authorizer=auth" in src and "BlockPublicAccess.BLOCK_ALL" in src and 'allowed_origins=["*"]' not in src and "enforce_ssl=True" in src and "HttpMethod.ANY" not in src.split("add_routes")[1]
     web = open(os.path.join(HERE, "..", "web", "index.html"), encoding="utf-8").read(); assert "http://" not in web and "https://" not in web   # 画面は、外部のスクリプトを読み込まない
+
+
+def test_redo_sr_removes_old_search_results_once(env, monkeypatch):
+    """SR のやり直し(統括委員長の指示 2026-11-30: 11月30日付で再SR)。以前の検索式による検索の記録と、その検索で登録した文献を除き、現在の検索式で検索し直す。
+    版ごとに 1回だけ行う。委員の判定がある文献、委員が追加した文献(ハンドサーチ)、委員が記録した検索は、除かない。"""
+    import pubmed, draft45, json as J
+    monkeypatch.setattr(draft45, "screen_titles", lambda cq, rule, items, model_id=None: {it["pmid"]: {"decision": "抄録へ"} for it in items})
+    def pm(ids):
+        monkeypatch.setattr(pubmed, "esearch", lambda term, retstart=0, retmax=0: {"count": len(ids), "ids": ids[retstart:retstart + retmax], "translation": "", "warnings": {}})
+        monkeypatch.setattr(pubmed, "fetch", lambda p_: {i: {"title": "Goshajinkigan for CIPN " + i, "authors": "A", "authors_all": "A", "journal": "J", "year": "2024", "doi": "", "abstract": "x"} for i in p_})
+    old = [{"id": "P1-1", "query": "goshajinkigan (neuropathy OR neurotoxi*)", "full_query": "old", "start": "2021/07/01", "end": "2026/10/01", "confirmed": True, "proposal": False, "formula_kind": "手引き2017 の式"}]
+    assert call("POST", "/search/P1/reference", {"formula": [], "prior": [], "last_search_end_2023": [], "notes": [], "plan": old})[0] == 200
+    pm(["42000001", "42000002", "42000003", "42000004"]); assert call("POST", "/search/P1/run", {})[1]["results"][0]["added"] == 4
+    assert call("PUT", "/screening/P1/42000001", {"stage": "s1", "decision": "採用"}, R1)[0] == 200                                  # 委員の判定がある文献
+    assert call("POST", "/screening/P1/candidates", {"source": "ハンドサーチ", "why": "引用文献から", "items": [{"pmid": "42000009"}]}, R1)[0] == 200   # 委員が追加した文献
+    assert call("POST", "/search/P1", {"database": "PubMed", "date": "2026-11-30", "searcher": "元雄良治", "period": "2021-07-01〜2026-10-01", "query": "my own search", "hits": 5}, R1)[0] == 200   # 委員が記録した検索
+    assert call("POST", "/admin/redo-sr", {"version": "2026-11-30"}, R1)[0] == 403 and "error" in call("POST", "/admin/redo-sr", {})[1]
+    r = call("POST", "/admin/redo-sr", {"version": "2026-11-30"})[1]; assert r["reset"] is True and (r["searches"], r["removed"], r["kept"]) == (1, 3, 1)
+    d = call("GET", "/screening/P1", who=R1)[1]; assert sorted(x["pmid"] for x in d["candidates"]) == ["42000001", "42000009"] and d["flow"]["duplicates"] == 0
+    assert [x["query"] for x in call("GET", "/search/P1", who=R1)[1]] == ["my own search"] and call("GET", "/search/P1/run", who=R1)[1] == {}
+    assert next(x for x in d["candidates"] if x["pmid"] == "42000001")["mine"]["s1"]["decision"] == "採用"                           # 判定の記録は、そのまま
+    r2 = call("POST", "/admin/redo-sr", {"version": "2026-11-30"})[1]; assert r2["reset"] is False and call("GET", "/admin/redo-sr")[1]["version"] == "2026-11-30"   # 同じ版では、もう一度は除かない
+    new = [{"id": "P1-M1", "query": "common AND goshajinkigan", "full_query": "new", "start": "2021/07/01", "end": "2026/10/01", "confirmed": True, "proposal": False, "formula_kind": "共通+介入成分名(MeSH の見出し語がない成分)"}]
+    call("POST", "/search/P1/reference", {"plan": new}); pm(["42000001", "42000005", "42000006"])
+    res = call("POST", "/search/P1/run", {})[1]["results"][0]; assert (res["plan_id"], res["hits"], res["added"], res["duplicates"]) == ("P1-M1", 3, 2, 1)
+    assert call("POST", "/admin/redo-sr", {"version": "2026-11-30"})[1]["reset"] is False and len(call("GET", "/screening/P1", who=R1)[1]["candidates"]) == 4   # やり直した後の検索の結果は、除かない
+    assert any(a["action"] == "SR のやり直し" and "以前の検索の記録 1件と、その検索で登録した文献 3件を除いた。委員の判定または登録がある文献 1件は残した" in a["detail"] for a in call("GET", "/audit")[1])
+    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); assert sp["sr_version"] == "2026-11-30"
+    assert 'tok.call("POST", "/admin/redo-sr", {"version": ver})' in open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read()   # setup_portal.sh が、検索の前に行う

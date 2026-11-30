@@ -97,6 +97,11 @@ def run_in_portal(tok, wait=1200, sleep=None):
     setup_portal.sh から呼ぶ(人は、検索も登録もしない)。戻り値: 失敗の一覧"""
     import time
     sleep = sleep or time.sleep; started = []; bad = []
+    ver = json.load(open(PLAN, encoding="utf-8")).get("sr_version", "")
+    if ver:   # SR の版が変わったときだけ、以前の検索の記録と、その検索で登録した文献を除く(委員の判定がある文献は残す)
+        r = tok.call("POST", "/admin/redo-sr", {"version": ver})
+        if not isinstance(r, dict) or "error" in r: return [f"SR のやり直し: {r}"]
+        print(f"  SR の版 {ver}: " + (f"以前の検索の記録 {r['searches']}件と文献 {r['removed']}件を除きました(委員の判定または登録がある文献 {r['kept']}件は残しました)" if r.get("reset") else "やり直し済み(除くものはありません)"))
     for c in tok.call("GET", "/cq"):
         r = tok.call("POST", f"/search/{c['id']}/run", {})
         if isinstance(r, dict) and r.get("status"): started.append(c)

@@ -387,6 +387,9 @@ def route(method, parts, body, user):
         return resp(200, dashboard(user))
     if head == "admin" and parts[1:2] == ["seed"] and method == "POST":
         require(user, ROLE_ADMIN); return resp(200, seed(user))
+    if head == "admin" and parts[1:2] == ["redo-sr"]:
+        # POST /admin/redo-sr {"version": "2026-11-30"}  SR のやり直し(版ごとに 1回)  GET: 現在の版
+        require(user, ROLE_ADMIN); return resp(200, redo_sr(user, body.get("version")) if method == "POST" else (get("SRMETA", "version") or {}))
     if head == "admin" and parts[1:2] == ["ai-screen"]:
         require(user, ROLE_ADMIN); return resp(200, ai_screen_all(user) if method == "POST" else ai_screen_status())
     if head == "phase":
@@ -1543,6 +1546,33 @@ def ai_screen_all(user):
             else: run_title_screen(ev)
         if sum(n.values()): out[cqid] = {"title": c["title"], **n, "changed": changed, "title_pending": pending}
     return out
+
+
+def redo_sr(user, version):
+    """SR のやり直し(統括委員長の指示 2026-11-30: 11月30日付で再SR)。以前の検索式による検索の記録と、その検索で登録した文献を除き、現在の検索式・規則で検索し直せる状態にする。
+    版(version)ごとに 1回だけ行う(同じ版で、もう一度は除かない)。委員の判定がある文献、「論文」に登録済みの文献、委員が追加した文献(ハンドサーチなど)、委員が記録した検索は、除かない。"""
+    version = str(version or "").strip()
+    if not version: return {"error": "版がありません"}
+    cur = get("SRMETA", "version") or {}
+    if cur.get("version") == version: return {"version": version, "reset": False, "at": cur.get("at", "")}
+    out = {}; tot = {"searches": 0, "removed": 0, "kept": 0}
+    for c in in_plan_order(query("CQ")):
+        cqid = c["id"]; judged = {r["pmid"] for r in query("SCR", f"{cqid}#")}; papers = {p["pmid"] for p in query("PAPER", f"{cqid}#")}
+        srch = [r for r in query("SEARCH", f"{cqid}#") if r.get("plan_id")]; sids = {r["id"] for r in srch}   # プログラムが実行した検索の記録だけ(委員が記録した検索は残す)
+        cands = [cd for cd in query("CAND", f"{cqid}#") if cd.get("source") in DB_SOURCES and (cd.get("search_id") in sids or cd.get("ai_s1") or cd.get("ai_title"))]
+        keep = [cd for cd in cands if cd["pmid"] in judged or cd["pmid"] in papers or cd.get("final")]; drop = [cd for cd in cands if cd not in keep]
+        imps = [r for r in query("SCRIMP", f"{cqid}#") if r.get("search_id") in sids]
+        if not (srch or drop or imps or get("SEARCHRUN", cqid) or get("AISCR", cqid)): continue
+        with table().batch_writer() as bw:
+            for r in srch: bw.delete_item(Key={"pk": "SEARCH", "sk": r["sk"]})
+            for r in imps: bw.delete_item(Key={"pk": "SCRIMP", "sk": r["sk"]})
+            for cd in drop: bw.delete_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}); bw.delete_item(Key={"pk": "ABS", "sk": f"{cqid}#{cd['pmid']}"})
+            bw.delete_item(Key={"pk": "SEARCHRUN", "sk": cqid}); bw.delete_item(Key={"pk": "AISCR", "sk": cqid})
+        bump(cqid); out[cqid] = {"title": c["title"], "searches": len(srch), "removed": len(drop), "kept": len(keep)}
+        for k in tot: tot[k] += out[cqid][k]
+        audit(user, "SR のやり直し", cqid, f"{version} 版。以前の検索の記録 {len(srch)}件と、その検索で登録した文献 {len(drop)}件を除いた。委員の判定または登録がある文献 {len(keep)}件は残した")
+    put("SRMETA", "version", {"version": version, "at": now(), "by": user.get("name") or user.get("email", ""), **tot})
+    return {"version": version, "reset": True, **tot, "items": out}
 
 
 def ai_screen_status():
