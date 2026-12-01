@@ -107,7 +107,7 @@ def merge_cq(wbpath, folder, min_reviewers):
         final.append([k, m.get("title", ""), m.get("source", ""), res["s1"][0] if res["s1"][0] else ("" if not m.get("direct") else "—"), o[1] or reason_final,
                       res["s2"][0], o[3] or s2reason, note])
     ws = wb.create_sheet("スクリーニング照合")
-    ws.append(["PMID", "題名", "出典", f"一次({A})", f"一次({B or '—'})", "一次の状態", f"二次({A})", f"二次({B or '—'})", "二次の状態", f"全文({A})", f"全文({B or '—'})",
+    ws.append(["PMID", "タイトル", "出典", f"一次({A})", f"一次({B or '—'})", "一次の状態", f"二次({A})", f"二次({B or '—'})", "二次の状態", f"全文({A})", f"全文({B or '—'})",
                f"除外理由({A})", f"除外理由({B or '—'})", "一次の協議の結論(委員記入)", "一次の協議の理由", "二次の協議の結論(委員記入)", "二次の協議の理由"])
     for r in rows:
         ws.append(r)

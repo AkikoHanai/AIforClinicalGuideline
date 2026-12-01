@@ -28,11 +28,11 @@ select,input,textarea{font:inherit;border:1px solid #000;padding:2px;box-sizing:
 <div class="bar chips" id="chips"></div>
 <div style="overflow:auto"><table><thead><tr><th>PMID</th><th>文献</th><th>出典</th><th>一次(タイトル・抄録)</th><th>二次(全文)</th><th>全文</th><th>備考・履歴</th></tr></thead><tbody id="rows"></tbody></table></div>
 <dialog id="addDlg"><b>文献を追加</b><p class="note">二次スクリーニングの対象として追加する場合(既存ガイドラインの引用文献、ハンドサーチ、作成委員のサーベイランスなど)は、「一次を経ない」を選ぶ。</p>
-<p>PMID <input id="a_pmid" size="12"> 題名 <input id="a_title" size="50"></p>
+<p>PMID <input id="a_pmid" size="12"> タイトル <input id="a_title" size="50"></p>
 <p>出典 <select id="a_src"><option>検索(PubMed)</option><option>更新検索</option><option>既存ガイドラインの引用文献</option><option>ハンドサーチ</option><option>作成委員のサーベイランス</option><option>その他</option></select>
 <label><input type="checkbox" id="a_direct"> 一次を経ない(二次の対象として追加)</label></p>
 <p>追加の理由 <input id="a_why" size="60"></p><p><button class="btn" onclick="addPaper()">追加</button> <button class="btn" onclick="addDlg.close()">閉じる</button></p></dialog>
-<dialog id="impDlg"><b>検索結果を取り込む</b><p class="note">PubMedの「Save → CSV」の内容、または「PMID(タブ)題名」の行を貼り付ける。すでにある文献は追加しない。</p>
+<dialog id="impDlg"><b>検索結果を取り込む</b><p class="note">PubMedの「Save → CSV」の内容、または「PMID(タブ)タイトル」の行を貼り付ける。すでにある文献は追加しない。</p>
 <textarea id="i_text" rows="9"></textarea><p>出典 <select id="i_src"><option>検索(PubMed)</option><option>更新検索</option></select> <button class="btn" onclick="importText()">取り込む</button> <button class="btn" onclick="impDlg.close()">閉じる</button></p></dialog>
 <dialog id="hisDlg"><b>履歴</b><div id="hisBody"></div><p><button class="btn" onclick="hisDlg.close()">閉じる</button></p></dialog>
 <script>
@@ -55,7 +55,7 @@ function reasonSel(p,st){const cur=(p[st]||{}).reason||"";return `<select onchan
 function dec(p,st,opts){const cur=(p[st]||{}).decision||""; const dis=(st==="s2"&&!(d1(p)==="採用"||d1(p)==="保留"||p.direct))?"disabled":"";
  return opts.map(o=>`<label style="margin-right:6px"><input type="radio" name="${st}_${esc(p.key)}" ${cur===o?'checked':''} ${dis} onclick="setDec('${esc(p.key)}','${st}','${o}')">${o}</label>`).join("")+(cur==="除外"?"<br>"+reasonSel(p,st):"")+(cur?`<div class="sm">${esc((p[st]||{}).by||"")} ${esc(((p[st]||{}).at||"").slice(0,10))}</div>`:"");}
 function draw(){chips();counts();const f=FILTERS[filt][1];
- $("rows").innerHTML=S.papers.filter(f).map(p=>`<tr><td>${/^\d+$/.test(p.key)?`<a href="https://pubmed.ncbi.nlm.nih.gov/${p.key}/" target="_blank" rel="noopener">${p.key}</a>`:esc(p.key)}</td><td>${esc(p.title||"(題名未入力)")}<div class="sm">${esc(p.year||"")} ${esc(p.author||"")}</div></td><td class="sm">${esc(p.source||"")}${p.added_by?`<br>追加: ${esc(p.added_by)}<br>${esc(p.added_why||"")}`:""}${p.direct?"<br>一次を経ない":""}</td>
+ $("rows").innerHTML=S.papers.filter(f).map(p=>`<tr><td>${/^\d+$/.test(p.key)?`<a href="https://pubmed.ncbi.nlm.nih.gov/${p.key}/" target="_blank" rel="noopener">${p.key}</a>`:esc(p.key)}</td><td>${esc(p.title||"(タイトル未入力)")}<div class="sm">${esc(p.year||"")} ${esc(p.author||"")}</div></td><td class="sm">${esc(p.source||"")}${p.added_by?`<br>追加: ${esc(p.added_by)}<br>${esc(p.added_why||"")}`:""}${p.direct?"<br>一次を経ない":""}</td>
  <td>${p.direct?"—":dec(p,"s1",["採用","除外","保留"])}</td><td>${dec(p,"s2",["採用","除外"])}</td>
  <td><select onchange="setFt('${esc(p.key)}',this.value)">${["未入手","入手済","読了"].map(o=>`<option ${((p.ft||"未入手")===o)?'selected':''}>${o}</option>`).join("")}</select></td>
  <td><textarea rows="2" oninput="setNote('${esc(p.key)}',this.value)">${esc(p.note||"")}</textarea><button class="btn" onclick="showHis('${esc(p.key)}')">履歴 ${S.history.filter(h=>h.key===p.key).length}</button></td></tr>`).join("");save();}

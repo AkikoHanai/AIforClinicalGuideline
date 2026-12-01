@@ -43,9 +43,9 @@ function setup() {
   const ss = SpreadsheetApp.getActive();
   const root = folderByName(DriveApp.getRootFolder(), CFG.rootName);
   folderByName(root, CFG.src2023);
-  const list = sheet(ss, CFG.tabs.list, ["項目", "題名", "担当", "メールアドレス", "状態", "2028年版原稿", "2023年版原文", "期限", "備考"]);
+  const list = sheet(ss, CFG.tabs.list, ["項目", "タイトル", "担当", "メールアドレス", "状態", "2028年版原稿", "2023年版原文", "期限", "備考"]);
   if (list.getLastRow() < 2) list.getRange(2, 1, SORON.length, 3).setValues(SORON).offset(0, 4, SORON.length, 1).setValue("原稿未作成");
-  sheet(ss, CFG.tabs.ideas, ["項目", "種類(表/図)", "題名", "内容・列", "データの出典(PMID)", "転載許諾", "採否(執筆者)", "作成日時", "作成"]);
+  sheet(ss, CFG.tabs.ideas, ["項目", "種類(表/図)", "タイトル", "内容・列", "データの出典(PMID)", "転載許諾", "採否(執筆者)", "作成日時", "作成"]);
   sheet(ss, CFG.tabs.log, ["日時", "操作者", "操作", "対象", "内容"]);
   const r = sheet(ss, CFG.tabs.rules, ["規則"]);
   if (r.getLastRow() < 2) r.getRange(2, 1, RULES.length, 1).setValues(RULES.map((x) => [x]));
@@ -131,7 +131,7 @@ function proposeFigures(key) {
 ${rules}
 - 2023年版の本文と現在の原稿に書かれている内容だけを図表にする。本文にない数値や介入を加えない。
 - 表は列の定義まで、図は種類(棒・折れ線・フロー図・模式図)と軸・要素まで具体的に書く。数値を使う図表は、元の段落 ID と PMID を書く。
-- 3〜6 件。JSON の配列だけを返す: [{"kind":"表|図","title":"題名","content":"内容・列(表)または種類・軸・要素(図)","columns":["列1","列2"],"source":"段落IDとPMID","permission":"転載許諾の要否"}]
+- 3〜6 件。JSON の配列だけを返す: [{"kind":"表|図","title":"タイトル","content":"内容・列(表)または種類・軸・要素(図)","columns":["列1","列2"],"source":"段落IDとPMID","permission":"転載許諾の要否"}]
 
 --- 2023年版の本文 ---
 ${g.paragraphs.map((p) => `[${p.id}] ${p.text}`).join("\n").slice(0, 60000)}

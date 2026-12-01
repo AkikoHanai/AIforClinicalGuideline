@@ -2,7 +2,7 @@
   python3 platform/portal/scripts/sync_papers.py <メールアドレス>
   JASCC_GL=<パス> python3 platform/portal/scripts/sync_papers.py <メールアドレス>   場所を変えるとき
   python3 platform/portal/scripts/sync_papers.py --pdf-dir <フォルダ> <メールアドレス>   平らなフォルダのPDFを登録する。ファイル名がPMIDならそのPMIDで、
-      そうでなければ1〜2ページ目の本文を2023年版の引用文献(platform/data/gl2023/cq_packages)の題名と照合してPMIDとCQを決める。照合できないPDFは一覧に出す
+      そうでなければ1〜2ページ目の本文を2023年版の引用文献(platform/data/gl2023/cq_packages)のタイトルと照合してPMIDとCQを決める。照合できないPDFは一覧に出す
 PDF の名前は PMID.pdf。既に登録済みで本文抽出済みのものは飛ばす。終わりに、CQ ごとの件数と、PDF が 1 件もない CQ を表示する。"""
 import glob, json, logging, os, re, sys, urllib.request
 logging.getLogger("pypdf").setLevel(logging.ERROR)
@@ -74,7 +74,7 @@ def ocr_pages(path):
 
 
 def main_pdf_dir(folder, email):
-    """平らなフォルダの PDF を、PMID 名または題名の照合で CQ に振り分けて登録する"""
+    """平らなフォルダの PDF を、PMID 名またはタイトルの照合で CQ に振り分けて登録する"""
     from pypdf import PdfReader
     plan = json.load(open(os.path.join(ROOT, "governance", "approved_plan.json"), encoding="utf-8"))
     dir2id = {d: it["id"] for it in plan["SR項目"] + plan["FRQ項目"] for d in it["dir"]}
@@ -101,7 +101,7 @@ def main_pdf_dir(folder, email):
         if pmid and pmid in seen: continue  # 同じPMIDのPDFが複数あれば最初の1つだけ
         if pmid: seen.add(pmid)
         if not pmid or not cqs:
-            unmatched.append(os.path.basename(f) + (f" (PMID {pmid}: 2023年版の引用文献にない。新規論文は <CQフォルダ>/PMID.pdf に置く)" if pmid else " (題名の照合なし)")); continue
+            unmatched.append(os.path.basename(f) + (f" (PMID {pmid}: 2023年版の引用文献にない。新規論文は <CQフォルダ>/PMID.pdf に置く)" if pmid else " (タイトルの照合なし)")); continue
         data = open(f, "rb").read()
         for cqid in cqs:
             r = call(f"/papers/{cqid}/{pmid}/upload-url", tok, "POST", {"title": refs[pmid]["title"]})

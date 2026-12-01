@@ -59,7 +59,7 @@ def load():
 
 
 KIND_LABEL = {"企画書": "企画書 Ver1.2", "提案書v2": "提案書v2", "前回Scope": "前回Scope(2021年)", "決定": "統括委員長の決定の記録", "記載がない事項": "企画書に記載がない事項の記録", "規則": "CLAUDE.md(統括委員長の規則)",
-              "計画": "企画書の機械可読版(名簿・担当表・項目名)", "画面": "画面のプログラム", "プログラム": "プログラム", "検索計画": "検索計画(search_plan.json)", "2023年版": "2023年版の本文のデータ", "決定なし": "決定の記録に記載がないこと", "規則の語": "AI の一次スクリーニングの規則(title_filter.json)", "題名の規則": "題名スクリーニングの規則(title_filter.json と、統括委員長の指示)",
+              "計画": "企画書の機械可読版(名簿・担当表・項目名)", "画面": "画面のプログラム", "プログラム": "プログラム", "検索計画": "検索計画(search_plan.json)", "2023年版": "2023年版の本文のデータ", "決定なし": "決定の記録に記載がないこと", "規則の語": "AI の一次スクリーニングの規則(title_filter.json)", "タイトルの規則": "タイトルスクリーニングの規則(title_filter.json と、統括委員長の指示)",
               "文書内": "同じ文書一式の中の記載", "見出し": "見出し・宛名・記入欄(事実の記載なし)", "照合できない": "照合できない"}
 
 
@@ -89,14 +89,14 @@ def check_basis(b, text, C, others):
         return ("OK" if ok else "NG", f"式が未確認の検索 {un}件、式の案 {pr}件" + (f"、検索 {'・'.join(b['ids'])} がある" if b.get("ids") else ""))
     if k == "2023年版":
         u = next((u for u in C["units2023"] if norm(u["chapter_title"]) in norm(text) and norm(u.get("section_title", "")) in norm(text) and norm(u["author2023"]) in norm(text)), None)
-        return ("OK" if u and norm(u["chapter_pages"]) in norm(text) else "NG", "章の題名・ページ・執筆者が、2023年版のデータ(data/gl2023/units.json)と一致")
+        return ("OK" if u and norm(u["chapter_pages"]) in norm(text) else "NG", "章のタイトル・ページ・執筆者が、2023年版のデータ(data/gl2023/units.json)と一致")
     if k == "規則の語":   # 規則の表の語が、規則のファイルにあり、A〜C 群は統括委員長の指示の文に、D 群は検索式(現在の式と、以前の式)にある
         TF = json.loads(C["rd"]("portal", "api", "title_filter.json")); g = text[0]; terms = text.split(" | ", 1)[1].split("、")
         pool = TF[g] if g in "ABC" else [t for v in TF["D"].values() for t in v]; qs = C["検索式の全文"]
         bad = [t for t in terms if t not in pool or (norm(t) not in norm(C["決定"]) if g in "ABC" else t.lower() not in qs)]
         return ("NG" if bad else "OK", ("規則のファイルと、" + ("統括委員長の指示の文" if g in "ABC" else "検索式(現在の式と、以前の式)") + "に、全ての語がある") if not bad else "ない語: " + "、".join(bad))
-    if k == "題名の規則":   # 題名スクリーニングの規則の表(項目 | 規則)が、規則のファイルにあり、統括委員長の指示の文にある
-        TT = json.loads(C["rd"]("portal", "api", "title_filter.json"))["題名スクリーニング"]; key, val = text.split(" | ", 1)
+    if k == "タイトルの規則":   # タイトルスクリーニングの規則の表(項目 | 規則)が、規則のファイルにあり、統括委員長の指示の文にある
+        TT = json.loads(C["rd"]("portal", "api", "title_filter.json"))["タイトルスクリーニング"]; key, val = text.split(" | ", 1)
         if key in ("採用する語", "除外する語"): bad = [t for t in val.split("、") if t not in TT[key] or norm(t) not in norm(C["決定"])] + ([] if len(val.split("、")) == len(TT[key]) else ["語の数が違う"])
         else: bad = [] if (val in (TT["除外基準"] if key.startswith("除外基準") else [TT[key]]) and norm(val) in norm(C["決定"])) else [val[:30]]
         return ("NG" if bad else "OK", "規則のファイルと、統括委員長の指示の文に、その文字のままある" if not bad else "ない語・文: " + "、".join(bad))

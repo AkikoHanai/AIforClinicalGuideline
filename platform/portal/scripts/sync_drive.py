@@ -11,7 +11,7 @@ Scope(SC-1〜SC-4)は、共有ドライブの Excel を Google スプレッド�
 共有ドライブのフォルダは、自動で見つける(~/Library/CloudStorage/GoogleDrive-*/共有ドライブ/CIPNガイドライン作成。英語表示の Shared drives も)。環境変数 DRIVE_DIR か --drive で指定もできる。
 ドライブの中の置き場所(共有ドライブの既存のフォルダを、深さ4まで調べる。同じ名前のフォルダがあればそこへ置き、なければ 新規ガイドライン作成/ポータル出力/ に作る。既存のフォルダの構成には作らない):
   CQ・FRQ     企画書の dir の名前(例: CQ1-牛車腎気丸、CQ2-デュロキセチン)のフォルダがあれば、その中に。なければ ポータル出力/<dir の名前>/ に、Minds書類(xlsx)、文献選択の別添(xlsx)。出力のたびに、同じ名前で置き換える(ドライブの版の履歴に残る)
-  総論        「総論A」「総論I-1」などで始まるフォルダに、原稿の全ての版(<日時>_<版ID末尾>_<ファイル名>)、状態.txt(状態・期限・提出者・査読コメント)。なければ ポータル出力/総論/総論<項目>_<題名>/
+  総論        「総論A」「総論I-1」などで始まるフォルダに、原稿の全ての版(<日時>_<版ID末尾>_<ファイル名>)、状態.txt(状態・期限・提出者・査読コメント)。なければ ポータル出力/総論/総論<項目>_<タイトル>/
   様式ごと    SR-1・2・3・5・8・12 と EtD は、Chap4_SR/SR_1 …、Chap6_推奨 のフォルダに、chap4_SR_<n>_<CQ の ID>_<名称>.xlsx として置く(テンプレートと同じフォルダ。フォルダがなければ CQ のフォルダの 様式別/)
   Scope       SC-1〜SC-4(Excel)を、chap3_SC_1_… 〜 chap3_SC_4_… のフォルダへ。なければ Chap3_スコープ/、なければ ポータル出力/Scope/
   依頼書/     総論の依頼書(Word。2023年版の全文入り)
@@ -136,7 +136,7 @@ RENAMED = []   # 名称が変わったため、名前を変えたファイル(�
 
 def carry(dest, olds, dry=False, stem="", suffix=""):
     """企画書で名称が変わった項目のファイルを、新しい名前に変える(共有ドライブでの編集と、Google Drive のリンクを引き継ぐ。古い名前のファイルを残さない)。
-    olds: 以前のファイル名。stem・suffix: 名前の先頭と末尾(総論は題名が名前に入るため、「総論J-2_」で始まり suffix で終わるファイルが 1つだけのとき、それを引き継ぐ)。"""
+    olds: 以前のファイル名。stem・suffix: 名前の先頭と末尾(総論はタイトルが名前に入るため、「総論J-2_」で始まり suffix で終わるファイルが 1つだけのとき、それを引き継ぐ)。"""
     if os.path.exists(dest): return False
     folder = os.path.dirname(dest); cand = [os.path.join(folder, o) for o in olds or []]
     if stem and os.path.isdir(folder):
@@ -329,7 +329,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
     for g in tok.call("GET", "/gl2023/soron"):
         if g.get("docx_key"):
             r = tok.call("GET", f"/soron/{g['key']}/gl2023")
-            dest_ = os.path.join(L.top("依頼書"), os.path.basename(g["docx_key"])); was_ = os.path.basename(RENAMED[-1][0]) if carry(dest_, [], dry, f"総論{g['key']}_", ".docx") else ""   # 題名が変わった総論の依頼書
+            dest_ = os.path.join(L.top("依頼書"), os.path.basename(g["docx_key"])); was_ = os.path.basename(RENAMED[-1][0]) if carry(dest_, [], dry, f"総論{g['key']}_", ".docx") else ""   # タイトルが変わった総論の依頼書
             if not r.get("docx_url"): continue
             new_ = fetch(r["docx_url"]); cur_ = open(dest_, "rb").read() if os.path.exists(dest_) else (open(RENAMED[-1][0], "rb").read() if was_ and dry and os.path.exists(RENAMED[-1][0]) else None)
             if cur_ is None: place(dest_, new_, copied, skipped, dry)

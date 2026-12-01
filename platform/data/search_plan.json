@@ -90,7 +90,7 @@
    "date": "2026-11-22",
    "by": "PubMedコネクタ(2021/07/01〜2026/10/01)",
    "F4 combination therapy / combined therapy + ASCO の C節 + cancer": 8305,
-   "同 題名・抄録の神経障害の語に限定(F4-2 の近似)": 57,
+   "同 タイトル・抄録の神経障害の語に限定(F4-2 の近似)": 57,
    "同 CIPN の語に限定": 11,
    "amitriptyline/ketamine + 神経障害の語 + cancer": 0
   },
@@ -340,7 +340,7 @@
    "id": "F4-2",
    "cq": "F4",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND (\"combination therapy\"[tiab] OR \"combined therapy\"[tiab]) AND (neuropathy[tiab] OR \"chemotherapy-induced peripheral neuropathy\"[tiab] OR CIPN[tiab])",
-   "formula_kind": "案(神経障害の語を題名・抄録に限定した式)"
+   "formula_kind": "案(神経障害の語をタイトル・抄録に限定した式)"
   }
  ],
  "date_field": "dp(出版日。2023年版の記録と同じ)",
@@ -673,7 +673,7 @@
    "end": "2026/11/30",
    "notes": [
     "統括委員長の指示(2026-11-30): Combination を必須、CIPN に対するもの、がんの併用化学療法(combination cancer chemotherapy)を除外する",
-    "Combination: MeSH の見出し語(下位の見出し語「Antineoplastic Combined Chemotherapy Protocols」を含めない指定 NoExp)、または題名・抄録の combination therapy / combined therapy。CIPN: MeSH の「Peripheral Nervous System Diseases/chemically induced」、または CIPN 特異的用語(A群)。除外: 題名・抄録の combination chemotherapy",
+    "Combination: MeSH の見出し語(下位の見出し語「Antineoplastic Combined Chemotherapy Protocols」を含めない指定 NoExp)、またはタイトル・抄録の combination therapy / combined therapy。CIPN: MeSH の「Peripheral Nervous System Diseases/chemically induced」、または CIPN 特異的用語(A群)。除外: タイトル・抄録の combination chemotherapy",
     "3条件を MeSH の見出し語だけで書くと 0 件になる(下の「併用療法の条件ごとの件数」)。件数 14 は、PubMed コネクタの演算子の上限のため、共通の部分を同値の短い式((survivor OR cancer))に置き換えて数えた"
    ],
    "full_query": "(((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND (\"Drug Therapy, Combination\"[Mesh:NoExp] OR \"combination therapy\"[tiab] OR \"combined therapy\"[tiab]) AND (\"Peripheral Nervous System Diseases/chemically induced\"[Mesh] OR CIPN OR \"chemotherapy-induced peripheral neuropathy\" OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-related neuropathy\" OR \"chemotherapy-induced neurotoxicity\") NOT \"combination chemotherapy\"[tiab]) AND (\"2021/07/01\"[dp] : \"2026/11/30\"[dp])",

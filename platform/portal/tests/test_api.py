@@ -299,7 +299,7 @@ def test_web_style_rules():
     assert "対応が必要なもの" in js and "<h3>担当 CQ</h3>" in js                                  # ホームは、利用者ごとの内容
     for gone in ("現在の段階", "承認(確定)の記録がない件", "統括委員長承認済み", "手順1 CQ・PICO", "PICO は", "論文(PDF登録・本文)", "自分の欄に取り込んで修正する"): assert gone not in js, gone   # 削除した文言(推測の状態・承認の説明・PICO の入力・過剰な作業)
     for gone in ("相手の判定は、自分がその文献のその段階を判定した後に表示される(2名独立)", "検索結果(「検索の記録」の件数の文献)と", "件数は、検索の記録とスクリーニングの記録から数えた値である", "この枠は参考資料であり", "Word を開く"): assert gone not in js, gone   # 説明文は、手順のリンクに置き換えた
-    assert 'data-show="${k}"' in js and "#search?cq=${esc(cqid)}" in js and "#papers?cq=${esc(cqid)}" in js and 'manual("一次スクリーニング(題名と抄録)")' in js      # スクリーニングの手順は、その操作の場所へのリンク
+    assert 'data-show="${k}"' in js and "#search?cq=${esc(cqid)}" in js and "#papers?cq=${esc(cqid)}" in js and 'manual("一次スクリーニング(タイトルと抄録)")' in js      # スクリーニングの手順は、その操作の場所へのリンク
     assert "#view?name=${encodeURIComponent(d.name)}" in js and "Google Drive" in js and "ダウンロード" in js                                    # 文書の「開く」は、画面の中で表示する
     shown = re.sub(r"(?m)^\s*//.*$|\s{2,}//.*$|/\*.*?\*/", "", js, flags=re.S) + html                                                         # コメントを除いた、画面に出る文言
     for gone in ("Cognito", "CORS", "check_site", "トークン", "etd_2023.json", "CQ・PICO", "OCR", "Claude", "承認: ", "2023年版の体裁", "論文×アウトカム", "癌腫", "がん腫", "下書きは出発点", "重要性(1〜9)", "取り込みのときに登録済み", "自分が未判定", "記録の合計"):
@@ -366,7 +366,7 @@ def test_search_record_screening_and_flow(env, monkeypatch):
     assert call("POST", "/screening/P1/candidates", {"source": "ハンドサーチ", "items": [{"pmid": "30000009"}]}, R1)[0] == 400                 # 理由が必要
     assert call("POST", "/screening/P1/candidates", {"source": "検索(PubMed)", "direct": True, "items": []}, R1)[0] == 400
     assert call("POST", "/screening/P1/candidates", {"source": "既存ガイドラインの引用文献", "direct": True, "why": "ASCO 2020 の引用文献", "items": [{"pmid": "30000009", "title": "Cited trial"}]}, R2)[1]["added"] == 1
-    # 題名・抄録の取得(PubMed は模擬)
+    # タイトル・抄録の取得(PubMed は模擬)
     monkeypatch.setattr(H, "pubmed_meta", lambda pmids: {pm: {"title": "T" + pm, "authors": "A B", "journal": "J", "year": "2024", "abstract": "Background: x"} for pm in pmids if pm != "30000005"})
     c, r = call("POST", "/screening/P1/fetch", {}, R1); assert c == 200 and r["fetched"] == 5 and r["remaining"] == 0
     put = lambda who, pmid, **b: call("PUT", f"/screening/P1/{pmid}", b, who)
@@ -415,7 +415,7 @@ def test_search_record_screening_and_flow(env, monkeypatch):
     sc = {x[0]: x for x in wb["スクリーニング"].iter_rows(min_row=2, values_only=True)}
     assert sc["30000002"][5:8] == ("採用", None, "協議の結論") and sc["30000002"][8:11] == ("除外", "計画書のみ", "2名の一致") and "全文で確認する" in sc["30000002"][13] and "第三者の意見(SR委員長): 全文を読んで決めるのがよい" in sc["30000002"][13] and sc["30000009"][5] == "一次を経ない"
     assert sc["30000005"][11] in (None, "") and "元雄良治" in sc["30000002"][11] and "菊池健" in sc["30000002"][11]        # 1名だけの判定は載せない。2名が判定した後は載せる(2名独立)
-    # 文献選択の別添: 流れ図の件数と、枠ごとの文献の一覧(PMID・題名・著者)の行数が一致する
+    # 文献選択の別添: 流れ図の件数と、枠ごとの文献の一覧(PMID・タイトル・著者)の行数が一致する
     c, r = call("GET", "/export/P1/screening", who=R1); assert c == 200
     wb = openpyxl.load_workbook(io.BytesIO(boto3.client("s3").get_object(Bucket=H.BUCKET, Key=r["key"])["Body"].read()))
     chk = [x for x in wb["流れ図の件数"].iter_rows(min_row=3, values_only=True) if x[0] and x[0] not in ("注", "Minds様式との対応")]
@@ -537,7 +537,7 @@ def test_sync_drive_finds_folder_runs_from_any_directory(env, tmp_path, monkeypa
     os.makedirs(os.path.join(home, "e", "Library", "CloudStorage", "GoogleDrive-e@example.org", "Shared drives", "CIPNガイドライン作成")); assert len(SD.find_drive(os.path.join(home, "e"))) == 1   # 英語表示
     import unicodedata
     existing = os.path.join(drive, "新規ガイドライン作成", unicodedata.normalize("NFD", "CQ1-牛車腎気丸")); os.makedirs(existing)                   # 既存の目次どおりのフォルダ(macOS の NFD でも見つける)
-    os.makedirs(os.path.join(drive, "新規ガイドライン作成", "総論", "総論A_旧い題名")); os.makedirs(os.path.join(drive, ".hidden", "CQ1-牛車腎気丸"))
+    os.makedirs(os.path.join(drive, "新規ガイドライン作成", "総論", "総論A_旧いタイトル")); os.makedirs(os.path.join(drive, ".hidden", "CQ1-牛車腎気丸"))
     monkeypatch.setattr("builtins.input", lambda *a: (_ for _ in ()).throw(AssertionError("メールアドレスを尋ねない")))
     seen = []
     SD.main(["--dry-run"], session=lambda email: seen.append(email) or Tok(), fetch=fetch, home=home)           # 指定なし: None を渡す(admin_user が、保存済みのもの、または統括委員会の唯一の利用者を使う)。--dry-run は、何も置かない
@@ -546,7 +546,7 @@ def test_sync_drive_finds_folder_runs_from_any_directory(env, tmp_path, monkeypa
     SD.main([], session=lambda email: seen.append(email) or Tok(), fetch=fetch, home=home)                       # 自動で見つけたフォルダへ転送
     assert not [f for d, _, fs in os.walk(drive) for f in fs if f.endswith(".part")]
     placed = sorted(os.path.relpath(os.path.join(d, f), drive) for d, _, fs in os.walk(drive) for f in fs)
-    assert any(x.startswith(os.path.join("新規ガイドライン作成", "総論", "総論A_旧い題名")) and x.endswith("総論A_内藤.docx") for x in placed)                # 既存の総論のフォルダへ
+    assert any(x.startswith(os.path.join("新規ガイドライン作成", "総論", "総論A_旧いタイトル")) and x.endswith("総論A_内藤.docx") for x in placed)                # 既存の総論のフォルダへ
     assert any(unicodedata.normalize("NFC", x).startswith(os.path.join("新規ガイドライン作成", "CQ1-牛車腎気丸")) and x.endswith("Minds書類_牛車腎気丸.xlsx") and "ポータル" not in x for x in placed)   # 既存の CQ のフォルダの中
     assert any(x.startswith(os.path.join("新規ガイドライン作成", "ポータル出力", "CQ1-プレガバリン")) for x in placed) and not any(x.startswith(".hidden") for x in placed)   # 既存がなければ、新規ガイドライン作成/ポータル出力/ に作る
     assert sorted(os.listdir(os.path.join(drive, "新規ガイドライン作成"))) == sorted(["ポータル出力", unicodedata.normalize("NFD", "CQ1-牛車腎気丸"), "総論"]) and not any(x.startswith(("提出", "マニュアル", "依頼書", "CQ")) for x in placed)   # 既存の構成に、新しいフォルダを作らない
@@ -949,13 +949,13 @@ def test_member_manuals_state_only_decided_facts():
         for ng in ("統括委員長の決定", "根拠:", "企画書", "前回Scope", "ポータルが行うこと", "python3", "fetch.sh", "Cognito", "DynamoDB", "である。"): assert ng not in t, (n, ng)
         assert "統括委員長(華井)に連絡してください" in t and "委員以外の方に見せないでください" in t and ("統括委員長からのメールにあるアドレス" in t or n.startswith("6_")), n   # 論文PDFの手順は、SR委員の手順書の一部の詳細
     sr = docs["4_SR委員の手順書.docx"]; plan_ = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
-    for h in ("手順1 一次スクリーニング(題名と抄録)", "手順2 判定が分かれた文献", "手順3 二次スクリーニング(全文)", "手順4 ハンドサーチで見つけた文献の追加", "手順5 採用した論文の登録", "手順6 研究特性の確認",
+    for h in ("手順1 一次スクリーニング(タイトルと抄録)", "手順2 判定が分かれた文献", "手順3 二次スクリーニング(全文)", "手順4 ハンドサーチで見つけた文献の追加", "手順5 採用した論文の登録", "手順6 研究特性の確認",
               "手順7 個別研究の評価(SR-5)", "手順8 エビデンス総体の評価(SR-8)", "4.1 文献を選ぶ基準", "4.2 個別研究の評価の基準", "4.3 エビデンス総体の評価の基準"): assert h in sr, h
     assert "ほかの担当の先生の判定を見ずに" in sr and "担当の先生 2名の内容が同じになると、確定します" in sr and "-2 は使いません" in sr and len(sr.split("\n4.4 AI の一次スクリーニングの規則\n")[0]) < 4500, len(sr)   # 長さの上限は、規則の表(4.4。語の一覧)を除いて数える
     # 統括委員長の指示(2026-11-29): 文献の検索と登録は、統括委員長の作業ではない。SR委員の仕事は、一次・二次スクリーニングの確認と、ハンドサーチの追加。Minds にない運用は、論文 PDF の取り寄せの依頼だけ
     assert "一次スクリーニングと二次スクリーニングの確認、ハンドサーチで見つけた文献の追加" in sr and "AI が、一次スクリーニングの下書き(採用候補、判定なし、除外)を付けて" in sr and "採用語の欠如または除外語の出現のみを根拠とした除外は行わない" in sr and "allodynia" in sr and "Charcot-Marie-Tooth" in sr and "その確認と修正をお願いします" in sr and "AI の結果は下書きです" in sr and "(A または (B かつ C)) かつ D" in sr and "統括委員長(華井)に取り寄せを依頼してください" in sr
     for n, t in members.items():
-        for ng in ("統括委員長が行い", "検索を実行", "推奨文案と解説の下書き", "題名の選別", "タイトルフィルタ", "COI 申告書", "メールでお知らせ", "状況を聞き", "アウトカムを理由に"): assert ng not in t, (n, ng)   # 根拠のない記載を書かない
+        for ng in ("統括委員長が行い", "検索を実行", "推奨文案と解説の下書き", "タイトルの選別", "タイトルフィルタ", "COI 申告書", "メールでお知らせ", "状況を聞き", "アウトカムを理由に"): assert ng not in t, (n, ng)   # 根拠のない記載を書かない
     assert "SR-5" not in docs["3_SR委員長の業務手順.docx"] and "第三者としてのご意見" in docs["3_SR委員長の業務手順.docx"]
     for it in plan_["SR項目"] + plan_["FRQ項目"]: assert it["名称"] in sr and "・".join(it["担当"] + (["公募"] if it.get("公募") else [])) in sr, it["名称"]     # 誰が担当かを、氏名で示す
     assert all(len(t) < 1700 for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}                            # 長くしない
@@ -974,7 +974,7 @@ def test_member_manuals_state_only_decided_facts():
 
 def test_search_runs_in_portal_without_manual_steps(env, monkeypatch):
     """スクリーニングの対象の文献は、あらかじめ選んで、ポータルに保存する(統括委員長の指示 2026-11-29。統括委員長の作業ではない)。プログラム(scripts/run_search.py --run)が、検索計画の式・期間で PubMed を検索し、
-    検索の記録と、スクリーニングの対象(題名・抄録つき)を登録する。検索の記録の検索者は「プログラム」。画面に、検索を実行するボタンを置かない。式が未確認の検索は、実行しない。"""
+    検索の記録と、スクリーニングの対象(タイトル・抄録つき)を登録する。検索の記録の検索者は「プログラム」。画面に、検索を実行するボタンを置かない。式が未確認の検索は、実行しない。"""
     import pubmed
     plan = [{"id": "P1-1", "query": "goshajinkigan neuropathy", "full_query": '(goshajinkigan neuropathy) AND ("2021/07/01"[dp] : "2026/10/01"[dp])', "start": "2021/07/01", "end": "2026/10/01", "confirmed": True, "proposal": False, "formula_kind": "手引き2017 の式"},
             {"id": "P1-2", "query": "x", "full_query": "x", "start": "2021/07/01", "end": "2026/10/01", "confirmed": False, "proposal": False, "formula_kind": "ASCO の式(P・C)+介入語"}]
@@ -1129,7 +1129,7 @@ def test_sr8_has_minds_sr8_columns(env):
 
 
 def test_renamed_items_keep_their_files_in_drive(env, tmp_path):
-    """企画書で名称が変わった項目(鍼灸(予防) → 鍼灸による予防、予防・治療のガバペンチノイド)と、題名が変わった総論(J-2)のファイルは、共有ドライブで新しい名前に変える。
+    """企画書で名称が変わった項目(鍼灸(予防) → 鍼灸による予防、予防・治療のガバペンチノイド)と、タイトルが変わった総論(J-2)のファイルは、共有ドライブで新しい名前に変える。
     共有ドライブでの編集を失わず、古い名前のファイルを残さない。"""
     import importlib, urllib.parse, zipfile
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SD = importlib.import_module("sync_drive"); s3c = boto3.client("s3"); SD.RENAMED.clear()
@@ -1155,7 +1155,7 @@ def test_renamed_items_keep_their_files_in_drive(env, tmp_path):
     assert not any(n in names for o in ("cq/N3", "cq/P2", "cq/T3") for n in by[o]["old_names"]) and all(by[o]["name"] in names for o in ("cq/N3", "cq/P2", "cq/T3")) and len(SD.RENAMED) == 3
     assert open(os.path.join(folder, "推奨_鍼灸による予防_Update版.docx"), "rb").read() == eN3 and ups == ["update/cq/N3/Update版.docx"] and [os.path.basename(p) for p in r["pushed"]] == ["推奨_鍼灸による予防_Update版.docx"]   # 編集は、ポータルに反映する
     assert len([n for n in names if n.startswith("推奨_")]) == 15
-    # 総論(題名が名前に入る): 同じ項目のファイルが 1つだけのとき、新しい名前に変える。依頼書も同じ
+    # 総論(タイトルが名前に入る): 同じ項目のファイルが 1つだけのとき、新しい名前に変える。依頼書も同じ
     f2 = str(tmp_path / "s"); os.makedirs(f2); open(os.path.join(f2, "総論J-2_デュロキセチン_Update版.docx"), "wb").write(b"x"); open(os.path.join(f2, "総論J-1_被疑薬の減量・中止_Update版.docx"), "wb").write(b"y")
     new = os.path.join(f2, "総論J-2_薬物療法の考え方(実際の処方)デュロキセチン_Update版.docx"); assert SD.carry(new, [], False, "総論J-2_", "_Update版.docx") and open(new, "rb").read() == b"x" and sorted(os.listdir(f2)) == ["総論J-1_被疑薬の減量・中止_Update版.docx", os.path.basename(new)]
     assert not SD.carry(new, [], False, "総論J-2_", "_Update版.docx") and not SD.carry(os.path.join(f2, "総論K_x_Update版.docx"), [], False, "総論K_", "_Update版.docx")   # 既にある・土台がない: 何もしない
@@ -1248,7 +1248,7 @@ def test_electronic_vote(env):
 
 
 def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
-    """AI の一次スクリーニング(統括委員長の指示 2026-11-30)。題名スクリーニング: AI が、題名から適格基準外であることが明確な文献だけを、除外の下書きにする(除外基準の番号と、題名にある根拠の語句が要る)。
+    """AI の一次スクリーニング(統括委員長の指示 2026-11-30)。タイトルスクリーニング: AI が、タイトルから適格基準外であることが明確な文献だけを、除外の下書きにする(除外基準の番号と、タイトルにある根拠の語句が要る)。
     採用語の欠如・除外語の出現だけでは、除外しない。除外されなかった文献は、論理式 (A OR (B AND C)) AND D に当たれば「採用候補」、当たらなければ「判定なし」。
     AI の結果は、判定の記録ではない。担当の委員が、確認・修正して、自分の判定として記録する(2名の一致で、結果になる)。"""
     import pubmed, title_filter, draft45, json as J
@@ -1272,7 +1272,7 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
     t = "Goshajinkigan prevents oxaliplatin neurotoxicity in mice"; chk = title_filter.check_title_result
     assert chk(t, {"decision": "除外", "criterion": 1, "basis": "in mice"}) == {"decision": "除外", "criterion": 1, "reason": "動物実験、細胞実験などの非臨床研究", "basis": "in mice"}
     for bad in ({"decision": "除外", "criterion": 1, "basis": "rat model"}, {"decision": "除外", "criterion": 9, "basis": "mice"}, {"decision": "除外", "criterion": 1, "basis": ""}, {"decision": "除外", "basis": "mice"}, {}):
-        assert chk(t, bad)["decision"] == "抄録へ"                                                                                    # 根拠の語句が題名にない除外、基準の番号がない除外は、認めない
+        assert chk(t, bad)["decision"] == "抄録へ"                                                                                    # 根拠の語句がタイトルにない除外、基準の番号がない除外は、認めない
     plan = [{"id": "P1-M1", "query": "q", "full_query": "q", "start": "2021/07/01", "end": "2026/10/01", "confirmed": True, "proposal": False, "formula_kind": "共通+介入成分名"}]
     assert call("POST", "/search/P1/reference", {"formula": [], "prior": [], "last_search_end_2023": [], "notes": [], "plan": plan})[0] == 200
     recs = {"41000001": ("Goshajinkigan for oxaliplatin-induced peripheral neuropathy", "A randomized trial."), "41000002": ("Goshajinkigan in diabetic neuropathy", "Patients with diabetes."),
@@ -1286,21 +1286,21 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
         for it in items:
             if "mice" in it["title"]: out[it["pmid"]] = {"pmid": it["pmid"], "decision": "除外", "criterion": 1, "basis": "in mice"}
             elif "diabetic" in it["title"]: out[it["pmid"]] = {"pmid": it["pmid"], "decision": "除外", "criterion": 2, "basis": "diabetic neuropathy"}
-            elif it["title"] == "Duloxetine for CIPN": out[it["pmid"]] = {"pmid": it["pmid"], "decision": "除外", "criterion": 5, "basis": "pregabalin"}   # 題名にない語句を根拠にした除外(認めない)
+            elif it["title"] == "Duloxetine for CIPN": out[it["pmid"]] = {"pmid": it["pmid"], "decision": "除外", "criterion": 5, "basis": "pregabalin"}   # タイトルにない語句を根拠にした除外(認めない)
             elif it["title"] != "Goshajinkigan and cancer": out[it["pmid"]] = {"pmid": it["pmid"], "decision": "抄録へ"}                              # 1件は、AI が結果を返さない(抄録へ)
         return out
     monkeypatch.setattr(draft45, "screen_titles", fake_ai)
     assert call("POST", "/search/P1/run", {})[1]["status"] == "完了"
-    d = call("GET", "/screening/P1", who=R1)[1]; assert d["flow"]["ai"] == {"採用候補": 3, "判定なし": 3, "除外": 0} and not asked            # 検索の時は、論理式の印だけ。AI の題名スクリーニングは、まだ
+    d = call("GET", "/screening/P1", who=R1)[1]; assert d["flow"]["ai"] == {"採用候補": 3, "判定なし": 3, "除外": 0} and not asked            # 検索の時は、論理式の印だけ。AI のタイトルスクリーニングは、まだ
     assert call("POST", "/admin/ai-screen", {}, R1)[0] == 403 and call("GET", "/admin/ai-screen", who=R1)[0] == 403
     r = call("POST", "/admin/ai-screen", {})[1]; assert r["P1"]["title_pending"] == 6 and len(asked) == 1 and asked[0][0] == "牛車腎気丸" and asked[0][1] is title_filter.TITLE
     assert next(it for it in asked[0][2] if it["pmid"] == "41000006")["terms"] == {"採用する語": ["neurotox*"], "除外する語": ["mice"]}
     st = call("GET", "/admin/ai-screen")[1]["P1"]; assert st["status"] == "完了" and st["left"] == 0 and (st["採用候補"], st["判定なし"], st["除外"]) == (2, 2, 2)
     d = call("GET", "/screening/P1", who=R1)[1]; ai = {x["pmid"]: x["ai"] for x in d["candidates"]}
     assert {k: v["decision"] for k, v in ai.items()} == {"41000001": "採用候補", "41000002": "除外", "41000003": "判定なし", "41000004": "判定なし", "41000005": "採用候補", "41000006": "除外"}
-    assert ai["41000006"] == {"decision": "除外", "reason": "動物実験、細胞実験などの非臨床研究", "stage": "題名", "basis": "in mice"} and ai["41000002"]["reason"] == "化学療法以外の原因による末梢神経障害を対象とした研究"
+    assert ai["41000006"] == {"decision": "除外", "reason": "動物実験、細胞実験などの非臨床研究", "stage": "タイトル", "basis": "in mice"} and ai["41000002"]["reason"] == "化学療法以外の原因による末梢神経障害を対象とした研究"
     f = d["flow"]; assert f["ai"] == {"採用候補": 2, "判定なし": 2, "除外": 2} and f["cands"] == 6 and f["s1_exclude"] == 0 and f["s1_open"] == 6            # AI の結果は、判定の記録ではない
-    assert call("POST", "/admin/ai-screen", {})[1]["P1"]["title_pending"] == 0 and len(asked) == 1                                    # 判定済みの題名を、もう一度 AI に送らない
+    assert call("POST", "/admin/ai-screen", {})[1]["P1"]["title_pending"] == 0 and len(asked) == 1                                    # 判定済みのタイトルを、もう一度 AI に送らない
     assert call("POST", "/screening/P1/ai-confirm", {})[0] == 403                                                                    # 記録するのは、担当の委員
     assert call("PUT", "/screening/P1/41000002", {"stage": "s1", "decision": "保留"}, R2)[0] == 200                                   # 修正: AI が除外とした文献を、委員が保留にする
     assert call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 2} and call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 0}
@@ -1309,7 +1309,7 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
     d = call("GET", "/screening/P1", who=R1)[1]; row = {x["pmid"]: x for x in d["candidates"]}
     assert d["flow"]["s1_exclude"] == 1 and row["41000006"]["s1"]["decision"] == "除外" and row["41000006"]["s1"]["by"] == "2名の一致" and row["41000006"]["s1"]["reason"] == "動物実験、細胞実験などの非臨床研究"
     assert row["41000002"]["s1"]["state"] == "不一致" and d["flow"]["s1_conflict"] == 1                                               # 確認(除外)と修正(保留)が分かれた文献は、協議する
-    assert any(a["action"] == "AI の題名スクリーニング" and "判定 6件、うち題名から除外とした文献 2件" in a["detail"] for a in call("GET", "/audit")[1])
+    assert any(a["action"] == "AI のタイトルスクリーニング" and "判定 6件、うちタイトルから除外とした文献 2件" in a["detail"] for a in call("GET", "/audit")[1])
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import run_search as RS
     class Tok:
         def call(self, m, p, b=None): return call(m, p, b)[1]
@@ -1446,7 +1446,7 @@ class ValidationException(Exception): pass   # Bedrock が、呼び出しの形�
 
 
 def test_ai_model_is_discovered_checked_and_recorded(env, monkeypatch):
-    """AI のモデルは、ID を推測で書かず、AWS の一覧にあるものを、実際に呼んで確かめてから、ポータルに記録する(2026-12-01: 既定の ID が無効で、題名スクリーニングが全項目で失敗したため)。"""
+    """AI のモデルは、ID を推測で書かず、AWS の一覧にあるものを、実際に呼んで確かめてから、ポータルに記録する(2026-12-01: 既定の ID が無効で、タイトルスクリーニングが全項目で失敗したため)。"""
     import draft45, boto3 as B
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import ai_model as M, ai_models as L
     stack = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read(); src = open(os.path.join(HERE, "..", "api", "draft45.py"), encoding="utf-8").read()
@@ -1500,7 +1500,7 @@ def test_ai_model_is_discovered_checked_and_recorded(env, monkeypatch):
     assert (r["model"], r["mode"]) == ("new.model", "B") and len(r["tried"]) == 3                                                               # temperature を受け付けないモデルは、呼び出しの形 B で記録する
     rec = call("GET", "/admin/ai-model")[1]; assert (rec["model"], rec["mode"], rec["checked"]) == ("new.model", "B", {"1": "除外", "2": "抄録へ"})
     assert any(a["action"] == "AI のモデルの記録" and "new.model" in a["detail"] for a in call("GET", "/audit")[1])
-    # 5) 題名スクリーニングは、記録したモデルで呼ぶ(記録がないときは、失敗として表示される)
+    # 5) タイトルスクリーニングは、記録したモデルで呼ぶ(記録がないときは、失敗として表示される)
     assert H.ai_module().model_id() == "new.model" and draft45._CFG["mode"] == "B"
     H.put("CAND", "P1#44000001", {"cq": "P1", "pmid": "44000001", "title": "Goshajinkigan for neuropathy in a rat model", "source": "検索(PubMed)", "search_id": "", "ai_s1": {}})
     calls.clear(); assert call("POST", "/admin/ai-screen", {})[0] == 200
@@ -1528,12 +1528,12 @@ def test_ai_model_is_discovered_checked_and_recorded(env, monkeypatch):
     assert M.select(Tok(), FakeBedrock(), lambda mid: (None, ["AttributeError: 'BedrockRuntime' object has no attribute 'converse'"]), lines.append) == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"
     assert call("GET", "/admin/ai-model")[1]["model"] == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"
     stack = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read(); assert '"bedrock:ListFoundationModels", "bedrock:ListInferenceProfiles"' in stack and "Duration.seconds(300)" in stack
-    setup = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert setup.index("ai_model.main(email)") < setup.index("search_step(email))]")   # 検索・題名スクリーニングの前に、モデルを確かめる
+    setup = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert setup.index("ai_model.main(email)") < setup.index("search_step(email))]")   # 検索・タイトルスクリーニングの前に、モデルを確かめる
     draft45.configure("", "A")
 
 
 def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
-    """2026-12-01 の実行後の状態(以前に取り込んだ式の文献が残り、新しい式の検索結果が重複になり、題名スクリーニングがモデルの ID の誤りで失敗)から、
+    """2026-12-01 の実行後の状態(以前に取り込んだ式の文献が残り、新しい式の検索結果が重複になり、タイトルスクリーニングがモデルの ID の誤りで失敗)から、
     setup_portal.sh の 2つの手順(AI のモデルの確認 → 文献の検索と AI の一次スクリーニング)を、実際の検索計画(search_plan.json)で実行し、やり直した後の状態を確かめる。"""
     import pubmed, draft45, boto3 as B, json as J
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import ai_model as M, run_search as RS
@@ -1541,7 +1541,7 @@ def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
     meta = lambda i: {"pmid": i, "title": "Duloxetine for chemotherapy-induced peripheral neuropathy " + i, "authors": "A", "authors_all": "A", "journal": "J", "year": "2024", "doi": "", "abstract": "x"}
     class Tok:
         def call(self, m, p, b=None): return call(m, p, b)[1]
-    # 以前の状態を作る: (1) 以前の式の結果の取り込み(検索の記録 1件と文献 5件)  (2) 版「2026-11-30(…)」のやり直し(何も除かれなかった)  (3) 新しい式の検索(3件が重複、1件が新規)  (4) 題名スクリーニングの失敗
+    # 以前の状態を作る: (1) 以前の式の結果の取り込み(検索の記録 1件と文献 5件)  (2) 版「2026-11-30(…)」のやり直し(何も除かれなかった)  (3) 新しい式の検索(3件が重複、1件が新規)  (4) タイトルスクリーニングの失敗
     full_old = f'({old["query"]}) AND ("2021/07/01"[dp] : "2026/10/01"[dp])'
     sid = call("POST", "/search/T1", {"database": "PubMed", "date": "2026-11-22", "searcher": "華井明子", "period": "2021/07/01〜2026/10/01", "query": full_old, "hits": 5})[1]["id"]
     assert call("POST", "/screening/T1/candidates", {"source": "検索(PubMed)", "search_id": sid, "items": [meta(str(45000000 + i)) for i in range(1, 6)]})[1]["added"] == 5
@@ -1570,7 +1570,7 @@ def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
     assert RS.run_in_portal(Tok(), sleep=lambda s_: None) == []
     out = capsys.readouterr().out
     assert "SR の版 2026-11-30 第2回(検索期間 2026/11/30 まで): プログラムが登録した検索の記録 2件と、データベース検索の文献 6件を除きました(委員の判定または登録がある文献 0件と、委員が記録した検索 0件は残しました)" in out
-    assert "デュロキセチン: 検索 4件 → 登録 4件、重複 0件" in out and "AI の一次スクリーニング デュロキセチン: 採用候補 4件、判定なし 0件、題名から除外 0件" in out and "失敗" not in out
+    assert "デュロキセチン: 検索 4件 → 登録 4件、重複 0件" in out and "AI の一次スクリーニング デュロキセチン: 採用候補 4件、判定なし 0件、タイトルから除外 0件" in out and "失敗" not in out
     d = call("GET", "/screening/T1")[1]; assert sorted(x["pmid"] for x in d["candidates"]) == sorted(ids) and d["flow"]["duplicates"] == 0
     srch = call("GET", "/search/T1")[1]; assert len(srch) == 1 and srch[0]["query"] == new["full_query"] and srch[0]["hits"] == 4 and srch[0]["searcher"] == "プログラム(検索計画の式と期間)"
     assert all(H.get("CAND", f"T1#{i}")["ai_title"]["model"] == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0" for i in ids) and call("GET", "/admin/ai-screen")[1]["T1"]["status"] == "完了"
@@ -1579,7 +1579,7 @@ def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
     # 最後の確認の表示(setup_portal.sh): 項目ごとの記録された件数と、検索の件数 = 登録 + 重複
     import setup_portal as SP
     ok, line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("検索と文献の登録")); out = capsys.readouterr().out
-    assert ok is True and "検索の件数の合計 4 = 登録 4 + 重複 0。全項目で一致。題名スクリーニングの残り 0件" in line, line
-    assert "デュロキセチン: 検索 1件(検索計画 1件。件数の合計 4)→ 登録 4件、重複 0件。スクリーニングの対象: データベース検索 4件(うち、以前の検索から残した文献 0件、委員が記録した検索の文献 0件)、委員が追加した文献 0件。AI: 採用候補 4、判定なし 0、題名から除外 0、題名スクリーニングの残り 0" in out
+    assert ok is True and "検索の件数の合計 4 = 登録 4 + 重複 0。全項目で一致。タイトルスクリーニングの残り 0件" in line, line
+    assert "デュロキセチン: 検索 1件(検索計画 1件。件数の合計 4)→ 登録 4件、重複 0件。スクリーニングの対象: データベース検索 4件(うち、以前の検索から残した文献 0件、委員が記録した検索の文献 0件)、委員が追加した文献 0件。AI: 採用候補 4、判定なし 0、タイトルから除外 0、タイトルスクリーニングの残り 0" in out
     draft45.configure("", "A")
 

@@ -1,4 +1,4 @@
-"""AI の一次スクリーニング(題名と抄録)。規則は title_filter.json(統括委員長の指示 2026-11-30)の語と論理式だけを使う。
+"""AI の一次スクリーニング(タイトルと抄録)。規則は title_filter.json(統括委員長の指示 2026-11-30)の語と論理式だけを使う。
 採用候補: (A OR (B AND C)) AND D。結果は下書きであり、判定の記録は委員が行う。"""
 import json, os, re
 
@@ -27,16 +27,16 @@ def screen(cqid, title, abstract, rules=RULES):
     return {"decision": "採用候補" if ok else "判定なし", "reason": "", "matched": m}
 
 
-TITLE = RULES["題名スクリーニング"]
+TITLE = RULES["タイトルスクリーニング"]
 
 
 def title_terms(title, rule=TITLE):
-    """題名にある、採用する語と除外する語(委員への表示と、AI への入力に使う。語だけでは、採否を決めない)。"""
+    """タイトルにある、採用する語と除外する語(委員への表示と、AI への入力に使う。語だけでは、採否を決めない)。"""
     return {"採用する語": hits(rule["採用する語"], title), "除外する語": hits(rule["除外する語"], title)}
 
 
 def check_title_result(title, r, rule=TITLE):
-    """AI の題名スクリーニングの結果 1件を検める。除外は、除外基準の番号(1〜)と、題名にその文字のままある根拠の語句がある場合に限る。それ以外は、抄録スクリーニングの対象。"""
+    """AI のタイトルスクリーニングの結果 1件を検める。除外は、除外基準の番号(1〜)と、タイトルにその文字のままある根拠の語句がある場合に限る。それ以外は、抄録スクリーニングの対象。"""
     try: n = int(r.get("criterion") or 0)
     except (TypeError, ValueError): n = 0
     basis = str(r.get("basis") or "").strip()

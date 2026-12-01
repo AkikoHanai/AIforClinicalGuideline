@@ -1,4 +1,4 @@
-"""PubMed(E-utilities)の呼び出し。標準ライブラリだけを使う。ポータルの API(題名・抄録の取得)と、scripts/run_search.py(検索の実行)が使う。"""
+"""PubMed(E-utilities)の呼び出し。標準ライブラリだけを使う。ポータルの API(タイトル・抄録の取得)と、scripts/run_search.py(検索の実行)が使う。"""
 import json, re, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
@@ -26,7 +26,7 @@ def esearch(term, retstart=0, retmax=0):
 
 
 def parse(data):
-    """efetch の XML から、PMID ごとの題名・著者・誌名・年・DOI・抄録を取り出す。"""
+    """efetch の XML から、PMID ごとのタイトル・著者・誌名・年・DOI・抄録を取り出す。"""
     root = ET.fromstring(data)
     text = lambda e: re.sub(r"\s+", " ", "".join(e.itertext())).strip() if e is not None else ""
     out = {}
@@ -40,7 +40,7 @@ def parse(data):
         doi = next((text(x) for x in a.findall("./PubmedData/ArticleIdList/ArticleId") if x.get("IdType") == "doi"), "")
         out[pmid] = {"title": text(art.find("ArticleTitle")), "authors": ", ".join(au[:3]) + (", et al" if len(au) > 3 else ""), "authors_all": ", ".join(au),
                      "journal": text(art.find("./Journal/ISOAbbreviation")) or text(art.find("./Journal/Title")), "year": year, "doi": doi, "abstract": ab[:6000]}
-    for a in root.findall(".//PubmedBookArticle"):   # 書籍の章。題名だけを取る
+    for a in root.findall(".//PubmedBookArticle"):   # 書籍の章。タイトルだけを取る
         pmid = text(a.find("./BookDocument/PMID"))
         if pmid: out[pmid] = {"title": text(a.find("./BookDocument/ArticleTitle")) or text(a.find("./BookDocument/Book/BookTitle")), "authors": "", "authors_all": "", "journal": "(書籍)", "year": text(a.find("./BookDocument/Book/PubDate/Year")), "doi": "", "abstract": ""}
     return out

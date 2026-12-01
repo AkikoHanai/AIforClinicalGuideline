@@ -52,7 +52,7 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
         for row in [("データベース検索で得た文献(検索の記録の件数の合計)", f["db_hits"], "、".join(f"{k} {n}件" for k, n in f["by_db"].items())),
                     ("その他の情報源から加えた文献", f["cand_other"], ""),
                     ("スクリーニングの対象として登録した文献", f["cands"], f"データベース検索 {f['cand_db']}件、その他の情報源 {f['cand_other']}件。取り込みのときに登録済みのため除いた重複 {f['duplicates']}件"),
-                    ("一次スクリーニング(題名・抄録)の対象", f["s1_target"], f"採用 {f['s1_include']}件、保留 {f['s1_hold']}件、除外 {f['s1_exclude']}件。結果の記録がない文献 {f['s1_open']}件(うち 2名の判定が不一致 {f['s1_conflict']}件)"),
+                    ("一次スクリーニング(タイトル・抄録)の対象", f["s1_target"], f"採用 {f['s1_include']}件、保留 {f['s1_hold']}件、除外 {f['s1_exclude']}件。結果の記録がない文献 {f['s1_open']}件(うち 2名の判定が不一致 {f['s1_conflict']}件)"),
                     ("一次で除外した文献", f["s1_exclude"], ""),
                     ("二次スクリーニング(全文)の対象", f["s2_target"], f"一次を経ずに加えた文献 {f['direct']}件を含む。結果の記録がない文献 {f['s2_open']}件(うち 2名の判定が不一致 {f['s2_conflict']}件)"),
                     ("二次で除外した文献", f["s2_exclude"], "、".join(f"{k} {n}件" for k, n in f["s2_reasons"].items())),
@@ -63,14 +63,14 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
     style(ws, widths=[46, 8, 90])
 
     ws = wb.create_sheet("スクリーニング")
-    ws.append(["PMID", "題名", "著者・誌名・年", "出典", "追加の理由", "一次の結果", "一次の除外理由", "一次の決め方", "二次の結果", "二次の除外理由", "二次の決め方", "担当委員の判定(一次)", "担当委員の判定(二次)", "協議の内容"])
+    ws.append(["PMID", "タイトル", "著者・誌名・年", "出典", "追加の理由", "一次の結果", "一次の除外理由", "一次の決め方", "二次の結果", "二次の除外理由", "二次の決め方", "担当委員の判定(一次)", "担当委員の判定(二次)", "協議の内容"])
     for r in sc["rows"]:
         ws.append([r["pmid"], r.get("title", ""), r.get("citation", ""), r.get("source", ""), r.get("added_why", ""), r["s1"].get("decision", ""), r["s1"].get("reason", ""), r["s1"].get("by", "") or r["s1"].get("state", ""),
                    r["s2"].get("decision", ""), r["s2"].get("reason", ""), r["s2"].get("by", "") or r["s2"].get("state", ""), r.get("s1_reviewers", ""), r.get("s2_reviewers", ""), r.get("why", "")])
     style(ws, widths=[11, 44, 30, 16, 20, 8, 22, 12, 8, 22, 12, 30, 30, 30])
 
     ws = wb.create_sheet("研究特性")
-    ws.append(["PMID", "題名", "デザイン", "がん種", "化学療法の分類", "薬剤名", "全症例数", "介入群症例数", "介入", "対照", "評価時点", "本文"])
+    ws.append(["PMID", "タイトル", "デザイン", "がん種", "化学療法の分類", "薬剤名", "全症例数", "介入群症例数", "介入", "対照", "評価時点", "本文"])
     for p in sorted(papers, key=lambda p: p["pmid"]):
         ch = p.get("chars") or {}
         ws.append([p["pmid"], p.get("title", ""), ch.get("design", ""), ch.get("cancer", ""), ch.get("chemo_class", ""), ch.get("chemo_drugs", ""), ch.get("n_total", ""), ch.get("n_int", ""),
@@ -78,7 +78,7 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
     style(ws, widths=[11, 40, 10, 12, 14, 20, 8, 8, 24, 20, 14, 10])
 
     ws = wb.create_sheet("SR-5")
-    ws.append(["アウトカム", "PMID", "研究(題名)", "デザイン"] + ITEM_JA + ["対照 分子", "対照 分母", "介入 分子", "介入 分母", "効果指標", "値", "95%CI下", "95%CI上", "測定尺度", "根拠(段落ID)", "確定者", "照合の元(評価者)", "備考"])
+    ws.append(["アウトカム", "PMID", "研究(タイトル)", "デザイン"] + ITEM_JA + ["対照 分子", "対照 分母", "介入 分子", "介入 分母", "効果指標", "値", "95%CI下", "95%CI上", "測定尺度", "根拠(段落ID)", "確定者", "照合の元(評価者)", "備考"])
     pmap = {p["pmid"]: p for p in papers}
     for o in cq.get("outcomes") or []:
         for f in sorted((x for x in finals if x["outcome"] == o), key=lambda x: x["pmid"]):
@@ -158,14 +158,14 @@ def split_book(data, keep):
 
 # ---------------------------------------------------------------- 文献選択の別添(SRチームが件数と文献を照合するための一覧)
 SCREEN_SHEETS = [  # (シート名, 一覧の名, 流れ図の枠)
-    ("A 対象の全件", "all", "スクリーニングの対象として登録した文献"), ("B 一次の対象", "s1_target", "一次スクリーニング(題名・抄録)の対象"), ("C 一次で除外", "s1_exclude", "一次で除外した文献"),
+    ("A 対象の全件", "all", "スクリーニングの対象として登録した文献"), ("B 一次の対象", "s1_target", "一次スクリーニング(タイトル・抄録)の対象"), ("C 一次で除外", "s1_exclude", "一次で除外した文献"),
     ("D 一次の結果なし", "s1_open", "一次の結果の記録がない文献(判定が 2名そろっていない、または不一致)"), ("E 二次の対象", "s2_target", "二次スクリーニング(全文)の対象"),
     ("F 二次で除外", "s2_exclude", "二次で除外した文献"), ("G 二次の結果なし", "s2_open", "二次の結果の記録がない文献(判定が 2名そろっていない、または不一致)"), ("H 採用", "s2_include", "採用した文献")]
-LIST_HEAD = ["No", "PMID", "題名", "著者", "誌名", "年", "DOI", "出典", "検索の記録", "一次の結果", "一次の除外理由", "一次の決め方", "一次の各委員の判定", "二次の結果", "二次の除外理由", "二次の決め方", "二次の各委員の判定", "協議の内容"]
+LIST_HEAD = ["No", "PMID", "タイトル", "著者", "誌名", "年", "DOI", "出典", "検索の記録", "一次の結果", "一次の除外理由", "一次の決め方", "一次の各委員の判定", "二次の結果", "二次の除外理由", "二次の決め方", "二次の各委員の判定", "協議の内容"]
 
 
 def build_screening(cq, d, at):
-    """d: handler.screening_lists の戻り値。流れ図の件数と、枠ごとの文献の一覧(PMID・題名・著者)を 1 つのブックにする。件数は一覧の行数と一致する。"""
+    """d: handler.screening_lists の戻り値。流れ図の件数と、枠ごとの文献の一覧(PMID・タイトル・著者)を 1 つのブックにする。件数は一覧の行数と一致する。"""
     f = d["flow"]; L = d["lists"]; wb = openpyxl.Workbook()
     ws = wb.active; ws.title = "流れ図の件数"
     ws.append(["CQ", f"{cq['id']} {cq['title']}", "", "出力日時", at]); ws.append(["枠", "件数", "一覧のシート", "一覧の行数", "件数と行数"])
@@ -192,7 +192,7 @@ def build_screening(cq, d, at):
                        r["s1"], r["s1_reason"], r["s1_by"], r["s1_who"], r["s2"], r["s2_reason"], r["s2_by"], r["s2_who"], r["why"]])
         style(ws, widths=[6, 11, 60, 40, 18, 6, 22, 18, 16, 10, 22, 12, 30, 10, 22, 12, 30, 30]); ws.freeze_panes = "A2"
 
-    ws = wb.create_sheet("重複として除いた文献"); ws.append(["No", "PMID", "題名", "著者", "取り込みの日時", "出典", "検索の記録"])
+    ws = wb.create_sheet("重複として除いた文献"); ws.append(["No", "PMID", "タイトル", "著者", "取り込みの日時", "出典", "検索の記録"])
     for i, r in enumerate(d["duplicates"], 1): ws.append([i, r["pmid"], r["title"], r["authors"], r["at"], r["source"], r["search"]])
     style(ws, widths=[6, 11, 60, 40, 20, 18, 16])
     buf = io.BytesIO(); wb.save(buf); return buf.getvalue()

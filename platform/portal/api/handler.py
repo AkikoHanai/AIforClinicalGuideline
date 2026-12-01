@@ -12,7 +12,7 @@ DynamoDB 1テーブル(pk, sk):
   SORON/<key>                 総論A〜N(企画書)
   SEARCH/<cq>#<id>            検索の記録(データベース、検索日、検索者、検索期間、検索式、件数)
   SEARCHREF/<cq>              検索の参考資料(2023年版の検索過程、検索式の案)。検索の記録には数えない
-  CAND/<cq>#<pmid>            スクリーニングの対象の文献(出典、題名、抄録)。協議の結論(final)
+  CAND/<cq>#<pmid>            スクリーニングの対象の文献(出典、タイトル、抄録)。協議の結論(final)
   SCR/<cq>#<pmid>#<担当>      担当委員ごとの判定(一次・二次の可否、除外理由、全文の状態、変更の履歴)
   ABS/<cq>#<pmid>             抄録(一覧を軽くするため、文献の記録と分ける)
   SCRIMP/<cq>#<id>            対象の取り込みの記録(追加した PMID、登録済みのため重複として除いた PMID)
@@ -213,7 +213,7 @@ def seed(user):
         if not s_:
             put("SORON", k, {"key": k, "label": k.replace("_", "-"), "title": title, "author": author, "status": "原稿未提出", "due": "", "note": ""}); n += 1
         elif (s_.get("title"), s_.get("author")) != (title, author):
-            audit(user, "企画書に合わせて更新", f"総論{s_['label']}", f"題名 {s_.get('title')} → {title}、担当 {s_.get('author')} → {author}")
+            audit(user, "企画書に合わせて更新", f"総論{s_['label']}", f"タイトル {s_.get('title')} → {title}、担当 {s_.get('author')} → {author}")
             s_.update({"title": title, "author": author}); put("SORON", k, s_); changed.append(f"総論{s_['label']}")
     if not get("PHASE", "current"):
         put("PHASE", "current", {"phase": PHASES[2]}); n += 1  # CQ・FRQは承認済み。SRの実施中
@@ -758,7 +758,7 @@ def papers(method, parts, body, user):
     # POST /papers/<cq>/<pmid>/extract      PDFから段落を抽出して保存
     # GET /papers/<cq>/<pmid>/text          段落(ID付き)
     # GET /papers/<cq>/<pmid>/pdf-url       PDF閲覧(署名付きURL)
-    # PUT /papers/<cq>/<pmid>               研究特性・題名
+    # PUT /papers/<cq>/<pmid>               研究特性・タイトル
     if method == "GET" and len(parts) == 2:
         cands = {x["pmid"]: x for x in query("CAND", f"{parts[1]}#")}   # スクリーニングの記録から、著者・雑誌・発行年を添える(SR-4 の引用文献の列)
         out = []; sr5 = {}; ai = {}
@@ -1183,7 +1183,7 @@ def export(method, parts, body, user):
     cqid = parts[1]; c = get("CQ", cqid)
     if not c: return resp(404, {"error": "ありません"})   # 共有ドライブへの転送(sync_drive.py)の出力は、作成経過に記録しない(Minds書類の作成経過のシートが、出力のたびに変わらないように。転送は /sync/log に記録する)
     if parts[2:3] == ["screening"]:
-        # GET /export/<cq>/screening : 文献選択の別添(検索の記録、流れ図の件数、枠ごとの文献の一覧: PMID・題名・著者)
+        # GET /export/<cq>/screening : 文献選択の別添(検索の記録、流れ図の件数、枠ごとの文献の一覧: PMID・タイトル・著者)
         data, counts = screening_book(cqid, c)
         key = f"exports/{cqid}/文献選択の別添_{cqid}_{now()[:19].replace(':', '')}.xlsx"; url = ""
         if BUCKET:
@@ -1410,8 +1410,8 @@ def docs(method, parts, body, user):
 # ---------- 検索の記録、スクリーニング(2名独立の可否)、文献選択の流れ図 ----------
 SCREEN_REASONS = ["18歳未満が対象", "がん患者でない", "英語でない", "国内で施行できない方法・薬物", "研究デザインが対象外(総説・症例報告など)", "CIPNに関する研究でない", "本CQの介入を評価していない",
                   "予防・治療の目的が本CQと異なる", "対象の化学療法が本CQと異なる", "重複", "計画書のみ", "副次解析", "主要評価が本CQのアウトカムでない", "全文が入手できない", "その他(備考に記載)"]
-SCREEN_REASONS += [r_ for r_ in __import__("title_filter").TITLE["除外基準"] if r_ not in SCREEN_REASONS]   # 題名スクリーニングの除外基準(統括委員長の指示 2026-11-30)  # 前回Scopeの選択基準に対応
-S2_ONLY_REASONS = ["主要評価が本CQのアウトカムでない", "副次解析", "全文が入手できない"]   # 全文を読んで決める理由。一次(題名・抄録)では使わない(Minds 第4章: 一次ではアウトカムを考慮せず、抄録で判断できないものは残す)
+SCREEN_REASONS += [r_ for r_ in __import__("title_filter").TITLE["除外基準"] if r_ not in SCREEN_REASONS]   # タイトルスクリーニングの除外基準(統括委員長の指示 2026-11-30)  # 前回Scopeの選択基準に対応
+S2_ONLY_REASONS = ["主要評価が本CQのアウトカムでない", "副次解析", "全文が入手できない"]   # 全文を読んで決める理由。一次(タイトル・抄録)では使わない(Minds 第4章: 一次ではアウトカムを考慮せず、抄録で判断できないものは残す)
 SCREEN_SOURCES = ["検索(PubMed)", "更新検索", "既存ガイドラインの引用文献", "ハンドサーチ", "作成委員のサーベイランス", "その他"]
 DB_SOURCES = {"検索(PubMed)", "更新検索"}  # データベース検索。他は「その他の情報源」
 S1_DEC = ["採用", "除外", "保留"]; S2_DEC = ["採用", "除外"]
@@ -1467,7 +1467,7 @@ def search_todo(cqid):
 def run_search(ev):
     """検索計画(search_plan.json)の式・期間で PubMed を検索し、検索の記録と、スクリーニングの対象を登録する(scripts/run_search.py --run から呼ぶ。画面からは実行しない)。
     検索の記録の「検索者」は、プログラムと記す(委員が検索したと記さない)。
-    取得した文献の題名と抄録に、AI の一次スクリーニングの規則(title_filter.json。統括委員長の指示 2026-11-30)を当て、結果(採用候補・保留・除外)を、下書きとして文献に付ける。判定の記録は、委員が行う。"""
+    取得した文献のタイトルと抄録に、AI の一次スクリーニングの規則(title_filter.json。統括委員長の指示 2026-11-30)を当て、結果(採用候補・保留・除外)を、下書きとして文献に付ける。判定の記録は、委員が行う。"""
     import pubmed
     cqid = ev["cq"]; user = ev["user"]; who = user.get("name") or user.get("email", ""); out = []
     try:
@@ -1496,7 +1496,7 @@ def ai_module():
 
 
 def ai_model_select(user, candidates, discover=False):
-    """AI の下書き(題名スクリーニング、SR-5、SR-8、EtD)に使うモデルを決めて記録する。候補(このアカウントとリージョンで呼べるモデルの ID。setup_portal.sh が、AWS の一覧から作る。
+    """AI の下書き(タイトルスクリーニング、SR-5、SR-8、EtD)に使うモデルを決めて記録する。候補(このアカウントとリージョンで呼べるモデルの ID。setup_portal.sh が、AWS の一覧から作る。
     discover のときは、ポータルの側で、AWS の一覧から作る)を順に、実際に 1回呼んで確かめ、最初に応答したものを記録する。モデルの ID を、推測で決めない。"""
     import draft45, ai_models
     cands = [x for x in dict.fromkeys(str(c).strip() for c in (candidates or [])) if re.fullmatch(r"[A-Za-z0-9.:/_-]{3,200}", x)][:ai_models.MAX_TRY]
@@ -1514,22 +1514,22 @@ def ai_model_select(user, candidates, discover=False):
                 if type(ex).__name__ not in ("ValidationException", "Truncated"): break   # 呼び出しの形が合わない(ValidationException)か、応答が途切れたときだけ、もう一方の形で確かめる
                 continue
             rec = put("AIMODEL", "current", {"model": mid, "mode": mode, "checked": got, "at": now(), "by": user.get("name") or user.get("email", "")})
-            audit(user, "AI のモデルの記録", "", f"{mid}(呼び出しの形 {mode})。実際に呼び、題名スクリーニングの形式の応答を確かめた")
+            audit(user, "AI のモデルの記録", "", f"{mid}(呼び出しの形 {mode})。実際に呼び、タイトルスクリーニングの形式の応答を確かめた")
             return {"model": rec["model"], "mode": mode, "tried": tried}
     return {"model": "", "tried": tried, "error": "候補のどれも、応答しませんでした"}
 
 
 def ai_screen(cqid, m, ai_title=None):
-    """AI の一次スクリーニングの結果(下書き)。題名スクリーニングで除外(題名から適格基準外が明確)なら「除外」。それ以外は、題名と抄録が論理式に当たれば「採用候補」、当たらなければ「判定なし」。
+    """AI の一次スクリーニングの結果(下書き)。タイトルスクリーニングで除外(タイトルから適格基準外が明確)なら「除外」。それ以外は、タイトルと抄録が論理式に当たれば「採用候補」、当たらなければ「判定なし」。
     語がないことだけを根拠に、除外しない(統括委員長の指示 2026-11-30)。判定の記録は、委員が行う。"""
     import title_filter
     if (ai_title or {}).get("decision") == "除外":
-        return {"decision": "除外", "reason": ai_title.get("reason", ""), "stage": "題名", "basis": ai_title.get("basis", ""), "matched": {}}
+        return {"decision": "除外", "reason": ai_title.get("reason", ""), "stage": "タイトル", "basis": ai_title.get("basis", ""), "matched": {}}
     r = title_filter.screen(cqid, m.get("title", ""), m.get("abstract", ""))
     return {"decision": r["decision"], "reason": "", "stage": "抄録" if r["decision"] == "採用候補" else "", "basis": "", "matched": {g: v for g, v in r["matched"].items() if v}}
 
 
-TITLE_BATCH = 40   # 1回の AI の呼び出しで判定する題名の数
+TITLE_BATCH = 40   # 1回の AI の呼び出しで判定するタイトルの数
 
 
 def title_todo(cqid):
@@ -1537,7 +1537,7 @@ def title_todo(cqid):
 
 
 def run_title_screen(ev):
-    """題名スクリーニング(AI)。まだ判定していない題名を、TITLE_BATCH 件ずつ判定し、結果を文献に付ける。残りがあれば、自分自身を呼んで続ける。"""
+    """タイトルスクリーニング(AI)。まだ判定していないタイトルを、TITLE_BATCH 件ずつ判定し、結果を文献に付ける。残りがあれば、自分自身を呼んで続ける。"""
     import title_filter
     cqid = ev["cq"]; user = ev.get("user") or {"name": "system", "email": ""}; c = get("CQ", cqid); st = get("AISCR", cqid) or {}
     try:
@@ -1556,7 +1556,7 @@ def run_title_screen(ev):
                 boto3.client("lambda").invoke(FunctionName=FUNCTION, InvocationType="Event", Payload=json.dumps(ev, ensure_ascii=False).encode()); return {"ok": True}
         n = sum(1 for cd in query("CAND", f"{cqid}#") if (cd.get("ai_title") or {}).get("decision") == "除外")
         put("AISCR", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "at": now()})
-        if st.get("done"): audit(user, "AI の題名スクリーニング", cqid, f"判定 {st.get('done')}件、うち題名から除外とした文献 {n}件(下書き。判定は委員が記録する)。モデル {draft45.model_id()}")
+        if st.get("done"): audit(user, "AI のタイトルスクリーニング", cqid, f"判定 {st.get('done')}件、うちタイトルから除外とした文献 {n}件(下書き。判定は委員が記録する)。モデル {draft45.model_id()}")
     except Exception as ex:
         put("AISCR", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": int(st.get("done", 0)), "left": len(title_todo(cqid)), "at": now()})
     return {"ok": True}
@@ -1564,7 +1564,7 @@ def run_title_screen(ev):
 
 def ai_screen_all(user):
     """登録済みの文献(データベース検索の文献)の AI の一次スクリーニングを、現在の規則でやり直す(検索はやり直さない)。委員の判定の記録は変えない。
-    題名スクリーニングがまだの文献がある CQ は、題名スクリーニング(AI)を始める。"""
+    タイトルスクリーニングがまだの文献がある CQ は、タイトルスクリーニング(AI)を始める。"""
     out = {}
     for c in in_plan_order(query("CQ")):
         cqid = c["id"]; absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}; n = {"採用候補": 0, "判定なし": 0, "除外": 0}; changed = 0
@@ -1643,7 +1643,7 @@ def sr_status():
 
 
 def ai_screen_status():
-    """題名スクリーニング(AI)の状態と、AI の一次スクリーニングの件数。"""
+    """タイトルスクリーニング(AI)の状態と、AI の一次スクリーニングの件数。"""
     out = {}
     for c in in_plan_order(query("CQ")):
         cqid = c["id"]; st = get("AISCR", cqid)
@@ -1698,7 +1698,7 @@ def search(method, parts, body, user):
             put("SEARCHREF", cqid, {"cq": cqid, **ref}); audit(user, "検索の参考資料の登録", cqid, f"検索式の案 {len(ref['formula'])}件、2023年版の検索過程 {len(ref['prior'])}件"); return resp(200, {"ok": True})
     if parts[2:3] == ["run"]:
         # GET  /search/<cq>/run   検索の実行の状態
-        # POST /search/<cq>/run   決定済みの式・期間で PubMed を検索し、検索の記録と、スクリーニングの対象(題名・抄録つき)を登録する(統括委員会)
+        # POST /search/<cq>/run   決定済みの式・期間で PubMed を検索し、検索の記録と、スクリーニングの対象(タイトル・抄録つき)を登録する(統括委員会)
         if method == "GET": return resp(200, get("SEARCHRUN", cqid) or {})
         require(user, ROLE_ADMIN)
         if not search_todo(cqid): return resp(409, {"error": "実行する検索がありません(実行済み、または式が未確認)"})
@@ -1734,7 +1734,7 @@ def search(method, parts, body, user):
 
 
 def pubmed_meta(pmids):
-    """PubMed(E-utilities の efetch)から、題名・著者・誌名・年・抄録を取る。取れなかった PMID は結果に含めない。"""
+    """PubMed(E-utilities の efetch)から、タイトル・著者・誌名・年・抄録を取る。取れなかった PMID は結果に含めない。"""
     import pubmed
     return pubmed.fetch(pmids)
 
@@ -1837,7 +1837,7 @@ def screening(method, parts, body, user):
     # GET /screening                          全CQの流れ図の件数
     # GET /screening/<cq>                     対象の文献、自分の判定、照合、流れ図の件数
     # POST /screening/<cq>/candidates         対象の文献の取り込み(検索結果、その他の情報源)。登録済みの文献は重複として記録する
-    # POST /screening/<cq>/fetch              題名・抄録を PubMed から取得する(未取得の文献。1回に100件まで)
+    # POST /screening/<cq>/fetch              タイトル・抄録を PubMed から取得する(未取得の文献。1回に100件まで)
     # GET /screening/<cq>/<pmid>/abstract     抄録
     # PUT /screening/<cq>/<pmid>              自分の判定(一次・二次の可否、除外理由、全文の状態、備考)
     # PUT /screening/<cq>/<pmid>/final        協議の結論(不一致の解消、または結果の修正)
@@ -1885,7 +1885,7 @@ def screening(method, parts, body, user):
             cd.update({k: v for k, v in m_.items() if v}); cd["meta_fetched"] = now(); cd["has_abstract"] = bool(ab); put("CAND", cd["sk"], cd)
             if ab: put("ABS", cd["sk"], {"abstract": ab})
         rest = sum(1 for cd in query("CAND", f"{cqid}#") if not cd.get("has_abstract") and not cd.get("meta_fetched"))
-        audit(user, "題名・抄録の取得(PubMed)", cqid, f"{len(todo)}件のうち {len(meta)}件を取得"); return resp(200, {"fetched": len(meta), "asked": len(todo), "remaining": rest})
+        audit(user, "タイトル・抄録の取得(PubMed)", cqid, f"{len(todo)}件のうち {len(meta)}件を取得"); return resp(200, {"fetched": len(meta), "asked": len(todo), "remaining": rest})
     pmid = re.sub(r"\D", "", sub); cd = get("CAND", f"{cqid}#{pmid}") if pmid else None
     if not cd: return resp(404, {"error": "この文献は、スクリーニングの対象に登録されていません"})
     rs = query("SCR", f"{cqid}#{pmid}#")

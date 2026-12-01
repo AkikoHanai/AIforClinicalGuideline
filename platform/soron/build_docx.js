@@ -1,5 +1,5 @@
 // 総論の改訂の依頼書(Word)を作る。2023年版の該当箇所を、原文のまま全文引用する。  cd platform/soron && node build_docx.js
-// 入力: units.json(extract_soron.py が作る)、fig/(紙面から切り出した表・図)。出力: out/総論<記号>_<題名>.docx
+// 入力: units.json(extract_soron.py が作る)、fig/(紙面から切り出した表・図)。出力: out/総論<記号>_<タイトル>.docx
 const fs = require("fs");
 const path = require("path");
 const { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, ImageRun, AlignmentType, BorderStyle, ShadingType, Footer, PageNumber } = require("docx");

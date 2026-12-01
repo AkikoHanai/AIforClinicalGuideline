@@ -31,22 +31,22 @@ def verify(tok):
     out.append((bool(gl) and all(g.get("rec") or g.get("paragraphs") for g in gl), f"2023年版の CQ の記述: {len(gl)}件(CQ・FRQ {len(cqs)}件。2023年版にない CQ は、登録がない)"))
     bad = [c["id"] for c in cqs if (c.get("outcomes") or []) != ["CIPN"]]
     out.append((not bad and bool(cqs), "アウトカム CIPN: " + ("全 CQ・FRQ に登録済み" if not bad else f"CIPN でない CQ: {', '.join(bad)}")))
-    # 企画書の項目と担当: ポータルの CQ・FRQ(名称、担当、CQ か FRQ か)と総論(題名、担当)が、企画書と同じか
+    # 企画書の項目と担当: ポータルの CQ・FRQ(名称、担当、CQ か FRQ か)と総論(タイトル、担当)が、企画書と同じか
     P = json.load(open(os.path.join(ROOT, "governance", "approved_plan.json"), encoding="utf-8")); have = {c["id"]: c for c in cqs}
     want = [(it, "SR") for it in P["SR項目"]] + [(it, "FRQ") for it in P["FRQ項目"]]
     diff = [it["名称"] for it, kind in want if (have.get(it["id"], {}).get("title"), list(have.get(it["id"], {}).get("assignees") or []), have.get(it["id"], {}).get("kind")) != (it["名称"], it["担当"], kind)]
     diff += [f"総論{k}" for k, v in P["総論"].items() if (lambda s: (s.get("title"), s.get("author")))(next((x for x in plan if x.get("key") == k), {})) != (v.rpartition(":")[0], v.rpartition(":")[2])]
     out.append((not diff and len(have) == len(want), f"企画書の項目と担当: CQ {len(P['SR項目'])}件・FRQ {len(P['FRQ項目'])}件、総論 {len(P['総論'])}件" + ("。企画書と同じ" if not diff else f"。企画書と違う: {', '.join(diff)}")))
-    # 検索と文献の登録(記録された件数): 検索計画の全ての検索に記録があり、検索の件数 = 登録 + 重複 で、題名スクリーニングの残りがないこと
+    # 検索と文献の登録(記録された件数): 検索計画の全ての検索に記録があり、検索の件数 = 登録 + 重複 で、タイトルスクリーニングの残りがないこと
     sr = tok.call("GET", "/admin/sr-status"); sr = sr if isinstance(sr, dict) and "error" not in sr else {}
     for v in sr.values():
         print(f"  {v['title']}: 検索 {v['searched']}件(検索計画 {v['plan']}件。件数の合計 {v['hits']})→ 登録 {v['added']}件、重複 {v['duplicates']}件" + (f"、PMID でない行 {v['invalid']}件" if v.get("invalid") else "")
               + f"。スクリーニングの対象: データベース検索 {v['db']}件(うち、以前の検索から残した文献 {v['kept']}件、委員が記録した検索の文献 {v['db_other_search']}件)、委員が追加した文献 {v['non_db']}件"
-              + f"。AI: 採用候補 {v['ai']['採用候補']}、判定なし {v['ai']['判定なし']}、題名から除外 {v['ai']['除外']}、題名スクリーニングの残り {v['title_left']}"
+              + f"。AI: 採用候補 {v['ai']['採用候補']}、判定なし {v['ai']['判定なし']}、タイトルから除外 {v['ai']['除外']}、タイトルスクリーニングの残り {v['title_left']}"
               + (f"。【確認】委員の判定も登録もないのに残っている文献: PMID {', '.join(v['kept_without_record'])}" if v.get("kept_without_record") else ""))
     ng = [v["title"] for v in sr.values() if not v.get("consistent")]; left = sum(v.get("title_left", 0) for v in sr.values())
     out.append((bool(sr) and not ng and not left, f"検索と文献の登録: {len(sr)}項目。検索の件数の合計 {sum(v['hits'] for v in sr.values())} = 登録 {sum(v['added'] for v in sr.values())} + 重複 {sum(v['duplicates'] for v in sr.values())}"
-                + (f"。件数が合わない項目: {', '.join(ng)}" if ng else "。全項目で一致") + (f"。題名スクリーニングの残り {left}件" if left else "。題名スクリーニングの残り 0件")))
+                + (f"。件数が合わない項目: {', '.join(ng)}" if ng else "。全項目で一致") + (f"。タイトルスクリーニングの残り {left}件" if left else "。タイトルスクリーニングの残り 0件")))
     return out
 
 
@@ -63,7 +63,7 @@ def main(email=None):
              ("2023年版の CQ の記述", lambda: admin_user.gl2023(os.path.join(ROOT, "data", "gl2023", "etd_2023.json"), email)),
              ("検索の参考資料", lambda: import_search_reference.main(email)), ("アウトカム CIPN", lambda: admin_user.outcomes(email)),
              ("AI のモデルの確認(AWS の一覧にあるモデルを、実際に呼んで確かめ、ポータルに記録する)", lambda: ai_model.main(email)),
-             ("文献の検索と、AI の一次スクリーニング(題名・抄録の規則)", lambda: search_step(email))]
+             ("文献の検索と、AI の一次スクリーニング(タイトル・抄録の規則)", lambda: search_step(email))]
     failed = []
     for name, fn in steps:
         print(f"\n===== {name} =====")

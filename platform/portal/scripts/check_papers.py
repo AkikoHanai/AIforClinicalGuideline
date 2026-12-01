@@ -1,7 +1,7 @@
 """論文PDFのフォルダと、2023年版の引用文献(platform/data/gl2023/cq_packages)の過不足を確認する(Mac で実行。AWS 不要)。
   python3 platform/portal/scripts/check_papers.py <PDFのフォルダ>
-照合: ファイル名が PMID ならその PMID。そうでなければ 1〜2 ページ目の本文を引用文献の題名と照合する(pypdf)。
-出力: CQ ごとの「必要 / あり / 不足(PMID・題名)」、照合できなかった PDF(新規論文または題名の照合失敗)、照合結果の CSV。"""
+照合: ファイル名が PMID ならその PMID。そうでなければ 1〜2 ページ目の本文を引用文献のタイトルと照合する(pypdf)。
+出力: CQ ごとの「必要 / あり / 不足(PMID・タイトル)」、照合できなかった PDF(新規論文またはタイトルの照合失敗)、照合結果の CSV。"""
 import csv, glob, json, logging, os, re, sys, unicodedata
 logging.getLogger("pypdf").setLevel(logging.ERROR)  # フォントの警告を出さない
 
@@ -36,7 +36,7 @@ def main(folder):
             except Exception as e:
                 unmatched.append((os.path.basename(f), f"読めない: {e}")); rows.append([os.path.basename(f), "", "", "読めない"]); continue
             hits = [p for p, r in refs.items() if r["title"] and len(norm(r["title"])) > 25 and norm(r["title"])[:80] in head]
-            pmid = hits[0] if len(hits) == 1 else None; how = "題名の照合" if pmid else ("題名が複数に一致" if hits else "一致なし")
+            pmid = hits[0] if len(hits) == 1 else None; how = "タイトルの照合" if pmid else ("タイトルが複数に一致" if hits else "一致なし")
         if pmid and pmid in refs:
             found.setdefault(pmid, []).append(os.path.basename(f)); rows.append([os.path.basename(f), pmid, "・".join(sorted(refs[pmid]["cqs"])), how])
         else:

@@ -39,7 +39,7 @@ S = [
  ("F2-1", "F2", "CQ2-非ステロイド性消炎鎮痛薬-NSAIDs", NSAIDS, T, "NSAIDs 松坂 検索式記録.docx", True, "2021-06-30", "2021/07/01", "前回の検索の終了日(2021年6月30日)の翌日", []),
  ("F3-1", "F3", "CQ2-オピオイド", asco('"Analgesics, Opioid"[Mesh]'), A, "2023年版の検索過程の記録がない(2023年版は手引き2017 の式)。介入語は委員会提示の語", False, "", "2021/07/01", GL, ["オピオイドの前回の式(手引き2017 の式)と検索の終了日を確認する"]),
  ("F4-1", "F4", "CQ2-薬物の併用療法", asco('("combination therapy" OR "combined therapy")'), A, "統括委員長の指示(2026-11-22): 併用療法の語は combination therapy / combined therapy。P節・C節は ASCO の式。前回の式の記録はない", False, "", "2021/07/01", GL, ["件数が 8,000 件を超える(コネクタでの確認: 8,305 件)。ASCO の C 節が「neoplasms/drug therapy」などの MeSH を含み、がん薬物療法の文献の大半に当たり、「combination therapy」はがん薬物療法の一般的な語のため。ポータルに登録できない", "絞り込んだ案は F4-2"]),
- ("F4-2", "F4", "CQ2-薬物の併用療法", '((survivor OR (survivor AND cancer) OR "cancer survivor" OR cancer)) AND ("combination therapy"[tiab] OR "combined therapy"[tiab]) AND (neuropathy[tiab] OR "chemotherapy-induced peripheral neuropathy"[tiab] OR CIPN[tiab])', "案(神経障害の語を題名・抄録に限定した式)", "F4-1 の C 節を、題名・抄録の神経障害の語に限定した案。コネクタでの確認では 57 件(2021/07〜2026/10)。CIPN の語に限ると 11 件。統括委員会の承認が必要", False, "", "2021/07/01", GL, ["案である。F4-1 の代わりに使う場合は、統括委員会の承認が必要。前回の式ではない"]),
+ ("F4-2", "F4", "CQ2-薬物の併用療法", '((survivor OR (survivor AND cancer) OR "cancer survivor" OR cancer)) AND ("combination therapy"[tiab] OR "combined therapy"[tiab]) AND (neuropathy[tiab] OR "chemotherapy-induced peripheral neuropathy"[tiab] OR CIPN[tiab])', "案(神経障害の語をタイトル・抄録に限定した式)", "F4-1 の C 節を、タイトル・抄録の神経障害の語に限定した案。コネクタでの確認では 57 件(2021/07〜2026/10)。CIPN の語に限ると 11 件。統括委員会の承認が必要", False, "", "2021/07/01", GL, ["案である。F4-1 の代わりに使う場合は、統括委員会の承認が必要。前回の式ではない"]),
 ]
 
 OLD = S   # 2026-11-29 までの式(前回の式と案)。search_plan.json の replaced に、記録として残す
@@ -57,7 +57,7 @@ MAP = [("P1-1", "P1-M1", "goshajinkigan", False, True, 18, ["牛車腎気丸は 
        ("F3-1", "F3-M1", '"Analgesics, Opioid"[Mesh]', True, True, 856, []),
        ("F4-1", "F4-M1", '("Drug Therapy, Combination"[Mesh:NoExp] OR "combination therapy"[tiab] OR "combined therapy"[tiab]) AND ("Peripheral Nervous System Diseases/chemically induced"[Mesh] OR CIPN OR "chemotherapy-induced peripheral neuropathy" OR "chemotherapy-induced neuropathy" OR "chemotherapy-related neuropathy" OR "chemotherapy-induced neurotoxicity") NOT "combination chemotherapy"[tiab]', True, True, 14,
         ["統括委員長の指示(2026-11-30): Combination を必須、CIPN に対するもの、がんの併用化学療法(combination cancer chemotherapy)を除外する",
-         "Combination: MeSH の見出し語(下位の見出し語「Antineoplastic Combined Chemotherapy Protocols」を含めない指定 NoExp)、または題名・抄録の combination therapy / combined therapy。CIPN: MeSH の「Peripheral Nervous System Diseases/chemically induced」、または CIPN 特異的用語(A群)。除外: 題名・抄録の combination chemotherapy",
+         "Combination: MeSH の見出し語(下位の見出し語「Antineoplastic Combined Chemotherapy Protocols」を含めない指定 NoExp)、またはタイトル・抄録の combination therapy / combined therapy。CIPN: MeSH の「Peripheral Nervous System Diseases/chemically induced」、または CIPN 特異的用語(A群)。除外: タイトル・抄録の combination chemotherapy",
          "3条件を MeSH の見出し語だけで書くと 0 件になる(下の「併用療法の条件ごとの件数」)。件数 14 は、PubMed コネクタの演算子の上限のため、共通の部分を同値の短い式((survivor OR cancer))に置き換えて数えた"])]
 S = []; COUNTS = {}
 for old_id, new_id, term, mesh, ok, n, notes in MAP:

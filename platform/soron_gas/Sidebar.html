@@ -24,7 +24,7 @@
  <div id="ideas"></div>
  <h3>グラフを作る</h3>
  <div class="small">データ(1行目は見出し。タブ区切りまたはカンマ区切り。出典の PMID を図の説明に書く)</div>
- <input id="ctitle" placeholder="図の題名" style="width:100%;box-sizing:border-box"><textarea id="cdata" rows="4" placeholder="薬剤,発生率(%)&#10;オキサリプラチン,70&#10;パクリタキセル,60"></textarea>
+ <input id="ctitle" placeholder="図のタイトル" style="width:100%;box-sizing:border-box"><textarea id="cdata" rows="4" placeholder="薬剤,発生率(%)&#10;オキサリプラチン,70&#10;パクリタキセル,60"></textarea>
  <select id="ctype"><option>棒</option><option>折れ線</option></select> <button id="chartBtn">原稿に挿入</button>
  <h3>状態・共有</h3>
  <select id="st"><option>原稿未提出</option><option>執筆中</option><option>査読中</option><option>修正中</option><option>完了</option></select> <button id="stBtn">更新</button>
@@ -52,7 +52,7 @@
   $("#ideas").querySelectorAll("button[data-i]").forEach(b=>b.addEventListener("click",async()=>{const it=items[+b.dataset.i];try{await run("insertTable",$("#key").value,it.title,it.columns);msg("表を挿入しました");}catch(e){msg(e.message,true);}}));
   msg(items.length+"件の案を原稿の「3. 図表」と図表案タブに書きました。採否は執筆者が決めます");}catch(e){msg(e.message,true);}});
  $("#chartBtn").addEventListener("click",async()=>{const rows=$("#cdata").value.trim().split(/\n/).map(l=>l.split(/\t|,/).map(x=>x.trim())).filter(r=>r.length>=2);
-  if(rows.length<2||!$("#ctitle").value)return msg("題名と、見出し行+1行以上のデータが必要です",true);
+  if(rows.length<2||!$("#ctitle").value)return msg("タイトルと、見出し行+1行以上のデータが必要です",true);
   const data=rows.map((r,i)=>i===0?r:[r[0],...r.slice(1).map(Number)]); try{await run("insertChart",$("#key").value,$("#ctitle").value,data,$("#ctype").value);msg("グラフを原稿に挿入しました");}catch(e){msg(e.message,true);}});
  $("#stBtn").addEventListener("click",async()=>{try{S=await run("setStatus",$("#key").value,$("#st").value);$("#status").textContent=$("#st").value;msg("状態を更新しました");}catch(e){msg(e.message,true);}});
  boot();

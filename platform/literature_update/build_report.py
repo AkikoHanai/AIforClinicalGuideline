@@ -1,5 +1,5 @@
 """records.json(Methodを読んだ判定案)から、CQ別の集計表とPMID一覧を作る。判定は下書きであり、確定は委員が行う。
-  python3 build_report.py  →  out/新規論文_題名限定RCT_Method判定.xlsx / .md"""
+  python3 build_report.py  →  out/新規論文_タイトル限定RCT_Method判定.xlsx / .md"""
 import json, os
 from openpyxl import Workbook
 from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
@@ -19,7 +19,7 @@ GROUPS = [("牛車腎気丸(予防)", ["牛車腎気丸"]), ("ガバペンチノ
           ("運動(予防)", ["運動(予防)", "運動"]), ("運動(治療)", ["運動(治療)"]), ("鍼灸(予防)", ["鍼灸(予防)"]), ("鍼灸(治療)", ["鍼灸(治療)"]),
           ("デュロキセチン", ["デュロキセチン"]), ("FRQ ビタミンB12", ["ビタミンB12(FRQ)"])]
 EMPTY = ["ミロガバリン", "カルニチン", "アミトリプチリン", "FRQ NSAIDs", "FRQ オピオイド", "FRQ 併用療法"]
-rows = []; md = ["# 新規論文の確認(題名に介入語を含むRCT)\n", f"検索日 {SEARCH_DATE}。出典: PubMed。判定は、各論文の抄録のMethodを読んだ下書きで、確定は委員が行う。\n",
+rows = []; md = ["# 新規論文の確認(タイトルに介入語を含むRCT)\n", f"検索日 {SEARCH_DATE}。出典: PubMed。判定は、各論文の抄録のMethodを読んだ下書きで、確定は委員が行う。\n",
     "検索: (\"chemotherapy-induced peripheral neuropathy\"[tiab] OR CIPN[tiab] OR (neuropath*[tiab] AND (chemotherap*[tiab] OR oxaliplatin[tiab] OR paclitaxel[tiab] OR docetaxel[tiab] OR cisplatin[tiab] OR bortezomib[tiab] OR vincristine[tiab] OR taxane*[tiab]))) AND (介入語[ti]) AND (起点[dp] : 2026/10/26[dp]) AND \"randomized controlled trial\"[pt]\n",
     "起点: 牛車腎気丸・カルニチン・アミトリプチリン・ビタミンB12・NSAIDs・オピオイド・鍼灸 2021/07、プレガバリン・ミロガバリン・冷却・圧迫 2021/09、運動 2021/10、デュロキセチン 2022/01。\n",
     "\n## 集計\n", "| CQ | RCT | 適格 | 要確認 | 不適格 | 適格のPMID |\n|---|---|---|---|---|---|"]
@@ -35,7 +35,7 @@ md.append("\n注: 運動(予防)の1件(40750479)は、主要評価が生活の�
 md.append("## 判定の詳細\n\n| PMID | 年 | 第一著者 | デザイン | 目的 | 化学療法 | N | 介入 | 対照 | CQ | 判定 | 範囲 | Methodの根拠 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 for r in sorted(R.values(), key=lambda x: (x["cq"], -int(x["year"]))):
     md.append("| " + " | ".join([r["pmid"], r["year"], r["author"], r["design"], r["purpose"], r["chemo"], r["n"], r["intervention"], r["comparator"], r["cq"], r["decision"], scope(r), r["basis"]]) + " |")
-os.makedirs("out", exist_ok=True); open("out/新規論文_題名限定RCT_Method判定.md", "w", encoding="utf-8").write("\n".join(md) + "\n")
+os.makedirs("out", exist_ok=True); open("out/新規論文_タイトル限定RCT_Method判定.md", "w", encoding="utf-8").write("\n".join(md) + "\n")
 wb = Workbook(); thin = Side(style="thin", color="000000"); BD = Border(left=thin, right=thin, top=thin, bottom=thin)
 def sheet(ws, head, data, widths):
     ws.append(head)
@@ -49,4 +49,4 @@ sheet(wb.active, ["CQ", "RCT", "適格", "要確認", "不適格", "適格のPMI
 keys = ["pmid", "year", "author", "design", "purpose", "chemo", "n", "intervention", "comparator", "cq", "decision"]
 sheet(wb.create_sheet("判定一覧"), ["PMID", "年", "第一著者", "デザイン", "目的(Method)", "化学療法", "N", "介入", "対照", "CQ", "判定(下書き)", "範囲", "Methodの根拠"],
       [[r[k] for k in keys] + [scope(r), r["basis"]] for r in sorted(R.values(), key=lambda x: (x["cq"], -int(x["year"])))], [10, 6, 14, 22, 8, 22, 7, 26, 22, 18, 36, 28, 60])
-wb.save("out/新規論文_題名限定RCT_Method判定.xlsx"); print("ok", len(R))
+wb.save("out/新規論文_タイトル限定RCT_Method判定.xlsx"); print("ok", len(R))

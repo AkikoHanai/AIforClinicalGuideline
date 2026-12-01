@@ -1,13 +1,13 @@
-"""検索計画(platform/data/search_plan.json)の検索を PubMed で実行し、結果(件数と、PMID・題名・著者の一覧)を保存する(Mac で実行。AWS は不要)。
+"""検索計画(platform/data/search_plan.json)の検索を PubMed で実行し、結果(件数と、PMID・タイトル・著者の一覧)を保存する(Mac で実行。AWS は不要)。
   python3 platform/portal/scripts/run_search.py                      件数だけを調べる(全検索。未確認の式も、件数は調べる)
   python3 platform/portal/scripts/run_search.py --fetch              確認済みの検索の文献を取得して保存する
   python3 platform/portal/scripts/run_search.py --fetch --only P1-M1,T1-M1      指定した検索だけ(未確認の式は、--only で指定したときだけ取得する)
   python3 platform/portal/scripts/run_search.py --import <メールアドレス> --searcher <検索者の氏名> --dir <保存先>
                                                                       保存した結果を、ポータルの「検索の記録」と「スクリーニング」に登録する
   python3 platform/portal/scripts/run_search.py --run <メールアドレス>      ポータル(AWS)の側で、検索計画の検索を実行し、スクリーニングの対象を登録する(確認済みの式だけ)
-検索の記録の「検索者」は、プログラムと記す。登録した文献に、AI の一次スクリーニング(題名・抄録の規則。portal/api/title_filter.json)の結果を、下書きとして付ける。--run は、setup_portal.sh が呼ぶ。
+検索の記録の「検索者」は、プログラムと記す。登録した文献に、AI の一次スクリーニング(タイトル・抄録の規則。portal/api/title_filter.json)の結果を、下書きとして付ける。--run は、setup_portal.sh が呼ぶ。
 保存先(既定): リポジトリの search_results/<実行日>/(git には入らない)。--out <フォルダ> で変える。
-保存するもの: 検索ごとの <id>_<フォルダ名>.json(検索式、検索日時、件数、PubMed が解釈した式、文献)と .csv(No・PMID・題名・著者・誌名・年・DOI)、検索の記録.csv(一覧)。
+保存するもの: 検索ごとの <id>_<フォルダ名>.json(検索式、検索日時、件数、PubMed が解釈した式、文献)と .csv(No・PMID・タイトル・著者・誌名・年・DOI)、検索の記録.csv(一覧)。
 件数(PubMed の検索結果の件数)と、取得した文献の数が一致しない検索は、その旨を表示し、ポータルに登録しない。"""
 import csv, datetime, json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -61,7 +61,7 @@ def fetch_all(plan, out, only=None, limit=None):
         json.dump({"plan": s, "searched_at": at, "count": first["count"], "translation": first["translation"], "fetched": len(ids), "match": ok, "no_metadata": missing, "records": recs},
                   open(base + ".json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         with open(base + ".csv", "w", encoding="utf-8-sig", newline="") as fh:
-            w = csv.writer(fh); w.writerow(["No", "PMID", "題名", "著者", "誌名", "年", "DOI"])
+            w = csv.writer(fh); w.writerow(["No", "PMID", "タイトル", "著者", "誌名", "年", "DOI"])
             for i, r in enumerate(recs, 1): w.writerow([i, r["pmid"], r["title"], r["authors_all"] or r["authors"], r["journal"], r["year"], r["doi"]])
         summary.append([s["id"], s["cq"], s["cq_name"], at, "PubMed", f"{s['start']}〜{s['end']}", s["full_query"], first["count"], len(ids), "一致" if ok else "不一致", len(missing), "確認済み" if s["confirmed"] else "未確認", first["translation"]])
         print(f"{s['id']} {s['cq_name']}: 件数 {first['count']}、取得した文献 {len(ids)}({'一致' if ok else '不一致。登録しない'})" + (f"、書誌を取得できなかった PMID {len(missing)} 件" if missing else ""))
@@ -93,7 +93,7 @@ def import_all(tok, folder, searcher, batch=200):
 
 
 def run_in_portal(tok, wait=1200, sleep=None, ai_wait=2400):
-    """ポータル(AWS)の側で、検索計画の検索(確認済みの式で、記録のないもの)を実行し、文献を登録する。続けて、AI の一次スクリーニング(題名・抄録の規則)を、現在の規則で付け直す。
+    """ポータル(AWS)の側で、検索計画の検索(確認済みの式で、記録のないもの)を実行し、文献を登録する。続けて、AI の一次スクリーニング(タイトル・抄録の規則)を、現在の規則で付け直す。
     setup_portal.sh から呼ぶ(人は、検索も登録もしない)。戻り値: 失敗の一覧"""
     import time
     sleep = sleep or time.sleep; started = []; bad = []
@@ -114,21 +114,21 @@ def run_in_portal(tok, wait=1200, sleep=None, ai_wait=2400):
         r = tok.call("GET", f"/search/{c['id']}/run") or {}
         if r.get("status") != "完了": bad.append(f"{c['title']}: {r.get('status', '')} {r.get('error', '')}".strip())
         for x in r.get("results") or []: print(f"  {c['title']}: 検索 {x.get('hits')}件 → 登録 {x.get('added')}件、重複 {x.get('duplicates')}件" + (f"。{x['error']}" if x.get("error") else ""))
-    ai = tok.call("POST", "/admin/ai-screen", {})   # 論理式の印を付け直し、題名スクリーニング(AI)がまだの文献があれば、始める
+    ai = tok.call("POST", "/admin/ai-screen", {})   # 論理式の印を付け直し、タイトルスクリーニング(AI)がまだの文献があれば、始める
     if not isinstance(ai, dict) or "error" in ai: bad.append(f"AI の一次スクリーニング: {ai}"); return bad
     t = 0
-    while t < ai_wait:   # 題名スクリーニング(AI)は、ポータルの側で、項目ごとに進む
+    while t < ai_wait:   # タイトルスクリーニング(AI)は、ポータルの側で、項目ごとに進む
         st = tok.call("GET", "/admin/ai-screen") or {}
         left = [v for v in st.values() if v.get("status") == "実行中"]
         if not left: break
-        print(f"  AI の題名スクリーニングを実行中: 残り {sum(v.get('left', 0) for v in left)} 件"); sleep(15); t += 15
+        print(f"  AI のタイトルスクリーニングを実行中: 残り {sum(v.get('left', 0) for v in left)} 件"); sleep(15); t += 15
     st = tok.call("GET", "/admin/ai-screen") or {}
     for cq, n in ai.items():
         v = st.get(cq) or n
-        print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、題名から除外 {v['除外']}件")
+        print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、タイトルから除外 {v['除外']}件")
         x = st.get(cq) or {}
-        if x.get("status") == "失敗": bad.append(f"AI の題名スクリーニング {n['title']}: 失敗 {x.get('error', '')}(残り {x.get('left', 0)}件)".strip())
-        elif x.get("status") == "実行中": bad.append(f"AI の題名スクリーニング {n['title']}: 時間内に終わっていません(残り {x.get('left', 0)}件。ポータルの側で続いています。もう一度 ./setup_portal.sh を実行すると、結果を確認できます)")
+        if x.get("status") == "失敗": bad.append(f"AI のタイトルスクリーニング {n['title']}: 失敗 {x.get('error', '')}(残り {x.get('left', 0)}件)".strip())
+        elif x.get("status") == "実行中": bad.append(f"AI のタイトルスクリーニング {n['title']}: 時間内に終わっていません(残り {x.get('left', 0)}件。ポータルの側で続いています。もう一度 ./setup_portal.sh を実行すると、結果を確認できます)")
     if not ai: print("  AI の一次スクリーニング: 対象の文献がありません")
     return bad
 
