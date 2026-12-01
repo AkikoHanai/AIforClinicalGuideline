@@ -92,16 +92,16 @@ def import_all(tok, folder, searcher, batch=200):
     return done
 
 
-def run_in_portal(tok, wait=1200, sleep=None):
+def run_in_portal(tok, wait=1200, sleep=None, ai_wait=2400):
     """ポータル(AWS)の側で、検索計画の検索(確認済みの式で、記録のないもの)を実行し、文献を登録する。続けて、AI の一次スクリーニング(題名・抄録の規則)を、現在の規則で付け直す。
     setup_portal.sh から呼ぶ(人は、検索も登録もしない)。戻り値: 失敗の一覧"""
     import time
     sleep = sleep or time.sleep; started = []; bad = []
-    ver = json.load(open(PLAN, encoding="utf-8")).get("sr_version", "")
-    if ver:   # SR の版が変わったときだけ、以前の検索の記録と、その検索で登録した文献を除く(委員の判定がある文献は残す)
-        r = tok.call("POST", "/admin/redo-sr", {"version": ver})
+    plan = json.load(open(PLAN, encoding="utf-8")); ver = plan.get("sr_version", "")
+    if ver:   # SR の版が変わったときだけ、プログラムが登録した検索の記録(検索計画の現在の式・以前の式の記録)と、データベース検索の文献を除く(委員の判定がある文献は残す)
+        r = tok.call("POST", "/admin/redo-sr", {"version": ver, "old_queries": [x["query"] for x in plan.get("searches", []) + plan.get("replaced", [])]})
         if not isinstance(r, dict) or "error" in r: return [f"SR のやり直し: {r}"]
-        print(f"  SR の版 {ver}: " + (f"以前の検索の記録 {r['searches']}件と文献 {r['removed']}件を除きました(委員の判定または登録がある文献 {r['kept']}件は残しました)" if r.get("reset") else "やり直し済み(除くものはありません)"))
+        print(f"  SR の版 {ver}: " + (f"プログラムが登録した検索の記録 {r['searches']}件と、データベース検索の文献 {r['removed']}件を除きました(委員の判定または登録がある文献 {r['kept']}件と、委員が記録した検索 {r.get('member_searches', 0)}件は残しました)" if r.get("reset") else "やり直し済み(除くものはありません)"))
     for c in tok.call("GET", "/cq"):
         r = tok.call("POST", f"/search/{c['id']}/run", {})
         if isinstance(r, dict) and r.get("status"): started.append(c)
@@ -117,7 +117,7 @@ def run_in_portal(tok, wait=1200, sleep=None):
     ai = tok.call("POST", "/admin/ai-screen", {})   # 論理式の印を付け直し、題名スクリーニング(AI)がまだの文献があれば、始める
     if not isinstance(ai, dict) or "error" in ai: bad.append(f"AI の一次スクリーニング: {ai}"); return bad
     t = 0
-    while t < wait:   # 題名スクリーニング(AI)は、ポータルの側で、項目ごとに進む
+    while t < ai_wait:   # 題名スクリーニング(AI)は、ポータルの側で、項目ごとに進む
         st = tok.call("GET", "/admin/ai-screen") or {}
         left = [v for v in st.values() if v.get("status") == "実行中"]
         if not left: break
@@ -126,7 +126,9 @@ def run_in_portal(tok, wait=1200, sleep=None):
     for cq, n in ai.items():
         v = st.get(cq) or n
         print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、題名から除外 {v['除外']}件")
-        if (st.get(cq) or {}).get("status") in ("失敗", "実行中"): bad.append(f"AI の題名スクリーニング {n['title']}: {st[cq]['status']} {st[cq].get('error', '')}(残り {st[cq].get('left', 0)}件)".strip())
+        x = st.get(cq) or {}
+        if x.get("status") == "失敗": bad.append(f"AI の題名スクリーニング {n['title']}: 失敗 {x.get('error', '')}(残り {x.get('left', 0)}件)".strip())
+        elif x.get("status") == "実行中": bad.append(f"AI の題名スクリーニング {n['title']}: 時間内に終わっていません(残り {x.get('left', 0)}件。ポータルの側で続いています。もう一度 ./setup_portal.sh を実行すると、結果を確認できます)")
     if not ai: print("  AI の一次スクリーニング: 対象の文献がありません")
     return bad
 

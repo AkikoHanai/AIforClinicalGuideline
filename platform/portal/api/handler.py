@@ -22,6 +22,7 @@ DynamoDB 1テーブル(pk, sk):
   VOTED/<cq>#<回>#<email>     投票済みの記録(選択は持たない)  BALLOT/<cq>#<回>#<乱数>  投票(メールアドレス・時刻を持たない。無記名)
   AUDIT/<時刻>#<id>           作成経過の記録。追記のみ
   PHASE/current               現在の段階
+  AIMODEL/current             AI の下書きに使う Bedrock のモデル(実際に呼んで確かめたもの。ai_model_select が記録する)と、呼び出しの形
 """
 import base64, datetime, functools, json, os, re, time, unicodedata, uuid
 import boto3
@@ -388,8 +389,11 @@ def route(method, parts, body, user):
     if head == "admin" and parts[1:2] == ["seed"] and method == "POST":
         require(user, ROLE_ADMIN); return resp(200, seed(user))
     if head == "admin" and parts[1:2] == ["redo-sr"]:
-        # POST /admin/redo-sr {"version": "2026-11-30"}  SR のやり直し(版ごとに 1回)  GET: 現在の版
-        require(user, ROLE_ADMIN); return resp(200, redo_sr(user, body.get("version")) if method == "POST" else (get("SRMETA", "version") or {}))
+        # POST /admin/redo-sr {"version": "...", "old_queries": [検索計画の式]}  SR のやり直し(版ごとに 1回)  GET: 現在の版
+        require(user, ROLE_ADMIN); return resp(200, redo_sr(user, body.get("version"), body.get("old_queries")) if method == "POST" else (get("SRMETA", "version") or {}))
+    if head == "admin" and parts[1:2] == ["ai-model"]:
+        # POST /admin/ai-model {"candidates": [モデル ID]} または {"discover": true}(候補を、ポータルの側で AWS の一覧から作る)  候補を順に、実際に呼んで確かめ、最初に応答したものを、AI の下書きに使うモデルとして記録する  GET: 記録
+        require(user, ROLE_ADMIN); return resp(200, ai_model_select(user, body.get("candidates"), bool(body.get("discover"))) if method == "POST" else (get("AIMODEL", "current") or {}))
     if head == "admin" and parts[1:2] == ["ai-screen"]:
         require(user, ROLE_ADMIN); return resp(200, ai_screen_all(user) if method == "POST" else ai_screen_status())
     if head == "phase":
@@ -905,13 +909,13 @@ def run_draft45(ev):
     try:
         c = get("CQ", cqid); p = get("PAPER", paper_key(cqid, pmid))
         from extract_text import relevant
-        import draft45
+        draft45 = ai_module()
         text = json.loads(s3().get_object(Bucket=BUCKET, Key=p["text_key"])["Body"].read())
         paras = relevant(text["paragraphs"])
         if not paras: return resp(400, {"error": "画像の PDF のため、AI下書きを作成できません"})
         out = draft45.draft(c["title"], pico_of(c)["P"], pico_of(c)["I"], outcome, paras)
         rec = {"cq": cqid, "pmid": pmid, "outcome": outcome, "reviewer": "AI", "status": "下書き", "items": out["items"], "study": out.get("study") or {}, "design": out.get("design"),
-               "counts": out.get("counts") or {}, "effect": out.get("effect") or {}, "numbers": out.get("numbers") or {}, "model": draft45.MODEL_ID, "paragraphs_used": [x["id"] for x in paras], "at": now()}
+               "counts": out.get("counts") or {}, "effect": out.get("effect") or {}, "numbers": out.get("numbers") or {}, "model": draft45.model_id(), "paragraphs_used": [x["id"] for x in paras], "at": now()}
         put("F45", key, rec); audit(user, "SR-5の下書きを作成", f"{cqid} / PMID {pmid} / {outcome}", f"段落 {len(paras)}件を根拠に。" + summarize_items(out["items"]))
         return {"ok": True}
     except Exception as e:
@@ -1086,10 +1090,10 @@ def request_sr8_draft(user, cqid, outcome, force=False):
 def run_draft_sr8(ev):
     cqid, o, user = ev["cq"], ev["outcome"], ev.get("user") or {"name": "system", "email": ""}
     try:
-        import draft45
+        draft45 = ai_module()
         c = get("CQ", cqid); finals = [r for r in query("F45", f"{cqid}#") if r["sk"].endswith("#確定") and r["outcome"] == o]
         out = draft45.draft_sr8(c, o, finals, query("PAPER", f"{cqid}#"), CERT)
-        put("SR8AI", f"{cqid}#{o}", {"cq": cqid, "outcome": o, "status": "下書き", **out, "model": draft45.MODEL_ID, "at": now(), "based_on": sorted(f["pmid"] for f in finals)})
+        put("SR8AI", f"{cqid}#{o}", {"cq": cqid, "outcome": o, "status": "下書き", **out, "model": draft45.model_id(), "at": now(), "based_on": sorted(f["pmid"] for f in finals)})
         audit(user, "SR-8下書きを作成", f"{cqid} / {o}", f"確定した SR-5 {len(finals)}件を根拠に"); return {"ok": True}
     except Exception as ex:
         put("SR8AI", f"{cqid}#{o}", {"cq": cqid, "outcome": o, "status": "失敗", "error": str(ex)[:500], "at": now()}); return {"ok": False}
@@ -1099,11 +1103,11 @@ def run_draft_etd(ev):
     cqid, user = ev["cq"], ev.get("user") or {"name": "system", "email": ""}
     e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}, "status": "下書き"}
     try:
-        import draft45
+        draft45 = ai_module()
         c = get("CQ", cqid); c = {**c, "pico": pico_of(c)}; papers = query("PAPER", f"{cqid}#")
         finals = [r for r in query("F45", f"{cqid}#") if r["sk"].endswith("#確定")]
         out = draft45.draft_etd(c, query("SR8", f"{cqid}#"), finals, papers, get("GL2023", cqid))
-        e["ai_draft"] = {**out, "status": "下書き", "model": draft45.MODEL_ID, "at": now(), "based_on": {"sr8": len(query("SR8", f"{cqid}#")), "f45_final": len(finals)}}
+        e["ai_draft"] = {**out, "status": "下書き", "model": draft45.model_id(), "at": now(), "based_on": {"sr8": len(query("SR8", f"{cqid}#")), "f45_final": len(finals)}}
         put("ETD", cqid, e); audit(user, "EtD下書きを作成", cqid, f"SR-8 {e['ai_draft']['based_on']['sr8']}件、SR-5確定 {len(finals)}件を根拠に"); return {"ok": True}
     except Exception as ex:
         e["ai_draft"] = {"status": "失敗", "error": str(ex)[:500], "at": now()}; put("ETD", cqid, e)
@@ -1481,6 +1485,38 @@ def run_search(ev):
     return {"ok": True}
 
 
+def ai_module():
+    """AI の下書きの部品(draft45)に、ポータルに記録したモデル(ai_model_select が、実際に呼んで確かめたもの)を設定して返す。"""
+    import draft45
+    m = get("AIMODEL", "current") or {}
+    if m.get("model"): draft45.configure(m["model"], m.get("mode", "A"))
+    return draft45
+
+
+def ai_model_select(user, candidates, discover=False):
+    """AI の下書き(題名スクリーニング、SR-5、SR-8、EtD)に使うモデルを決めて記録する。候補(このアカウントとリージョンで呼べるモデルの ID。setup_portal.sh が、AWS の一覧から作る。
+    discover のときは、ポータルの側で、AWS の一覧から作る)を順に、実際に 1回呼んで確かめ、最初に応答したものを記録する。モデルの ID を、推測で決めない。"""
+    import draft45, ai_models
+    cands = [x for x in dict.fromkeys(str(c).strip() for c in (candidates or [])) if re.fullmatch(r"[A-Za-z0-9.:/_-]{3,200}", x)][:ai_models.MAX_TRY]
+    if not cands and discover:
+        try: cands = ai_models.discover(boto3.client("bedrock"))[:ai_models.MAX_TRY]
+        except Exception as ex: return {"model": "", "tried": [], "error": f"AWS のモデルの一覧を取得できません: {type(ex).__name__}: {ex}"[:300]}
+    if not cands: return {"model": "", "tried": [], "error": "候補がありません"}
+    tried = []
+    for mid in cands:
+        for mode in draft45.MODES:
+            try:
+                got = draft45.check_model(mid, mode)
+            except Exception as ex:
+                tried.append({"model": mid, "mode": mode, "error": f"{type(ex).__name__}: {ex}"[:300]})
+                if type(ex).__name__ not in ("ValidationException", "Truncated"): break   # 呼び出しの形が合わない(ValidationException)か、応答が途切れたときだけ、もう一方の形で確かめる
+                continue
+            rec = put("AIMODEL", "current", {"model": mid, "mode": mode, "checked": got, "at": now(), "by": user.get("name") or user.get("email", "")})
+            audit(user, "AI のモデルの記録", "", f"{mid}(呼び出しの形 {mode})。実際に呼び、題名スクリーニングの形式の応答を確かめた")
+            return {"model": rec["model"], "mode": mode, "tried": tried}
+    return {"model": "", "tried": tried, "error": "候補のどれも、応答しませんでした"}
+
+
 def ai_screen(cqid, m, ai_title=None):
     """AI の一次スクリーニングの結果(下書き)。題名スクリーニングで除外(題名から適格基準外が明確)なら「除外」。それ以外は、題名と抄録が論理式に当たれば「採用候補」、当たらなければ「判定なし」。
     語がないことだけを根拠に、除外しない(統括委員長の指示 2026-11-30)。判定の記録は、委員が行う。"""
@@ -1500,16 +1536,17 @@ def title_todo(cqid):
 
 def run_title_screen(ev):
     """題名スクリーニング(AI)。まだ判定していない題名を、TITLE_BATCH 件ずつ判定し、結果を文献に付ける。残りがあれば、自分自身を呼んで続ける。"""
-    import draft45, title_filter
+    import title_filter
     cqid = ev["cq"]; user = ev.get("user") or {"name": "system", "email": ""}; c = get("CQ", cqid); st = get("AISCR", cqid) or {}
     try:
+        draft45 = ai_module()
         while True:
             todo = title_todo(cqid); batch = todo[:TITLE_BATCH]
             if not batch: break
             absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}
             out = draft45.screen_titles(c["title"], title_filter.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "terms": title_filter.title_terms(cd["title"])} for cd in batch])
             for cd in batch:
-                t = {**title_filter.check_title_result(cd["title"], out.get(cd["pmid"]) or {}), "model": draft45.MODEL_ID, "at": now()}
+                t = {**title_filter.check_title_result(cd["title"], out.get(cd["pmid"]) or {}), "model": draft45.model_id(), "at": now()}
                 table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_title = :t, ai_s1 = :a",
                                     ExpressionAttributeValues={":t": t, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": absd.get(cd["pmid"], "")}, t)})
             st = put("AISCR", cqid, {"cq": cqid, "status": "実行中", "done": int(st.get("done", 0)) + len(batch), "left": len(todo) - len(batch), "at": now()}); bump(cqid)
@@ -1517,7 +1554,7 @@ def run_title_screen(ev):
                 boto3.client("lambda").invoke(FunctionName=FUNCTION, InvocationType="Event", Payload=json.dumps(ev, ensure_ascii=False).encode()); return {"ok": True}
         n = sum(1 for cd in query("CAND", f"{cqid}#") if (cd.get("ai_title") or {}).get("decision") == "除外")
         put("AISCR", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "at": now()})
-        if st.get("done"): audit(user, "AI の題名スクリーニング", cqid, f"判定 {st.get('done')}件、うち題名から除外とした文献 {n}件(下書き。判定は委員が記録する)。モデル {draft45.MODEL_ID}")
+        if st.get("done"): audit(user, "AI の題名スクリーニング", cqid, f"判定 {st.get('done')}件、うち題名から除外とした文献 {n}件(下書き。判定は委員が記録する)。モデル {draft45.model_id()}")
     except Exception as ex:
         put("AISCR", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": int(st.get("done", 0)), "left": len(title_todo(cqid)), "at": now()})
     return {"ok": True}
@@ -1548,20 +1585,28 @@ def ai_screen_all(user):
     return out
 
 
-def redo_sr(user, version):
-    """SR のやり直し(統括委員長の指示 2026-11-30: 11月30日付で再SR)。以前の検索式による検索の記録と、その検索で登録した文献を除き、現在の検索式・規則で検索し直せる状態にする。
-    版(version)ごとに 1回だけ行う(同じ版で、もう一度は除かない)。委員の判定がある文献、「論文」に登録済みの文献、委員が追加した文献(ハンドサーチなど)、委員が記録した検索は、除かない。"""
+def redo_sr(user, version, old_queries=None):
+    """SR のやり直し(統括委員長の指示 2026-11-30: 11月30日付で再SR)。プログラムが登録した検索の記録と、データベース検索の文献を除き、現在の検索式・規則で検索し直せる状態にする。
+    版(version)ごとに 1回だけ行う(同じ版で、もう一度は除かない)。
+    プログラムが登録した検索の記録: ポータルが実行した検索(plan_id がある)、検索計画の式(old_queries。現在の式と、以前の式)と同じ式の記録、取り込みのスクリプトが付けた備考がある記録(以前、保存した結果を取り込んだもの)。
+    除く文献: データベース検索の文献のうち、残す検索の記録(委員が記録した検索)に付いていないもの。
+    除かないもの: 委員の判定がある文献、「論文」に登録済みの文献、委員が追加した文献(ハンドサーチなど、データベース検索でない出典)、委員が記録した検索と、その検索に付けた文献。"""
     version = str(version or "").strip()
     if not version: return {"error": "版がありません"}
     cur = get("SRMETA", "version") or {}
     if cur.get("version") == version: return {"version": version, "reset": False, "at": cur.get("at", "")}
-    out = {}; tot = {"searches": 0, "removed": 0, "kept": 0}
+    norm = lambda q: re.sub(r"\s+", " ", str(q or "")).strip()
+    olds = {norm(q) for q in (old_queries or []) if norm(q)}
+    by_plan = lambda r: (bool(r.get("plan_id")) or any(norm(r.get("query")) == q or norm(r.get("query")).startswith(f"({q}) AND (") for q in olds)   # 式に、検索期間の条件が続く形も同じ式とする
+                         or bool(re.search(r"式の出典: .*開始日の根拠: .*検索日時 \d{4}-\d{2}-\d{2}", str(r.get("note", "")))))                                  # 取り込みのスクリプト(run_search.py --import)が付けた備考
+    out = {}; tot = {"searches": 0, "removed": 0, "kept": 0, "member_searches": 0}
     for c in in_plan_order(query("CQ")):
         cqid = c["id"]; judged = {r["pmid"] for r in query("SCR", f"{cqid}#")}; papers = {p["pmid"] for p in query("PAPER", f"{cqid}#")}
-        srch = [r for r in query("SEARCH", f"{cqid}#") if r.get("plan_id")]; sids = {r["id"] for r in srch}   # プログラムが実行した検索の記録だけ(委員が記録した検索は残す)
-        cands = [cd for cd in query("CAND", f"{cqid}#") if cd.get("source") in DB_SOURCES and (cd.get("search_id") in sids or cd.get("ai_s1") or cd.get("ai_title"))]
+        allsr = query("SEARCH", f"{cqid}#"); srch = [r for r in allsr if by_plan(r)]; sids = {r["id"] for r in srch}; member_sids = {r["id"] for r in allsr} - sids
+        cands = [cd for cd in query("CAND", f"{cqid}#") if cd.get("source") in DB_SOURCES and cd.get("search_id") not in member_sids]
         keep = [cd for cd in cands if cd["pmid"] in judged or cd["pmid"] in papers or cd.get("final")]; drop = [cd for cd in cands if cd not in keep]
-        imps = [r for r in query("SCRIMP", f"{cqid}#") if r.get("search_id") in sids]
+        imps = [r for r in query("SCRIMP", f"{cqid}#") if r.get("source") in DB_SOURCES and r.get("search_id") not in member_sids]
+        tot["member_searches"] += len(member_sids)
         if not (srch or drop or imps or get("SEARCHRUN", cqid) or get("AISCR", cqid)): continue
         with table().batch_writer() as bw:
             for r in srch: bw.delete_item(Key={"pk": "SEARCH", "sk": r["sk"]})
@@ -1569,8 +1614,8 @@ def redo_sr(user, version):
             for cd in drop: bw.delete_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}); bw.delete_item(Key={"pk": "ABS", "sk": f"{cqid}#{cd['pmid']}"})
             bw.delete_item(Key={"pk": "SEARCHRUN", "sk": cqid}); bw.delete_item(Key={"pk": "AISCR", "sk": cqid})
         bump(cqid); out[cqid] = {"title": c["title"], "searches": len(srch), "removed": len(drop), "kept": len(keep)}
-        for k in tot: tot[k] += out[cqid][k]
-        audit(user, "SR のやり直し", cqid, f"{version} 版。以前の検索の記録 {len(srch)}件と、その検索で登録した文献 {len(drop)}件を除いた。委員の判定または登録がある文献 {len(keep)}件は残した")
+        for k in ("searches", "removed", "kept"): tot[k] += out[cqid][k]
+        audit(user, "SR のやり直し", cqid, f"{version} 版。プログラムが登録した検索の記録 {len(srch)}件と、データベース検索の文献 {len(drop)}件を除いた。委員の判定または登録がある文献 {len(keep)}件は残した")
     put("SRMETA", "version", {"version": version, "at": now(), "by": user.get("name") or user.get("email", ""), **tot})
     return {"version": version, "reset": True, **tot, "items": out}
 

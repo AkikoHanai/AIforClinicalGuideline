@@ -1391,6 +1391,179 @@ def test_redo_sr_removes_old_search_results_once(env, monkeypatch):
     call("POST", "/search/P1/reference", {"plan": new}); pm(["42000001", "42000005", "42000006"])
     res = call("POST", "/search/P1/run", {})[1]["results"][0]; assert (res["plan_id"], res["hits"], res["added"], res["duplicates"]) == ("P1-M1", 3, 2, 1)
     assert call("POST", "/admin/redo-sr", {"version": "2026-11-30"})[1]["reset"] is False and len(call("GET", "/screening/P1", who=R1)[1]["candidates"]) == 4   # やり直した後の検索の結果は、除かない
-    assert any(a["action"] == "SR のやり直し" and "以前の検索の記録 1件と、その検索で登録した文献 3件を除いた。委員の判定または登録がある文献 1件は残した" in a["detail"] for a in call("GET", "/audit")[1])
-    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); assert sp["sr_version"] == "2026-11-30(検索期間 2026/11/30 まで)"
-    assert 'tok.call("POST", "/admin/redo-sr", {"version": ver})' in open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read()   # setup_portal.sh が、検索の前に行う
+    assert any(a["action"] == "SR のやり直し" and "プログラムが登録した検索の記録 1件と、データベース検索の文献 3件を除いた。委員の判定または登録がある文献 1件は残した" in a["detail"] for a in call("GET", "/audit")[1])
+    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); assert sp["sr_version"] == "2026-11-30 第2回(検索期間 2026/11/30 まで)"
+    assert '"old_queries": [x["query"] for x in plan.get("searches", []) + plan.get("replaced", [])]' in open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read()   # setup_portal.sh が、検索の前に行う。検索計画の現在の式と以前の式を渡す
+
+
+def test_redo_sr_removes_earlier_imported_searches(env, monkeypatch):
+    """SR のやり直しは、以前に取り込んだ検索の記録(検索計画の以前の式と同じ式。plan_id がない)と、その文献も除く(2026-12-01 の実行で、除かれなかったため)。
+    委員が記録した検索と、その検索に付けた文献、委員が追加した文献(ハンドサーチ)、委員の判定がある文献は、除かない。"""
+    import pubmed, draft45, json as J
+    monkeypatch.setattr(draft45, "screen_titles", lambda cq, rule, items, model_id=None: {it["pmid"]: {"decision": "抄録へ"} for it in items})
+    meta = lambda i: {"pmid": i, "title": "Duloxetine for CIPN " + i, "authors": "A", "authors_all": "A", "journal": "J", "year": "2024", "doi": "", "abstract": "x"}
+    oldq = "duloxetine (neuropathy OR neurotoxi*)"; full = f'({oldq}) AND ("2021/07/01"[dp] : "2026/10/01"[dp])'
+    # 以前の取り込み(run_search.py --import と同じ呼び出し): 検索の記録を登録し、その記録に付けて、文献を登録する
+    sid = call("POST", "/search/T1", {"database": "PubMed", "date": "2026-11-22", "searcher": "華井明子", "period": "2021/07/01〜2026/10/01", "query": full, "hits": 4, "note": "T1-1。成分名の式"})[1]["id"]
+    assert call("POST", "/screening/T1/candidates", {"source": "検索(PubMed)", "search_id": sid, "items": [meta(i) for i in ("43000001", "43000002", "43000003", "43000004")]})[1]["added"] == 4
+    assert call("POST", "/admin/ai-screen", {})[0] == 200                                                                      # 以前の文献に、AI の印が付いている状態
+    A = [m for m in call("GET", "/cq/T1")[1]["assignees"]]; W = dict(email="t1member@example.org", groups=("SR委員",)); H.put("USER", W["email"], {"email": W["email"], "name": A[0], "groups": ["SR委員"]})
+    assert call("PUT", "/screening/T1/43000001", {"stage": "s1", "decision": "採用"}, W)[0] == 200                                # 委員の判定がある文献
+    msid = call("POST", "/search/T1", {"database": "PubMed", "date": "2026-11-30", "searcher": A[0], "period": "2021〜2026", "query": "my own search", "hits": 1}, W)[1]["id"]   # 委員が記録した検索と、その検索に付けた文献
+    assert call("POST", "/screening/T1/candidates", {"source": "検索(PubMed)", "search_id": msid, "items": [meta("43000007")]}, W)[1]["added"] == 1
+    assert call("POST", "/screening/T1/candidates", {"source": "ハンドサーチ", "why": "引用文献から", "items": [{"pmid": "43000009"}]}, W)[0] == 200
+    # 式が検索計画にない記録でも、取り込みのスクリプトが付けた備考がある記録は、プログラムが登録した記録として除く
+    sid2 = call("POST", "/search/T1", {"database": "PubMed", "date": "2026-11-22", "searcher": "華井明子", "period": "2021/07/01〜2026/10/01", "query": "a formula not in the plan", "hits": 1,
+                                       "note": "T1-9。成分名の式。式の出典: 前回Scope。開始日の根拠: 前回の検索の終了日の翌日。検索日時 2026-11-22T10:00:00+09:00"})[1]["id"]
+    assert call("POST", "/screening/T1/candidates", {"source": "検索(PubMed)", "search_id": sid2, "items": [meta("43000005")]})[1]["added"] == 1
+    r = call("POST", "/admin/redo-sr", {"version": "v2", "old_queries": [oldq, "another old formula"]})[1]
+    assert r["reset"] is True and (r["searches"], r["removed"], r["kept"], r["member_searches"]) == (2, 4, 1, 1), r
+    d = call("GET", "/screening/T1", who=W)[1]; assert sorted(x["pmid"] for x in d["candidates"]) == ["43000001", "43000007", "43000009"]
+    assert [x["query"] for x in call("GET", "/search/T1", who=W)[1]] == ["my own search"]
+    # 新しい式で検索し直すと、重複にならずに登録される(残した 1件だけが重複)
+    new = [{"id": "T1-M1", "query": "common AND duloxetine mesh", "full_query": "new", "start": "2021/07/01", "end": "2026/11/30", "confirmed": True, "proposal": False, "formula_kind": "共通+介入成分名(MeSH)"}]
+    ids = ["43000001", "43000002", "43000010"]
+    monkeypatch.setattr(pubmed, "esearch", lambda term, retstart=0, retmax=0: {"count": len(ids), "ids": ids[retstart:retstart + retmax], "translation": "", "warnings": {}})
+    monkeypatch.setattr(pubmed, "fetch", lambda p_: {i: meta(i) for i in p_})
+    call("POST", "/search/T1/reference", {"plan": new}); res = call("POST", "/search/T1/run", {})[1]["results"][0]
+    assert (res["hits"], res["added"], res["duplicates"]) == (3, 2, 1)
+    # 検索計画の以前の式(replaced)は、全て、式+検索期間の形で、以前の取り込みの記録と一致する
+    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); assert len(sp["replaced"]) == 21 and all(x["query"] for x in sp["replaced"])
+
+
+class ValidationException(Exception): pass   # Bedrock が、呼び出しの形の誤りで返す例外と同じ名前
+
+
+def test_ai_model_is_discovered_checked_and_recorded(env, monkeypatch):
+    """AI のモデルは、ID を推測で書かず、AWS の一覧にあるものを、実際に呼んで確かめてから、ポータルに記録する(2026-12-01: 既定の ID が無効で、題名スクリーニングが全項目で失敗したため)。"""
+    import draft45, boto3 as B
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import ai_model as M, ai_models as L
+    stack = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read(); src = open(os.path.join(HERE, "..", "api", "draft45.py"), encoding="utf-8").read()
+    assert "anthropic.claude-sonnet-4-5" not in stack and "anthropic.claude-sonnet-4-5" not in src and 'os.environ.get("BEDROCK_MODEL_ID", "")' in stack and 'os.environ.get("BEDROCK_MODEL_ID", "")' in src   # 無効だった既定の ID を、残さない
+    # 1) 候補の順: 系統(Sonnet、Opus、Haiku)、処理される範囲(日本国内、アジア太平洋、全世界、その他)、新しい版
+    assert L.parse("apac.anthropic.claude-sonnet-4-5-20250929-v1:0") == ("sonnet", (4, 5), "20250929", "apac") and L.parse("anthropic.claude-3-5-sonnet-20241022-v2:0") == ("sonnet", (3, 5), "20241022", "")
+    assert L.parse("amazon.nova-pro-v1:0") is None and L.parse("global.anthropic.claude-opus-5-5") == ("opus", (5, 5), "", "global")
+    ids = ["anthropic.claude-3-haiku-20240307-v1:0", "global.anthropic.claude-sonnet-4-5-20250929-v1:0", "apac.anthropic.claude-sonnet-4-20250514-v1:0", "jp.anthropic.claude-sonnet-4-5-20250929-v1:0",
+           "apac.anthropic.claude-3-5-sonnet-20241022-v2:0", "global.anthropic.claude-opus-5-5", "us.anthropic.claude-sonnet-5-5", "apac.anthropic.claude-sonnet-4-5-20250929-v1:0", "amazon.nova-pro-v1:0"]
+    assert L.order(ids) == ["jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "apac.anthropic.claude-sonnet-4-5-20250929-v1:0", "apac.anthropic.claude-sonnet-4-20250514-v1:0", "apac.anthropic.claude-3-5-sonnet-20241022-v2:0",
+                            "global.anthropic.claude-sonnet-4-5-20250929-v1:0", "us.anthropic.claude-sonnet-5-5", "global.anthropic.claude-opus-5-5", "anthropic.claude-3-haiku-20240307-v1:0"]
+    assert L.order(["anthropic.claude-3-5-sonnet-20241022-v2:0", "jp.anthropic.claude-sonnet-4-5-20250929-v1:0"])[0] == "jp.anthropic.claude-sonnet-4-5-20250929-v1:0"   # 東京リージョン内と jp は、同じ「日本国内」。その中で、新しい版が先
+    # 2) AWS の一覧から候補を作る(オンデマンドで呼べる基盤モデルと、推論プロファイル。提供終了の予定があるモデルは除く)
+    class FakeBedrock:
+        def list_foundation_models(self, byProvider):
+            assert byProvider == "Anthropic"
+            return {"modelSummaries": [{"modelId": "anthropic.claude-3-haiku-20240307-v1:0", "inferenceTypesSupported": ["ON_DEMAND"], "modelLifecycle": {"status": "ACTIVE"}},
+                                       {"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "inferenceTypesSupported": ["INFERENCE_PROFILE"], "modelLifecycle": {"status": "ACTIVE"}},
+                                       {"modelId": "anthropic.claude-3-5-sonnet-20240620-v1:0", "inferenceTypesSupported": ["ON_DEMAND"], "modelLifecycle": {"status": "LEGACY"}},
+                                       {"modelId": "anthropic.claude-3-sonnet-20240229-v1:0:28k", "inferenceTypesSupported": ["PROVISIONED"], "modelLifecycle": {"status": "ACTIVE"}}]}
+        def list_inference_profiles(self, typeEquals, nextToken=None):
+            page1 = [{"inferenceProfileId": "apac.anthropic.claude-sonnet-4-5-20250929-v1:0", "status": "ACTIVE", "models": [{"modelArn": "arn:aws:bedrock:ap-northeast-1::foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0"}]},
+                     {"inferenceProfileId": "apac.anthropic.claude-3-5-sonnet-20240620-v1:0", "status": "ACTIVE", "models": [{"modelArn": "arn:aws:bedrock:ap-northeast-1::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0"}]}]
+            page2 = [{"inferenceProfileId": "jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "status": "ACTIVE", "models": [{"modelArn": "arn:aws:bedrock:ap-northeast-3::foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0"}]}]
+            return {"inferenceProfileSummaries": page1, "nextToken": "t"} if not nextToken else {"inferenceProfileSummaries": page2}
+    assert L.discover(FakeBedrock()) == ["jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "apac.anthropic.claude-sonnet-4-5-20250929-v1:0", "anthropic.claude-3-haiku-20240307-v1:0"]
+    # 3) Bedrock の呼び出し(converse)。呼び出しの形 A: temperature 0。B: temperature なし、長さの上限 4倍。本文は、text の部分をつなぐ(推論の部分は、本文でない)。途切れた応答は、エラー
+    calls = []
+    class FakeRuntime:
+        def converse(self, modelId, system, messages, inferenceConfig):
+            calls.append((modelId, dict(inferenceConfig)))
+            if modelId == "jp.anthropic.claude-sonnet-4-5-20250929-v1:0": raise ValidationException("The provided model identifier is invalid.")
+            if modelId == "new.model" and "temperature" in inferenceConfig: raise ValidationException("temperature is not supported")
+            if modelId == "cut.model": return {"stopReason": "max_tokens", "output": {"message": {"content": [{"text": '{"results": ['}]}}}
+            if modelId == "odd.model": return {"stopReason": "end_turn", "output": {"message": {"content": [{"text": "I cannot answer"}]}}}
+            body = '{"results": [{"pmid": "1", "decision": "除外", "criterion": 1, "basis": "rat model"}, {"pmid": "2", "decision": "抄録へ", "criterion": 0, "basis": ""}]}'
+            return {"stopReason": "end_turn", "output": {"message": {"content": [{"reasoningContent": {"reasoningText": {"text": "..."}}}, {"text": "結果: "}, {"text": body}]}}}
+    monkeypatch.setattr(B, "client", (lambda orig: lambda name, *a, **k: FakeRuntime() if name == "bedrock-runtime" else orig(name, *a, **k))(B.client))
+    draft45.configure("", "A")
+    with pytest.raises(RuntimeError, match="記録されていません"): draft45.converse("s", "p", 100)
+    assert draft45.check_model("apac.anthropic.claude-sonnet-4-5-20250929-v1:0", "A") == {"1": "除外", "2": "抄録へ"} and calls[-1] == ("apac.anthropic.claude-sonnet-4-5-20250929-v1:0", {"maxTokens": 4000, "temperature": 0})
+    assert draft45.check_model("new.model", "B") == {"1": "除外", "2": "抄録へ"} and calls[-1] == ("new.model", {"maxTokens": 16000})
+    with pytest.raises(draft45.Truncated): draft45.check_model("cut.model", "A")
+    # 4) ポータルの側: 候補を順に、実際に呼んで確かめ、最初に応答したものを記録する。統括委員会だけ
+    assert call("POST", "/admin/ai-model", {"candidates": ["x"]}, R1)[0] == 403 and call("GET", "/admin/ai-model")[1] == {}
+    assert call("POST", "/admin/ai-model", {})[1]["error"] == "候補がありません" and call("POST", "/admin/ai-model", {"candidates": ["bad id; rm"]})[1]["error"] == "候補がありません"
+    r = call("POST", "/admin/ai-model", {"candidates": ["jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "odd.model", "cut.model"]})[1]
+    assert r["model"] == "" and r["error"] == "候補のどれも、応答しませんでした" and [(t["model"], t["mode"]) for t in r["tried"]] == [("jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "A"), ("jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "B"), ("odd.model", "A"), ("cut.model", "A"), ("cut.model", "B")]
+    assert "The provided model identifier is invalid." in r["tried"][0]["error"] and call("GET", "/admin/ai-model")[1] == {}                     # 応答しないモデルは、記録しない
+    r = call("POST", "/admin/ai-model", {"candidates": ["jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "new.model", "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"]})[1]
+    assert (r["model"], r["mode"]) == ("new.model", "B") and len(r["tried"]) == 3                                                               # temperature を受け付けないモデルは、呼び出しの形 B で記録する
+    rec = call("GET", "/admin/ai-model")[1]; assert (rec["model"], rec["mode"], rec["checked"]) == ("new.model", "B", {"1": "除外", "2": "抄録へ"})
+    assert any(a["action"] == "AI のモデルの記録" and "new.model" in a["detail"] for a in call("GET", "/audit")[1])
+    # 5) 題名スクリーニングは、記録したモデルで呼ぶ(記録がないときは、失敗として表示される)
+    assert H.ai_module().model_id() == "new.model" and draft45._CFG["mode"] == "B"
+    H.put("CAND", "P1#44000001", {"cq": "P1", "pmid": "44000001", "title": "Goshajinkigan for neuropathy in a rat model", "source": "検索(PubMed)", "search_id": "", "ai_s1": {}})
+    calls.clear(); assert call("POST", "/admin/ai-screen", {})[0] == 200
+    st = call("GET", "/admin/ai-screen")[1]["P1"]; assert st["status"] == "完了" and calls and calls[-1] == ("new.model", {"maxTokens": 16000}), st
+    assert H.get("CAND", "P1#44000001")["ai_title"]["model"] == "new.model"
+    H.table().delete_item(Key={"pk": "AIMODEL", "sk": "current"}); draft45.configure("", "A")
+    H.put("CAND", "P1#44000002", {"cq": "P1", "pmid": "44000002", "title": "Goshajinkigan for neuropathy", "source": "検索(PubMed)", "search_id": "", "ai_s1": {}})
+    call("POST", "/admin/ai-screen", {}); st = call("GET", "/admin/ai-screen")[1]["P1"]; assert st["status"] == "失敗" and "AI のモデルが、ポータルに記録されていません" in st["error"]
+    # 6) Mac の側(setup_portal.sh): AWS の一覧の候補を順に確かめ、最初に応答したものを、ポータルに渡して記録する
+    class Tok:
+        def call(self, method, path, body=None): return call(method, path, body)[1]
+    lines = []; checked = []
+    def check(mid): checked.append(mid); return ("A", []) if mid.startswith("apac.") else (None, ["ValidationException: The provided model identifier is invalid."])
+    assert M.select(Tok(), FakeBedrock(), check, lines.append) == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0" and checked == ["jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"]
+    assert any("jp.anthropic.claude-sonnet-4-5-20250929-v1:0: 応答なし。ValidationException: The provided model identifier is invalid." in x for x in lines) and call("GET", "/admin/ai-model")[1]["model"] == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    with pytest.raises(SystemExit, match="AI のモデルを記録できません"): M.select(Tok(), FakeBedrock(), lambda mid: (None, ["AccessDeniedException: x"]), lines.append)
+    # 7) Mac の側で確かめられないとき(boto3 が古い など)は、一覧の取得と確認を、ポータルの側で行う
+    class OldBedrock:
+        def list_foundation_models(self, byProvider): return {"modelSummaries": []}
+    monkeypatch.setattr(B, "client", (lambda orig: lambda name, *a, **k: FakeBedrock() if name == "bedrock" else orig(name, *a, **k))(B.client))
+    H.table().delete_item(Key={"pk": "AIMODEL", "sk": "current"}); lines.clear()
+    assert M.select(Tok(), OldBedrock(), check, lines.append) == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"            # 一覧の呼び出しがない boto3(AttributeError)
+    assert "ポータルの側で、AWS の一覧の候補を順に確かめます" in lines[0] and any("jp.anthropic.claude-sonnet-4-5-20250929-v1:0(呼び出しの形 A): 応答なし" in x for x in lines) and "ポータルの側で、実際に呼んで確かめました" in lines[-1]
+    H.table().delete_item(Key={"pk": "AIMODEL", "sk": "current"})
+    assert M.select(Tok(), FakeBedrock(), lambda mid: (None, ["AttributeError: 'BedrockRuntime' object has no attribute 'converse'"]), lines.append) == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    assert call("GET", "/admin/ai-model")[1]["model"] == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    stack = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read(); assert '"bedrock:ListFoundationModels", "bedrock:ListInferenceProfiles"' in stack and "Duration.seconds(300)" in stack
+    setup = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert setup.index("ai_model.main(email)") < setup.index("search_step(email))]")   # 検索・題名スクリーニングの前に、モデルを確かめる
+    draft45.configure("", "A")
+
+
+def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
+    """2026-12-01 の実行後の状態(以前に取り込んだ式の文献が残り、新しい式の検索結果が重複になり、題名スクリーニングがモデルの ID の誤りで失敗)から、
+    setup_portal.sh の 2つの手順(AI のモデルの確認 → 文献の検索と AI の一次スクリーニング)を、実際の検索計画(search_plan.json)で実行し、やり直した後の状態を確かめる。"""
+    import pubmed, draft45, boto3 as B, json as J
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import ai_model as M, run_search as RS
+    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); new = next(x for x in sp["searches"] if x["id"] == "T1-M1"); old = next(x for x in sp["replaced"] if x["id"] == "T1-1")
+    meta = lambda i: {"pmid": i, "title": "Duloxetine for chemotherapy-induced peripheral neuropathy " + i, "authors": "A", "authors_all": "A", "journal": "J", "year": "2024", "doi": "", "abstract": "x"}
+    class Tok:
+        def call(self, m, p, b=None): return call(m, p, b)[1]
+    # 以前の状態を作る: (1) 以前の式の結果の取り込み(検索の記録 1件と文献 5件)  (2) 版「2026-11-30(…)」のやり直し(何も除かれなかった)  (3) 新しい式の検索(3件が重複、1件が新規)  (4) 題名スクリーニングの失敗
+    full_old = f'({old["query"]}) AND ("2021/07/01"[dp] : "2026/10/01"[dp])'
+    sid = call("POST", "/search/T1", {"database": "PubMed", "date": "2026-11-22", "searcher": "華井明子", "period": "2021/07/01〜2026/10/01", "query": full_old, "hits": 5})[1]["id"]
+    assert call("POST", "/screening/T1/candidates", {"source": "検索(PubMed)", "search_id": sid, "items": [meta(str(45000000 + i)) for i in range(1, 6)]})[1]["added"] == 5
+    H.put("SRMETA", "version", {"version": "2026-11-30(検索期間 2026/11/30 まで)", "at": "2026-12-01T00:00:00+09:00", "searches": 0, "removed": 0, "kept": 0})
+    ids = ["45000001", "45000002", "45000003", "45000010"]
+    monkeypatch.setattr(pubmed, "esearch", lambda term, retstart=0, retmax=0: {"count": len(ids), "ids": ids[retstart:retstart + retmax], "translation": "", "warnings": {}})
+    monkeypatch.setattr(pubmed, "fetch", lambda p_: {i: meta(i) for i in p_})
+    call("POST", "/search/T1/reference", {"plan": [new]}); res = call("POST", "/search/T1/run", {})[1]["results"][0]; assert (res["added"], res["duplicates"]) == (1, 3)
+    class FakeRuntime:
+        def converse(self, modelId, system, messages, inferenceConfig):
+            if not modelId.startswith("apac."): raise ValidationException("An error occurred (ValidationException) when calling the Converse operation: The provided model identifier is invalid.")
+            pm = re.findall(r"^(\d+) \| ", messages[0]["content"][0]["text"], re.M)
+            return {"stopReason": "end_turn", "output": {"message": {"content": [{"text": J.dumps({"results": [{"pmid": x, "decision": "抄録へ", "criterion": 0, "basis": ""} for x in pm]})}]}}}
+    class FakeBedrock:
+        def list_foundation_models(self, byProvider): return {"modelSummaries": [{"modelId": "anthropic.claude-sonnet-4-5-20250929-v1:0", "inferenceTypesSupported": ["INFERENCE_PROFILE"], "modelLifecycle": {"status": "ACTIVE"}}]}
+        def list_inference_profiles(self, typeEquals, nextToken=None):
+            return {"inferenceProfileSummaries": [{"inferenceProfileId": x + ".anthropic.claude-sonnet-4-5-20250929-v1:0", "status": "ACTIVE", "models": []} for x in ("global", "apac", "jp")]}
+    monkeypatch.setattr(B, "client", (lambda orig: lambda name, *a, **k: FakeRuntime() if name == "bedrock-runtime" else orig(name, *a, **k))(B.client))
+    draft45.configure("anthropic.claude-sonnet-4-5", "A")                                                                       # 以前の既定の ID(無効)
+    call("POST", "/admin/ai-screen", {}); st = call("GET", "/admin/ai-screen")[1]["T1"]; assert st["status"] == "失敗" and "The provided model identifier is invalid." in st["error"] and st["left"] == 6
+    d = call("GET", "/screening/T1")[1]; assert len(d["candidates"]) == 6 and len(call("GET", "/search/T1")[1]) == 2
+    # setup_portal.sh の手順 1: AI のモデルの確認(一覧の候補を順に、実際に呼ぶ。jp は応答せず、apac が応答する)
+    capsys.readouterr(); assert M.select(Tok(), FakeBedrock()) == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    out = capsys.readouterr().out; assert "jp.anthropic.claude-sonnet-4-5-20250929-v1:0: 応答なし。ValidationException" in out and "AI のモデル: apac.anthropic.claude-sonnet-4-5-20250929-v1:0(Mac とポータルの両方で、実際に呼んで確かめました)" in out
+    # 手順 2: 文献の検索と、AI の一次スクリーニング。版が変わったので、やり直す
+    assert RS.run_in_portal(Tok(), sleep=lambda s_: None) == []
+    out = capsys.readouterr().out
+    assert "SR の版 2026-11-30 第2回(検索期間 2026/11/30 まで): プログラムが登録した検索の記録 2件と、データベース検索の文献 6件を除きました(委員の判定または登録がある文献 0件と、委員が記録した検索 0件は残しました)" in out
+    assert "デュロキセチン: 検索 4件 → 登録 4件、重複 0件" in out and "AI の一次スクリーニング デュロキセチン: 採用候補 4件、判定なし 0件、題名から除外 0件" in out and "失敗" not in out
+    d = call("GET", "/screening/T1")[1]; assert sorted(x["pmid"] for x in d["candidates"]) == sorted(ids) and d["flow"]["duplicates"] == 0
+    srch = call("GET", "/search/T1")[1]; assert len(srch) == 1 and srch[0]["query"] == new["full_query"] and srch[0]["hits"] == 4 and srch[0]["searcher"] == "プログラム(検索計画の式と期間)"
+    assert all(H.get("CAND", f"T1#{i}")["ai_title"]["model"] == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0" for i in ids) and call("GET", "/admin/ai-screen")[1]["T1"]["status"] == "完了"
+    assert call("GET", "/admin/redo-sr")[1]["version"] == sp["sr_version"] and RS.run_in_portal(Tok(), sleep=lambda s_: None) == []     # もう一度実行しても、除かない・検索し直さない
+    assert "やり直し済み(除くものはありません)" in capsys.readouterr().out and len(call("GET", "/screening/T1")[1]["candidates"]) == 4
+    draft45.configure("", "A")
+

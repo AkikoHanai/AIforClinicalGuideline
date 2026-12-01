@@ -64,13 +64,13 @@ class PortalStack(Stack):
                                                               callback_urls=[site + "/", local + "/"], logout_urls=[site + "/", local + "/"]),
                                  prevent_user_existence_errors=True, id_token_validity=Duration.hours(8), access_token_validity=Duration.hours(8), refresh_token_validity=Duration.days(7))
 
-        fn = lam.Function(self, "Api", runtime=lam.Runtime.PYTHON_3_12, handler="handler.handler", code=lam.Code.from_asset(API_DIR), timeout=Duration.seconds(120), memory_size=1024,
+        fn = lam.Function(self, "Api", runtime=lam.Runtime.PYTHON_3_12, handler="handler.handler", code=lam.Code.from_asset(API_DIR), timeout=Duration.seconds(300), memory_size=1024,
                           environment={"TABLE_NAME": table.table_name, "USER_POOL_ID": pool.user_pool_id, "PAPERS_BUCKET": papers.bucket_name,
-                                       "BEDROCK_MODEL_ID": os.environ.get("BEDROCK_MODEL_ID", "anthropic.claude-sonnet-4-5")},
+                                       "BEDROCK_MODEL_ID": os.environ.get("BEDROCK_MODEL_ID", "")},   # 空のときは、setup_portal.sh が確かめてポータルに記録したモデルを使う
                           log_retention=logs.RetentionDays.ONE_YEAR)
         table.grant_read_write_data(fn)
         papers.grant_read_write(fn)
-        fn.add_to_role_policy(iam.PolicyStatement(actions=["bedrock:InvokeModel", "bedrock:Converse"], resources=["*"]))
+        fn.add_to_role_policy(iam.PolicyStatement(actions=["bedrock:InvokeModel", "bedrock:Converse", "bedrock:ListFoundationModels", "bedrock:ListInferenceProfiles"], resources=["*"]))   # 一覧の 2つは、呼べるモデルの ID を、AWS の一覧から取るため
         fn.add_to_role_policy(iam.PolicyStatement(actions=["lambda:InvokeFunction"], resources=[f"arn:aws:lambda:{self.region}:{self.account}:function:*"]))
         fn.add_to_role_policy(iam.PolicyStatement(actions=["cognito-idp:AdminCreateUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminListGroupsForUser", "cognito-idp:AdminGetUser"],
                                                   resources=[pool.user_pool_arn]))

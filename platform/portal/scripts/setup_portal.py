@@ -48,16 +48,17 @@ def search_step(email):
 
 
 def main(email=None):
-    import admin_user, upload_docs, import_soron2023, import_search_reference
+    import admin_user, upload_docs, import_soron2023, import_search_reference, ai_model
     steps = [("企画書の項目と担当", lambda: admin_user.seed(email)), ("手順書", lambda: upload_docs.main(email)), ("2023年版の総論", lambda: import_soron2023.main(email)),
              ("2023年版の CQ の記述", lambda: admin_user.gl2023(os.path.join(ROOT, "data", "gl2023", "etd_2023.json"), email)),
              ("検索の参考資料", lambda: import_search_reference.main(email)), ("アウトカム CIPN", lambda: admin_user.outcomes(email)),
+             ("AI のモデルの確認(AWS の一覧にあるモデルを、実際に呼んで確かめ、ポータルに記録する)", lambda: ai_model.main(email)),
              ("文献の検索と、AI の一次スクリーニング(題名・抄録の規則)", lambda: search_step(email))]
     failed = []
     for name, fn in steps:
         print(f"\n===== {name} =====")
         try: fn()
-        except SystemExit as e: failed.append((name, str(e)[:200])); print("[NG]", name, e)
+        except SystemExit as e: failed.append((name, str(e)[:400])); print("[NG]", name, e)
         except Exception as e: failed.append((name, f"{type(e).__name__}: {e}")); traceback.print_exc(); print("[NG]", name, e)
     print("\n===== ポータルに登録された内容 =====")
     tok = admin_user.token(email); res = verify(tok)

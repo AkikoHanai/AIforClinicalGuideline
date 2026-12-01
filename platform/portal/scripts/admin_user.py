@@ -259,7 +259,8 @@ class Session:
         body = json.dumps(data, ensure_ascii=False) if data is not None else None
         if self.fn:
             ev = {"rawPath": path, "requestContext": {"http": {"method": method}, "authorizer": {"jwt": {"claims": self.claims}}}, "body": body}
-            r = boto3.client("lambda", region_name="ap-northeast-1").invoke(FunctionName=self.fn, Payload=json.dumps(ev).encode())
+            from botocore.config import Config   # 関数の実行時間の上限(300秒)まで待つ。待ち時間切れで同じ呼び出しを繰り返さない(SR のやり直しなど、時間がかかる処理のため)
+            r = boto3.client("lambda", region_name="ap-northeast-1", config=Config(read_timeout=310, connect_timeout=10, retries={"max_attempts": 1})).invoke(FunctionName=self.fn, Payload=json.dumps(ev).encode())
             out = json.loads(r["Payload"].read().decode() or "{}")
             if "FunctionError" in r: raise RuntimeError(f"API の実行に失敗: {out}")
             res = json.loads(out.get("body") or "{}")

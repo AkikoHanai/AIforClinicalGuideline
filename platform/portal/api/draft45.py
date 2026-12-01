@@ -4,7 +4,37 @@
 import json, os, re
 import boto3
 
-MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "anthropic.claude-sonnet-4-5")
+MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "")   # 環境変数での指定(省略可)。通常は、setup_portal.sh が、利用できるモデルを実際に呼んで確かめ、ポータルに記録したものを使う(configure)
+_CFG = {"model": MODEL_ID, "mode": "A"}
+MODES = ("A", "B")   # A: temperature 0 を指定する。B: temperature を指定せず、応答の長さの上限を 4倍にする(temperature の指定を受け付けないモデル用。応答の前に推論を出力するため、上限に余裕を持たせる)
+
+
+class Truncated(RuntimeError): pass
+
+
+def configure(model, mode="A"):
+    """AI の下書きに使うモデル(Bedrock のモデル ID または推論プロファイル ID)と、呼び出しの形を設定する。"""
+    _CFG["model"] = str(model or ""); _CFG["mode"] = mode if mode in MODES else "A"
+
+
+def model_id(): return _CFG["model"]
+
+
+def converse(system, prompt, max_tokens, model_id=None, mode=None, region=None):
+    """Bedrock の Converse API を 1回呼び、応答の本文(文字列)を返す。応答が上限の長さで途切れたときは、エラーにする(途中までの応答を、結果として扱わない)。"""
+    from botocore.config import Config
+    mid = model_id or _CFG["model"]; mode = mode or _CFG["mode"]
+    if not mid: raise RuntimeError("AI のモデルが、ポータルに記録されていません(setup_portal.sh が、利用できるモデルを確かめて記録します)")
+    cfg = {"maxTokens": max_tokens, "temperature": 0} if mode == "A" else {"maxTokens": max_tokens * 4}
+    client = boto3.client("bedrock-runtime", **({"region_name": region} if region else {}), config=Config(read_timeout=120, connect_timeout=10, retries={"max_attempts": 3, "mode": "adaptive"}))
+    resp = client.converse(modelId=mid, system=[{"text": system}], messages=[{"role": "user", "content": [{"text": prompt}]}], inferenceConfig=cfg)
+    if resp.get("stopReason") == "max_tokens": raise Truncated("AI の応答が、長さの上限で途切れました")
+    return "".join(b.get("text", "") for b in resp["output"]["message"]["content"] if isinstance(b, dict))
+
+
+def _json(text):
+    m = re.search(r"\{.*\}", text, re.S)
+    return json.loads(m.group(0) if m else text)
 ITEM_KEYS = ["randomization", "concealment", "blinding_participants", "blinding_assessors", "itt", "incomplete_outcome", "selective_reporting", "early_stopping", "other_bias", "bias_summary",
              "ind_population", "ind_intervention", "ind_comparator", "ind_outcome", "ind_summary"]
 ITEM_JA = dict(zip(ITEM_KEYS, ["ランダム化", "コンシールメント", "盲検化(参加者・医療提供者)", "盲検化(アウトカム評価者)", "ITT", "アウトカム不完全報告", "選択的アウトカム報告", "早期試験中止", "その他のバイアス", "バイアスリスク まとめ",
@@ -62,13 +92,7 @@ def draft(cq_title, population, intervention, outcome, paras, model_id=None):
     body = "\n".join(f"[{p['id']}] ({p['section']}, p.{p['page']}) {p['text']}" for p in paras)
     prompt = PROMPT.format(cq_title=cq_title, population=population or "がん薬物療法に伴う末梢神経障害のあるがん患者、またはそのリスクのあるがん患者", intervention=intervention, outcome=outcome,
                            chemo_classes="/".join(CHEMO_CLASSES), item_fields=item_fields, paras=body)
-    client = boto3.client("bedrock-runtime")
-    resp = client.converse(modelId=model_id or MODEL_ID, system=[{"text": SYSTEM}], messages=[{"role": "user", "content": [{"text": prompt}]}],
-                           inferenceConfig={"maxTokens": 4000, "temperature": 0})
-    text = resp["output"]["message"]["content"][0]["text"]
-    m = re.search(r"\{.*\}", text, re.S)
-    out = json.loads(m.group(0) if m else text)
-    return normalize(out, paras)
+    return normalize(_json(converse(SYSTEM, prompt, 4000, model_id)), paras)
 
 
 def normalize(out, paras):
@@ -124,11 +148,7 @@ def draft_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None):
     g = gl2023 or {}
     gl = (f"推奨文: {g.get('rec', '')} / 推奨の強さ {g.get('strength', '')} / 確実性 {g.get('certainty', '')}\n" + "\n".join(f"[{p['id']}] {p['text']}" for p in g.get("paragraphs", []))) if g else "(未取り込み)"
     prompt = ETD_PROMPT.format(cq_title=cq["title"], P=cq["pico"].get("P", ""), I=cq["pico"].get("I", ""), C=cq["pico"].get("C", ""), O=cq["pico"].get("O", ""), sr8=sr8, f45=f45, gl=gl)
-    client = boto3.client("bedrock-runtime")
-    resp = client.converse(modelId=model_id or MODEL_ID, system=[{"text": ETD_SYSTEM}], messages=[{"role": "user", "content": [{"text": prompt}]}], inferenceConfig={"maxTokens": 6000, "temperature": 0})
-    text = resp["output"]["message"]["content"][0]["text"]
-    m = re.search(r"\{.*\}", text, re.S)
-    out = json.loads(m.group(0) if m else text)
+    out = _json(converse(ETD_SYSTEM, prompt, 6000, model_id))
     valid = {f"SR8-{r['outcome']}" for r in sr8_rows} | {f"F45-{f['pmid']}-{f['outcome']}" for f in finals} | {p["id"] for p in g.get("paragraphs", [])}
     cons = {}
     for k in ("benefit_harm", "certainty", "values", "cost"):
@@ -169,10 +189,7 @@ def draft_sr8(cq, outcome, finals, papers, cert, model_id=None):
                       f" / 対照群 {(f.get('counts') or {}).get('ctrl_num')}/{(f.get('counts') or {}).get('ctrl_den')} 介入群 {(f.get('counts') or {}).get('int_num')}/{(f.get('counts') or {}).get('int_den')}"
                       f" / 効果 {(f.get('effect') or {}).get('measure')} {(f.get('effect') or {}).get('value')} [{(f.get('effect') or {}).get('ci_low')}, {(f.get('effect') or {}).get('ci_high')}] / 測定尺度 {f.get('instrument', '')}")
     prompt = SR8_PROMPT.format(cq_title=cq["title"], outcome=outcome, cert=" / ".join(cert), f45="\n".join(line(f) for f in finals))
-    client = boto3.client("bedrock-runtime")
-    resp = client.converse(modelId=model_id or MODEL_ID, system=[{"text": SR8_SYSTEM}], messages=[{"role": "user", "content": [{"text": prompt}]}], inferenceConfig={"maxTokens": 3000, "temperature": 0})
-    text = resp["output"]["message"]["content"][0]["text"]; m = re.search(r"\{.*\}", text, re.S)
-    return normalize_sr8(json.loads(m.group(0) if m else text), cert)
+    return normalize_sr8(_json(converse(SR8_SYSTEM, prompt, 3000, model_id)), cert)
 
 
 def normalize_sr8(out, cert):
@@ -209,13 +226,23 @@ TITLE_PROMPT = """対象の CQ・FRQ の介入: {cq_title}(がん薬物療法に
 次の形式の JSON だけを返す: {{"results": [{{"pmid": "...", "decision": "除外" または "抄録へ", "criterion": 0〜{n}, "basis": "..."}}]}}"""
 
 
-def screen_titles(cq_title, rule, items, model_id=None):
+def screen_titles(cq_title, rule, items, model_id=None, mode=None, region=None):
     """items: [{{"pmid", "title", "terms"}}] → {{pmid: {{"decision", "criterion", "basis"}}}}。検めは title_filter.check_title_result で行う。"""
     lines = "\n".join(f"{it['pmid']} | {it['title']} | 採用する語: {', '.join(it['terms']['採用する語']) or 'なし'} / 除外する語: {', '.join(it['terms']['除外する語']) or 'なし'}" for it in items)
     prompt = TITLE_PROMPT.format(cq_title=cq_title, inc=", ".join(rule["採用する語"]), inc_rule=rule["採用基準"], exc=", ".join(rule["除外する語"]),
                                  exc_rules="\n".join(f"{i + 1}. {t}" for i, t in enumerate(rule["除外基準"])), policy=rule["選別規則"], items=lines, n=len(rule["除外基準"]))
-    client = boto3.client("bedrock-runtime")
-    resp = client.converse(modelId=model_id or MODEL_ID, system=[{"text": TITLE_SYSTEM}], messages=[{"role": "user", "content": [{"text": prompt}]}], inferenceConfig={"maxTokens": 4000, "temperature": 0})
-    text = resp["output"]["message"]["content"][0]["text"]; m = re.search(r"\{.*\}", text, re.S)
-    out = json.loads(m.group(0) if m else text)
+    out = _json(converse(TITLE_SYSTEM, prompt, 4000, model_id, mode, region))
     return {str(r.get("pmid")): r for r in out.get("results", []) if isinstance(r, dict)}
+
+
+CHECK_TITLES = [{"pmid": "1", "title": "Check item A: effect of an agent on neuropathy in a rat model"},
+                {"pmid": "2", "title": "Check item B: an agent for chemotherapy-induced peripheral neuropathy in patients with cancer: a randomized controlled trial"}]   # モデルの確認用の題名(文献ではない。記録しない)
+
+
+def check_model(model, mode, region=None):
+    """モデルを実際に 1回呼び、題名スクリーニングの形式の応答(確認用の題名 2件の判定)が返ることを確かめる。返らないときは、例外。"""
+    import title_filter
+    out = screen_titles("確認", title_filter.TITLE, [{**t, "terms": title_filter.title_terms(t["title"])} for t in CHECK_TITLES], model_id=model, mode=mode, region=region)
+    got = {k: (out.get(k) or {}).get("decision") for k in ("1", "2")}
+    if not all(v in ("除外", "抄録へ") for v in got.values()): raise ValueError(f"応答が、指定の形式でない: {got}")
+    return got

@@ -59,7 +59,9 @@ cd platform/portal/infra && cdk deploy --require-approval never --outputs-file .
 python3 platform/portal/scripts/admin_user.py <メールアドレス> 華井明子      # 統括委員長の利用者と招待メール
 python3 platform/portal/scripts/admin_user.py --seed <メールアドレス>       # 企画書の CQ・総論を入れる
 ```
-Bedrock のモデルは環境変数 `BEDROCK_MODEL_ID`(省略時 `anthropic.claude-sonnet-4-5`)で指定し、`cdk deploy` の前に設定する。
+AI の下書き(題名スクリーニング、SR-5、SR-8、EtD)に使う Bedrock のモデルは、ID を推測で書かない。`setup_portal.sh`(`scripts/ai_model.py`)が、(1) このアカウントの ap-northeast-1 で呼べる Claude のモデルの ID を、AWS の一覧(推論プロファイルと、オンデマンドで呼べる基盤モデル)から取り、(2) 系統(Sonnet、Opus、Haiku)、処理される範囲(日本国内、アジア太平洋、全世界)、新しい版の順に並べ(`api/ai_models.py`。資料を委員に限って秘匿する方針に合わせ、同じ系統では、日本国内で処理されるものを先にする)、(3) 順に、実際に 1回呼んで確かめ(題名スクリーニングと同じ呼び出し。確認用の題名 2件)、(4) 最初に応答したモデルを、ポータルの側(Lambda)でも同じ呼び出しで確かめてから、記録する(`POST /admin/ai-model`。記録は `GET /admin/ai-model`、作成経過の記録の「AI のモデルの記録」)。Mac の側で一覧の取得または呼び出しができないとき(boto3 が古い など)は、(1)〜(3) を、ポータルの側で行う。
+呼び出しの形は 2つ: A(temperature 0 を指定)、B(temperature を指定せず、応答の長さの上限を 4倍にする。temperature の指定を受け付けないモデル用)。A で呼び出しの形の誤り(ValidationException)になるモデルは、B で確かめる。応答が長さの上限で途切れたときは、エラーにする(途中までの応答を、結果として扱わない)。
+2026-12-01 の実行では、既定の ID(`anthropic.claude-sonnet-4-5`)が、この接続先(bedrock-runtime の Converse)では無効で、題名スクリーニングが全項目で失敗した。既定の ID を除き、上の方法に変えた。環境変数 `BEDROCK_MODEL_ID` は、記録がないときだけ使う(通常は設定しない)。
 2023年版の記述(CQ)は、`run_jascc.sh first` が作る `etd_2023.json` を `scripts/admin_user.py --gl2023 <json> <メールアドレス>` で取り込む。2023年版の総論は `scripts/import_soron2023.py <メールアドレス>` で取り込む(`platform/data/gl2023/units.json` の段落と、`platform/soron/out` の依頼書(Word)。新設の K・N は依頼書だけを置く)。
 
 ## 試験
@@ -191,7 +193,11 @@ python3 platform/portal/scripts/check_pubmed.py        # PubMed からの題名�
 
 検索式は、共通(前回Scope の ASCO の式の P節・C節)+介入成分名(統括委員長の指示 2026-11-30)。介入成分名は、MeSH の見出し語(見出し語がない牛車腎気丸とミロガバリンは、成分名)。検索期間は 2026年11月30日まで(2026-11-30 に、10月1日から延ばした)。検索ごとの式・期間は `platform/data/search_plan.json`(`scripts/build_search_plan.py` が作る)。
 18 検索を実行する(併用療法は、Combination を必須、CIPN に対するもの、がんの併用化学療法を除外する式)。2026-11-29 までの式は、`search_plan.json` の `replaced` に、記録として残す。
-SR のやり直し(統括委員長の指示 2026-11-30: 11月30日付で再SR): `search_plan.json` の `sr_version`(現在 2026-11-30)が、ポータルに記録された版と違うとき、`setup_portal.sh` が、以前の検索の記録と、その検索で登録した文献を除いてから、検索し直す(`POST /admin/redo-sr`。版ごとに 1回)。委員の判定がある文献、「論文」に登録済みの文献、委員が追加した文献、委員が記録した検索は、除かない。検索日には、実行した日が記録される。
+SR のやり直し(統括委員長の指示 2026-11-30: 11月30日付で再SR): `search_plan.json` の `sr_version`(現在「2026-11-30 第2回」)が、ポータルに記録された版と違うとき、`setup_portal.sh` が、プログラムが登録した検索の記録と、データベース検索の文献を除いてから、検索し直す(`POST /admin/redo-sr`。版ごとに 1回)。
+- プログラムが登録した検索の記録: ポータルが実行した検索(`plan_id` がある)、検索計画の式(現在の 18式と、`replaced` の以前の 21式)と同じ式の記録(式に検索期間の条件が続く形)、取り込みのスクリプト(`run_search.py --import`)が付けた備考(「式の出典: …開始日の根拠: …検索日時 …」)がある記録。後の 2つは、以前、保存した結果を取り込んだもの。`setup_portal.sh` は、除いた件数と、残した「委員が記録した検索」の件数を表示する。
+- 除く文献: 出典がデータベース検索(「検索(PubMed)」「更新検索」)の文献のうち、委員が記録した検索に付いていないもの。
+- 除かないもの: 委員の判定がある文献、「論文」に登録済みの文献、委員が追加した文献(ハンドサーチなど)、委員が記録した検索と、その検索に付けた文献。検索日には、実行した日が記録される。
+- 第2回とした理由: 2026-12-01 の実行(版「2026-11-30」)では、以前に取り込んだ検索の記録に `plan_id` がなく、除く対象にならなかった(除いた件数 0)。そのため、新しい式の検索結果の多くが「重複」になり、以前の式の文献が残った。除く対象の条件を上のとおりに直し、版を変えて、もう一度やり直す。
 
 ```
 python3 platform/portal/scripts/run_search.py                    # 全検索の件数(AWS は不要)
