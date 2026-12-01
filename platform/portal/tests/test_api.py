@@ -1427,6 +1427,17 @@ def test_redo_sr_removes_earlier_imported_searches(env, monkeypatch):
     monkeypatch.setattr(pubmed, "fetch", lambda p_: {i: meta(i) for i in p_})
     call("POST", "/search/T1/reference", {"plan": new}); res = call("POST", "/search/T1/run", {})[1]["results"][0]
     assert (res["hits"], res["added"], res["duplicates"]) == (3, 2, 1)
+    # 検索と文献の登録の確認(記録された件数): 検索の件数 = 登録 + 重複。以前の検索から残した文献は、委員の判定がある 1件。委員が記録した検索の文献 1件、委員が追加した文献 1件
+    assert call("GET", "/admin/sr-status", who=W)[0] == 403
+    v = call("GET", "/admin/sr-status")[1]["T1"]
+    assert (v["plan"], v["searched"], v["hits"], v["added"], v["duplicates"], v["db"], v["kept"], v["db_other_search"], v["non_db"], v["kept_without_record"], v["consistent"]) == (1, 1, 3, 2, 1, 4, 1, 1, 1, [], True), v
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import setup_portal as SP
+    class Tok:
+        def call(self, m, p, b=None): return call(m, p, b)[1]
+    line = next(m for o, m in SP.verify(Tok()) if m.startswith("検索と文献の登録")); assert "検索の件数の合計 3 = 登録 2 + 重複 1。全項目で一致" in line, line
+    H.put("CAND", "T1#43000099", {"cq": "T1", "pmid": "43000099", "title": "left over", "source": "検索(PubMed)", "search_id": "gone", "ai_s1": {}})   # 委員の判定も登録もないのに残っている文献(あってはならない)は、確認の対象として表示する
+    v = call("GET", "/admin/sr-status")[1]["T1"]; assert v["kept"] == 2 and v["kept_without_record"] == ["43000099"] and v["consistent"] is False
+    ok, line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("検索と文献の登録")); assert ok is False and "件数が合わない項目: デュロキセチン" in line
     # 検索計画の以前の式(replaced)は、全て、式+検索期間の形で、以前の取り込みの記録と一致する
     sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); assert len(sp["replaced"]) == 21 and all(x["query"] for x in sp["replaced"])
 
@@ -1565,5 +1576,10 @@ def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
     assert all(H.get("CAND", f"T1#{i}")["ai_title"]["model"] == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0" for i in ids) and call("GET", "/admin/ai-screen")[1]["T1"]["status"] == "完了"
     assert call("GET", "/admin/redo-sr")[1]["version"] == sp["sr_version"] and RS.run_in_portal(Tok(), sleep=lambda s_: None) == []     # もう一度実行しても、除かない・検索し直さない
     assert "やり直し済み(除くものはありません)" in capsys.readouterr().out and len(call("GET", "/screening/T1")[1]["candidates"]) == 4
+    # 最後の確認の表示(setup_portal.sh): 項目ごとの記録された件数と、検索の件数 = 登録 + 重複
+    import setup_portal as SP
+    ok, line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("検索と文献の登録")); out = capsys.readouterr().out
+    assert ok is True and "検索の件数の合計 4 = 登録 4 + 重複 0。全項目で一致。題名スクリーニングの残り 0件" in line, line
+    assert "デュロキセチン: 検索 1件(検索計画 1件。件数の合計 4)→ 登録 4件、重複 0件。スクリーニングの対象: データベース検索 4件(うち、以前の検索から残した文献 0件、委員が記録した検索の文献 0件)、委員が追加した文献 0件。AI: 採用候補 4、判定なし 0、題名から除外 0、題名スクリーニングの残り 0" in out
     draft45.configure("", "A")
 

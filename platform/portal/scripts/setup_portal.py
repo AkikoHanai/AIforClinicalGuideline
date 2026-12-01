@@ -37,6 +37,16 @@ def verify(tok):
     diff = [it["名称"] for it, kind in want if (have.get(it["id"], {}).get("title"), list(have.get(it["id"], {}).get("assignees") or []), have.get(it["id"], {}).get("kind")) != (it["名称"], it["担当"], kind)]
     diff += [f"総論{k}" for k, v in P["総論"].items() if (lambda s: (s.get("title"), s.get("author")))(next((x for x in plan if x.get("key") == k), {})) != (v.rpartition(":")[0], v.rpartition(":")[2])]
     out.append((not diff and len(have) == len(want), f"企画書の項目と担当: CQ {len(P['SR項目'])}件・FRQ {len(P['FRQ項目'])}件、総論 {len(P['総論'])}件" + ("。企画書と同じ" if not diff else f"。企画書と違う: {', '.join(diff)}")))
+    # 検索と文献の登録(記録された件数): 検索計画の全ての検索に記録があり、検索の件数 = 登録 + 重複 で、題名スクリーニングの残りがないこと
+    sr = tok.call("GET", "/admin/sr-status"); sr = sr if isinstance(sr, dict) and "error" not in sr else {}
+    for v in sr.values():
+        print(f"  {v['title']}: 検索 {v['searched']}件(検索計画 {v['plan']}件。件数の合計 {v['hits']})→ 登録 {v['added']}件、重複 {v['duplicates']}件" + (f"、PMID でない行 {v['invalid']}件" if v.get("invalid") else "")
+              + f"。スクリーニングの対象: データベース検索 {v['db']}件(うち、以前の検索から残した文献 {v['kept']}件、委員が記録した検索の文献 {v['db_other_search']}件)、委員が追加した文献 {v['non_db']}件"
+              + f"。AI: 採用候補 {v['ai']['採用候補']}、判定なし {v['ai']['判定なし']}、題名から除外 {v['ai']['除外']}、題名スクリーニングの残り {v['title_left']}"
+              + (f"。【確認】委員の判定も登録もないのに残っている文献: PMID {', '.join(v['kept_without_record'])}" if v.get("kept_without_record") else ""))
+    ng = [v["title"] for v in sr.values() if not v.get("consistent")]; left = sum(v.get("title_left", 0) for v in sr.values())
+    out.append((bool(sr) and not ng and not left, f"検索と文献の登録: {len(sr)}項目。検索の件数の合計 {sum(v['hits'] for v in sr.values())} = 登録 {sum(v['added'] for v in sr.values())} + 重複 {sum(v['duplicates'] for v in sr.values())}"
+                + (f"。件数が合わない項目: {', '.join(ng)}" if ng else "。全項目で一致") + (f"。題名スクリーニングの残り {left}件" if left else "。題名スクリーニングの残り 0件")))
     return out
 
 

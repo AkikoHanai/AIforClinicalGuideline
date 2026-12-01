@@ -394,6 +394,8 @@ def route(method, parts, body, user):
     if head == "admin" and parts[1:2] == ["ai-model"]:
         # POST /admin/ai-model {"candidates": [モデル ID]} または {"discover": true}(候補を、ポータルの側で AWS の一覧から作る)  候補を順に、実際に呼んで確かめ、最初に応答したものを、AI の下書きに使うモデルとして記録する  GET: 記録
         require(user, ROLE_ADMIN); return resp(200, ai_model_select(user, body.get("candidates"), bool(body.get("discover"))) if method == "POST" else (get("AIMODEL", "current") or {}))
+    if head == "admin" and parts[1:2] == ["sr-status"] and method == "GET":
+        require(user, ROLE_ADMIN); return resp(200, sr_status())   # 検索と文献の登録の確認(記録された件数)
     if head == "admin" and parts[1:2] == ["ai-screen"]:
         require(user, ROLE_ADMIN); return resp(200, ai_screen_all(user) if method == "POST" else ai_screen_status())
     if head == "phase":
@@ -1618,6 +1620,26 @@ def redo_sr(user, version, old_queries=None):
         audit(user, "SR のやり直し", cqid, f"{version} 版。プログラムが登録した検索の記録 {len(srch)}件と、データベース検索の文献 {len(drop)}件を除いた。委員の判定または登録がある文献 {len(keep)}件は残した")
     put("SRMETA", "version", {"version": version, "at": now(), "by": user.get("name") or user.get("email", ""), **tot})
     return {"version": version, "reset": True, **tot, "items": out}
+
+
+def sr_status():
+    """検索と文献の登録の確認(記録された件数だけ)。項目ごとに、検索計画の検索の記録、検索の件数、登録・重複の件数、以前の検索から残した文献、委員が追加した文献、AI の一次スクリーニングの件数。
+    consistent: 検索計画の全ての検索に記録があり、検索の件数の合計 = 登録 + 重複(+ PMID でない行)で、以前の検索から残した文献が、全て、委員の判定または登録がある文献であること。"""
+    out = {}
+    for c in in_plan_order(query("CQ")):
+        cqid = c["id"]; plan = [s_ for s_ in ((get("SEARCHREF", cqid) or {}).get("plan") or []) if s_.get("confirmed") and not s_.get("proposal")]
+        allsr = query("SEARCH", f"{cqid}#"); cur = [r for r in allsr if r.get("plan_id") in {s_["id"] for s_ in plan}]; cur_ids = {r["id"] for r in cur}; other_sr = [r for r in allsr if r["id"] not in cur_ids]
+        imps = [b for b in query("SCRIMP", f"{cqid}#") if b.get("search_id") in cur_ids]
+        added = sum(len(b.get("added") or []) for b in imps); dup = sum(len(b.get("duplicates") or []) for b in imps); bad = sum(int(b.get("invalid") or 0) for b in imps); hits = sum(int(r.get("hits") or 0) for r in cur)
+        cands = query("CAND", f"{cqid}#"); db = [cd for cd in cands if cd.get("source") in DB_SOURCES]; sr_ids = {r["id"] for r in allsr}
+        judged = {r["pmid"] for r in query("SCR", f"{cqid}#")} | {p["pmid"] for p in query("PAPER", f"{cqid}#")}
+        kept = [cd for cd in db if cd.get("search_id") not in sr_ids]; kept_bare = [cd["pmid"] for cd in kept if cd["pmid"] not in judged and not cd.get("final")]
+        ai = {k: sum(1 for cd in db if (cd.get("ai_s1") or {}).get("decision") == k) for k in ("採用候補", "判定なし", "除外")}; st = get("AISCR", cqid) or {}
+        out[cqid] = {"title": c["title"], "plan": len(plan), "searched": len({r.get("plan_id") for r in cur}), "hits": hits, "added": added, "duplicates": dup, "invalid": bad,
+                     "db": len(db), "db_current": sum(1 for cd in db if cd.get("search_id") in cur_ids), "db_other_search": sum(1 for cd in db if cd.get("search_id") in sr_ids - cur_ids), "other_searches": len(other_sr),
+                     "kept": len(kept), "kept_without_record": sorted(kept_bare)[:20], "non_db": len(cands) - len(db), "ai": ai, "title_left": len(title_todo(cqid)), "title_status": st.get("status", ""),
+                     "consistent": len({r.get("plan_id") for r in cur}) == len(plan) and hits == added + dup + bad and not kept_bare}
+    return out
 
 
 def ai_screen_status():
