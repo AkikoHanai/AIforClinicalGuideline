@@ -3,6 +3,8 @@
 #   cd ~/AIforClinicalGuideline && git pull && ./deploy_portal.sh
 set -euo pipefail
 export JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1   # Node のバージョンの警告(動作には影響しない)を表示しない
-cd "$(dirname "$0")/platform/portal/infra"
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+source "$ROOT/platform/portal/scripts/venv.sh" "$ROOT" aws_cdk boto3   # リポジトリの .venv を使う(行頭に (.venv) が付いていなくてもよい)
+cd "$ROOT/platform/portal/infra"
 aws sts get-caller-identity >/dev/null 2>&1 || { echo "AWS にログインします…"; aws sso login; }
 cdk deploy --require-approval never --outputs-file ../out/outputs.json

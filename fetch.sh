@@ -10,6 +10,7 @@
 # ポータルのメールアドレスの指定は不要(統括委員会の利用者を自動で使う。プールにいないメールアドレスを指定したときは、利用者の一覧を表示する)。AWS にログインしていなければ、ログインを求める。
 set -euo pipefail
 cd "$(dirname "$0")"
+if [ "${1:-}" = "--tree" ]; then source platform/portal/scripts/venv.sh "$PWD"; else source platform/portal/scripts/venv.sh "$PWD" boto3; fi   # リポジトリの .venv を使う(行頭に (.venv) が付いていなくてもよい)
 if [ "${1:-}" != "--tree" ] && ! aws sts get-caller-identity >/dev/null 2>&1; then
   echo "AWS にログインします…"; aws sso login
 fi

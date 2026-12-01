@@ -3,5 +3,6 @@
 #   cd ~/AIforClinicalGuideline && git pull origin claude/sleepy-turing-a740xe && ./setup_portal.sh
 set -euo pipefail
 cd "$(dirname "$0")"
+source platform/portal/scripts/venv.sh "$PWD" boto3   # リポジトリの .venv を使う(行頭に (.venv) が付いていなくてもよい)
 aws sts get-caller-identity >/dev/null 2>&1 || { echo "AWS にログインします…"; aws sso login; }
 exec python3 platform/portal/scripts/setup_portal.py "$@"

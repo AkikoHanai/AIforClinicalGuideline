@@ -49,6 +49,7 @@ Lambda(Python 3.12、`api/`。pypdf 同梱。Bedrock で下書き)+ API Gateway 
 テーブル・利用者プール・論文バケットはスタックを消しても残る。
 
 ## 展開(Mac)
+`deploy_portal.sh`、`setup_portal.sh`、`fetch.sh` は、リポジトリの `.venv` を自分で使う(`scripts/venv.sh`。ターミナルを開き直して、行頭に `(.venv)` が付いていなくてもよい)。必要な部品(boto3、aws-cdk-lib)がないときは、入れるためのコマンドを表示して止まる。`.venv` は、最初に 1回、次の 2行目・3行目で作る。
 ```bash
 cd ~/AIforClinicalGuideline && git checkout claude/sleepy-turing-a740xe && git pull
 python3 -m venv .venv && source .venv/bin/activate
