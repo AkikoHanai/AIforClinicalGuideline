@@ -353,7 +353,8 @@ def handler(event, context=None):
             body = json.loads(event["body"])
         except Exception:
             return resp(400, {"error": "JSONではありません"})
-    if qs and isinstance(body, dict): body["_query"] = qs
+    if not isinstance(body, dict): return resp(400, {"error": "入力の形式が違います"})   # 本文は、JSON のオブジェクトに限る(配列・数・文字列は受け付けない)
+    if qs: body["_query"] = qs
     try:
         user = caller(event)
         if not user["email"]:
@@ -363,6 +364,10 @@ def handler(event, context=None):
         return resp(403, {"error": str(e)})
     except KeyError as e:
         return resp(400, {"error": f"項目がありません: {e}"})
+    except Exception:   # 想定していない誤り。経路と例外は、関数のログ(CloudWatch)に残す。画面には、内部の情報を返さない
+        import traceback
+        print("UNHANDLED", method, path, traceback.format_exc())
+        return resp(500, {"error": "処理できませんでした。入力した内容を確認してください。続くときは、行った操作を、統括委員長に連絡してください"})
 
 
 AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
@@ -1408,7 +1413,7 @@ def docs(method, parts, body, user):
 
 
 # ---------- 検索の記録、スクリーニング(2名独立の可否)、文献選択の流れ図 ----------
-SCREEN_REASONS = ["18歳未満が対象", "がん患者でない", "英語でない", "国内で施行できない方法・薬物", "研究デザインが対象外(総説・症例報告など)", "CIPNに関する研究でない", "本CQの介入を評価していない",
+SCREEN_REASONS = ["18歳未満が対象", "がん患者でない", "英語でない", "国内で施行できない方法・薬物", "研究デザインが対象外", "CIPNに関する研究でない", "本CQの介入を評価していない",
                   "予防・治療の目的が本CQと異なる", "対象の化学療法が本CQと異なる", "重複", "計画書のみ", "副次解析", "主要評価が本CQのアウトカムでない", "全文が入手できない", "その他(備考に記載)"]
 SCREEN_REASONS += [r_ for r_ in __import__("title_filter").TITLE["除外基準"] if r_ not in SCREEN_REASONS]   # タイトルスクリーニングの除外基準(統括委員長の指示 2026-11-30)  # 前回Scopeの選択基準に対応
 S2_ONLY_REASONS = ["主要評価が本CQのアウトカムでない", "副次解析", "全文が入手できない"]   # 全文を読んで決める理由。一次(タイトル・抄録)では使わない(Minds 第4章: 一次ではアウトカムを考慮せず、抄録で判断できないものは残す)
@@ -1533,7 +1538,9 @@ TITLE_BATCH = 40   # 1回の AI の呼び出しで判定するタイトルの数
 
 
 def title_todo(cqid):
-    return [c for c in query("CAND", f"{cqid}#") if c.get("source") in DB_SOURCES and c.get("title") and not c.get("ai_title")]
+    """タイトルスクリーニング(AI)がまだの文献。規則の版(title_filter.json の「版」)が変わったときは、以前の版で判定した文献も、判定し直す。"""
+    ver = __import__("title_filter").TITLE.get("版", "")
+    return [c for c in query("CAND", f"{cqid}#") if c.get("source") in DB_SOURCES and c.get("title") and (not c.get("ai_title") or (c["ai_title"].get("rule", "") != ver))]
 
 
 def run_title_screen(ev):
@@ -1548,7 +1555,7 @@ def run_title_screen(ev):
             absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}
             out = draft45.screen_titles(c["title"], title_filter.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "terms": title_filter.title_terms(cd["title"])} for cd in batch])
             for cd in batch:
-                t = {**title_filter.check_title_result(cd["title"], out.get(cd["pmid"]) or {}), "model": draft45.model_id(), "at": now()}
+                t = {**title_filter.check_title_result(cd["title"], out.get(cd["pmid"]) or {}), "model": draft45.model_id(), "rule": title_filter.TITLE.get("版", ""), "at": now()}
                 table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_title = :t, ai_s1 = :a",
                                     ExpressionAttributeValues={":t": t, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": absd.get(cd["pmid"], "")}, t)})
             st = put("AISCR", cqid, {"cq": cqid, "status": "実行中", "done": int(st.get("done", 0)) + len(batch), "left": len(todo) - len(batch), "at": now()}); bump(cqid)

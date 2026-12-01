@@ -1,14 +1,19 @@
 {
  "根拠": "統括委員長の指示(2026-11-30)。語は、指示の文字のまま",
  "タイトルスクリーニング": {
-  "根拠": "統括委員長の指示(2026-11-30)。語と文は、指示の文字のまま",
+  "根拠": "統括委員長の指示(2026-11-30)。語と文は、指示のとおり(2026-12-01 の指摘により、論文の Title を「タイトル」と書く)",
   "採用する語": ["CIPN", "neuropath*", "neurotox*", "paresthes*", "paraesthes*", "dysesthes*", "dysaesthes*", "numbness", "tingling", "allodynia"],
   "採用基準": "上記の語を含み、各CQ・FRQの適格基準に該当する可能性のある文献を採用する。上記の語を含まない場合も、がん患者に対する対象介入の予防効果、治療効果または安全性を評価している可能性がある文献は採用する。",
   "除外する語": ["mouse", "mice", "murine", "rat", "rats", "rodent*", "zebrafish", "rabbit*", "animal model*", "in vitro", "cell line*", "cell culture*", "diabetic neuropathy", "diabetic peripheral neuropathy", "hereditary neuropathy", "Charcot-Marie-Tooth", "HIV-associated neuropathy", "radiation-induced neuropathy", "traumatic neuropathy"],
   "除外基準": ["動物実験、細胞実験などの非臨床研究", "化学療法以外の原因による末梢神経障害を対象とした研究", "抗腫瘍効果を主目的とする抗がん薬の新規レジメン、用量、投与経路、投与間隔の比較研究で、各CQ・FRQの対象介入を評価していない研究", "CIPN以外の疾患・症状を対象とした研究で、各CQ・FRQの適格基準外であることが明確な研究", "各CQ・FRQで規定された対象者、介入、研究デザインの適格基準外であることが明確な研究"],
   "対象とする検索": "PubMedにおける既定の共通検索式と各CQ・FRQの介入検索式をANDで接続して得られた全検索結果。",
   "選別規則": "採用語の欠如または除外語の出現のみを根拠とした除外は行わない。タイトルから適格基準外であることが明確に判断できる文献を除外し、適格性が不明な文献は抄録スクリーニングの対象とする。",
-  "プログラムの扱い": "AI(ポータルの AI下書きと同じモデル)が、タイトルごとに、除外基準のどれかに当たることが明確かを判定する。除外は、除外基準の番号と、タイトルの中の根拠の語句(タイトルにその文字のままある語句)がある場合に限る。それ以外は、抄録スクリーニングの対象とする。結果は下書きで、判定は委員が記録する"
+  "プログラムの扱い": "AI(ポータルの AI下書きと同じモデル)が、タイトルごとに、除外基準のどれかに当たることが明確かを判定する。除外は、除外基準の番号と、タイトルの中の根拠の語句(タイトルにその文字のままある語句)がある場合に限る。それ以外は、抄録スクリーニングの対象とする。結果は下書きで、判定は委員が記録する",
+  "版": "2026-12-01",
+  "適格基準": ["18歳以上を対象とする。", "英語で記載されている。", "がん患者を対象とする。", "国内で施行可能な方法・薬物を扱う(保険適応の有無は問わない)。", "原著は、メタアナリシス、無作為化比較試験、分析疫学的研究(コホート研究、症例対照研究、横断研究)、記述研究(症例報告、ケースシリーズ)のいずれか。", "記述研究と英語の総説の内容は、解説で紹介してよいが、推奨の根拠にしない。", "効果は、CIPN に限定する。"],
+  "適格基準の出典": "Scope(SC-3)の適格基準。SR委員の手順書「4.1 文献を選ぶ基準」と同じ文。AI に、除外基準の「適格基準」として渡す",
+  "AI への指示": ["予防か治療かの違いを理由に、除外しない(予防か治療かは、論文の Method を読んで判定する)。", "総説、症例報告、ケースシリーズであることを理由に、除外しない(適格基準に含まれる)。"],
+  "AI への指示の出典": "統括委員長の規則(予防か治療かは Method(方法)を読んで判定する)と、Scope(SC-3)の適格基準。2026-12-01 に加えた(それまで、AI に適格基準を渡していなかった)"
  },
  "論理式": "(A OR (B AND C)) AND D",
  "対象": "各 CQ の検索式で取得した文献(重複を除いた後)の、タイトルと抄録",
@@ -28,9 +33,12 @@
   "T3": ["pregabalin", "mirogabalin"],
   "N4": ["exercise"],
   "N5": ["acupuncture"],
-  "F2": ["non steroidal anti inflammatory drugs", "NSAIDs", "aspirin", "acemetacin", "ampiroxicam", "ibuprofen", "indometacin", "ethenzamide", "etodolac", "oxaprozin", "zaltoprofen", "diclofenac", "sulindac", "celecoxib", "tiaprofenic acid", "nabumetone", "naproxen", "piroxicam", "pranoprofen", "flufenamic acid", "mefenamic acid", "meloxicam", "loxoprofen", "lornoxicam", "ketoprofen", "sodium salicylate"]
+  "F2": ["non steroidal anti inflammatory drugs", "NSAIDs", "aspirin", "acemetacin", "ampiroxicam", "ibuprofen", "indometacin", "ethenzamide", "etodolac", "oxaprozin", "zaltoprofen", "diclofenac", "sulindac", "celecoxib", "tiaprofenic acid", "nabumetone", "naproxen", "piroxicam", "pranoprofen", "flufenamic acid", "mefenamic acid", "meloxicam", "loxoprofen", "lornoxicam", "ketoprofen", "sodium salicylate"],
+  "F1": ["vitamin B 12"],
+  "F3": ["opioid"],
+  "F4": ["combination", "combination therapy", "combined therapy"]
  },
- "D_出典": "検索計画(platform/data/search_plan.json)の式の介入成分名と、以前の検索式(前回Scope の ASCO の式、手引き2017 の式)の介入語。同義語は、指定がないため、入れていない。D がない CQ は、「採用候補」の印を付けない",
+ "D_出典": "検索計画(platform/data/search_plan.json)の式の介入成分名と、以前の検索式(前回Scope の ASCO の式、手引き2017 の式)の介入語。式が MeSH の見出し語だけの項目(F1、F3)は、見出し語の中の介入の語(Vitamin B 12、Analgesics, Opioid の opioid)。F4 は、式の Combination、combination therapy、combined therapy。同義語は、指定がないため、入れていない(別名、個々の薬剤名。vitamin B12 のような空白のない表記と、複数形も、入れていない)",
  "照合の方法": ["大文字と小文字を区別しない", "ハイフンは、空白と同じに扱う", "末尾が * の語は、語の先頭が一致すれば当たり(例: neuropath* は neuropathy、neuropathic)", "* のない語は、語の全体が一致したときだけ当たり(例: platinum は platinum-based に当たり、cisplatinum には当たらない)"],
  "結果": {"採用候補": "タイトルスクリーニングで除外されず、タイトルと抄録が論理式に当たる", "判定なし": "タイトルスクリーニングで除外されず、論理式に当たらない、または D 群がない。AI は除外しない(語がないことだけを根拠に、除外しない)。担当の委員が、タイトルと抄録で判定する", "除外": "タイトルスクリーニングで、タイトルから適格基準外であることが明確と判定した文献。理由は、除外基準の文"}
 }

@@ -25,3 +25,11 @@ def test_title_is_written_as_taitoru():
     assert "タイトルスクリーニング" in tf and tf["タイトルスクリーニング"]["選別規則"] == "採用語の欠如または除外語の出現のみを根拠とした除外は行わない。タイトルから適格基準外であることが明確に判断できる文献を除外し、適格性が不明な文献は抄録スクリーニングの対象とする。"
     plan = json.load(open(os.path.join(ROOT, "platform", "governance", "approved_plan.json"), encoding="utf-8"))
     assert any("論文の Title は「タイトル」と書き" in d for d in plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"])
+
+
+def test_reference_notes_do_not_name_the_secretariat():
+    """画面に出る検索の参考の注記に、「事務局」を書かない(事務局は、人の役割ではない。統括委員長の指示)。"""
+    import json
+    ref = json.load(open(os.path.join(ROOT, "platform", "data", "search_reference.json"), encoding="utf-8"))["cq"]
+    assert not [n for v in ref.values() for n in (v.get("notes") or []) if "事務局" in n]
+

@@ -1583,3 +1583,47 @@ def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
     assert "デュロキセチン: 検索 1件(検索計画 1件。件数の合計 4)→ 登録 4件、重複 0件。スクリーニングの対象: データベース検索 4件(うち、以前の検索から残した文献 0件、委員が記録した検索の文献 0件)、委員が追加した文献 0件。AI: 採用候補 4、判定なし 0、タイトルから除外 0、タイトルスクリーニングの残り 0" in out
     draft45.configure("", "A")
 
+
+def test_writer_only_and_external_reviewer_can_open_their_screens(env):
+    """総説執筆者だけ・外部評価委員だけの利用者が、自分の画面(Scope、ホーム、総論の執筆・査読、手順書、作成経過の記録)を開ける。
+    2026-12-01 の確認で、画面が全ての利用者で CQ の一覧(/cq)を読んでいたため、この利用者は全ての画面が「総説の流れの画面だけを利用できます」になっていた。"""
+    W = dict(email="writer@example.org", groups=("総説執筆者",)); E = dict(email="ext@example.org", groups=("外部評価委員",))
+    H.put("USER", W["email"], {"email": W["email"], "name": "内藤立暁", "groups": ["総説執筆者"]}); H.put("USER", E["email"], {"email": E["email"], "name": "外部評価の委員", "groups": ["外部評価委員"]})
+    for who in (W, E):
+        for path in ("/me", "/meta", "/dashboard", "/soron", "/docs", "/docs?kind=scope", "/audit", "/access/me"):   # 画面が、起動の時と、この利用者のメニューの画面で呼ぶもの
+            assert call("GET", path, who=who)[0] == 200, (who["groups"], path)
+        for path in ("/cq", "/screening/P1", "/search/P1", "/papers/P1", "/sr8/P1", "/etd/P1", "/vote/P1", "/users"):   # SR の流れと管理は、利用できない
+            assert call("GET", path, who=who)[0] == 403, (who["groups"], path)
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    assert 'if (!S.cqs.length && sr) S.cqs = await api("/cq");' in js and 'if (!S.cqs.length) S.cqs = await api("/cq")' not in js   # 画面は、SR の流れを利用できる利用者のときだけ、CQ の一覧を読む
+    d = call("GET", "/dashboard", who=W)[1]; assert d   # ホームに、担当の総論が出る(内容は、他のテストで確かめる)
+
+
+def test_title_screening_gives_ai_the_scope_criteria_and_rescreens_when_the_rule_changes(env, monkeypatch):
+    """タイトルスクリーニングの AI には、Scope の適格基準(SR委員の手順書 4.1 と同じ文)を渡す。予防か治療かの違い、総説・症例報告・ケースシリーズであることを、除外の理由にしない
+    (2026-12-01 の確認: それまで、AI に適格基準を渡していなかった)。規則の版が変わったときは、以前の版で判定した文献を、判定し直す。"""
+    import draft45, title_filter, boto3 as B, json as J
+    T = title_filter.TITLE; R = title_filter.RULES
+    assert T["版"] == "2026-12-01" and len(T["適格基準"]) == 7 and T["AI への指示"] == ["予防か治療かの違いを理由に、除外しない(予防か治療かは、論文の Method を読んで判定する)。", "総説、症例報告、ケースシリーズであることを理由に、除外しない(適格基準に含まれる)。"]
+    man = open(os.path.join(HERE, "..", "..", "manuals", "build_manuals.js"), encoding="utf-8").read(); assert all(t in man for t in T["適格基準"])   # 手順書 4.1 と同じ文
+    assert "研究デザインが対象外" in H.SCREEN_REASONS and not any("総説・症例報告" in r for r in H.SCREEN_REASONS)                  # 除外理由の例に、適格基準に含まれる総説・症例報告を挙げない
+    # D群(介入関連用語)は、全ての CQ・FRQ にある。語は、検索式(現在の式と、以前の式)にある語
+    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); qs = " ".join(x["query"] for x in sp["searches"] + sp["replaced"]).lower()
+    assert set(R["D"]) == {c["id"] for c in call("GET", "/cq")[1]} and all(w.lower() in qs for ws in R["D"].values() for w in ws)
+    assert (R["D"]["F1"], R["D"]["F3"], R["D"]["F4"]) == (["vitamin B 12"], ["opioid"], ["combination", "combination therapy", "combined therapy"])
+    assert title_filter.screen("F3", "Opioid use for chemotherapy-induced peripheral neuropathy", "")["decision"] == "採用候補" and title_filter.screen("F4", "Duloxetine in combination with pregabalin for CIPN", "")["decision"] == "採用候補"
+    prompts = []
+    class FakeRuntime:
+        def converse(self, modelId, system, messages, inferenceConfig):
+            text = messages[0]["content"][0]["text"]; prompts.append(text); pm = re.findall(r"^(\d+) \| ", text, re.M)
+            return {"stopReason": "end_turn", "output": {"message": {"content": [{"text": J.dumps({"results": [{"pmid": x, "decision": "抄録へ", "criterion": 0, "basis": ""} for x in pm]})}]}}}
+    monkeypatch.setattr(B, "client", (lambda orig: lambda name, *a, **k: FakeRuntime() if name == "bedrock-runtime" else orig(name, *a, **k))(B.client))
+    H.put("AIMODEL", "current", {"model": "m1", "mode": "A"})
+    old = {"decision": "除外", "criterion": 5, "reason": T["除外基準"][4], "basis": "treatment", "model": "m0", "at": "2026-12-01T00:00:00+09:00"}   # 以前の版の判定(版の記録がない)
+    H.put("CAND", "N3#46000001", {"cq": "N3", "pmid": "46000001", "title": "Acupuncture for treatment of chemotherapy-induced peripheral neuropathy: a case series", "source": "検索(PubMed)", "search_id": "", "ai_title": old, "ai_s1": {"decision": "除外", "reason": old["reason"], "stage": "タイトル", "basis": "treatment", "matched": {}}})
+    assert call("POST", "/admin/ai-screen", {})[1]["N3"]["title_pending"] == 1 and len(prompts) == 1
+    p0 = prompts[0]; assert all(t in p0 for t in T["適格基準"]) and all(t in p0 for t in T["AI への指示"]) and "除外基準の「適格基準」" in p0 and "タイトル" in p0
+    cd = H.get("CAND", "N3#46000001"); assert cd["ai_title"]["rule"] == T["版"] and cd["ai_title"]["decision"] == "抄録へ" and cd["ai_s1"]["decision"] == "採用候補" and cd["ai_title"]["model"] == "m1"
+    assert call("POST", "/admin/ai-screen", {})[1]["N3"]["title_pending"] == 0 and len(prompts) == 1                                  # 同じ版では、判定し直さない
+    draft45.configure("", "A")
+

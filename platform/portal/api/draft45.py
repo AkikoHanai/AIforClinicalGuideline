@@ -214,9 +214,13 @@ TITLE_PROMPT = """対象の CQ・FRQ の介入: {cq_title}(がん薬物療法に
 {exc_rules}
 選別規則: {policy}
 
+除外基準の「適格基準」(全ての CQ・FRQ に共通。Scope):
+{criteria}
+
 次の各文献のタイトルについて、判定してください。
 - 除外は、タイトルだけから、除外基準のどれか 1つに当たることが明確な場合に限る。
 - 採用する語がないこと、除外する語があることだけを理由に、除外しない。
+{extra}
 - 適格性が不明な場合、迷う場合は、「抄録へ」とする。
 - 除外のときは、除外基準の番号(criterion)と、タイトルの中の根拠の語句(basis。タイトルにある文字のまま)を返す。
 
@@ -230,7 +234,8 @@ def screen_titles(cq_title, rule, items, model_id=None, mode=None, region=None):
     """items: [{{"pmid", "title", "terms"}}] → {{pmid: {{"decision", "criterion", "basis"}}}}。検めは title_filter.check_title_result で行う。"""
     lines = "\n".join(f"{it['pmid']} | {it['title']} | 採用する語: {', '.join(it['terms']['採用する語']) or 'なし'} / 除外する語: {', '.join(it['terms']['除外する語']) or 'なし'}" for it in items)
     prompt = TITLE_PROMPT.format(cq_title=cq_title, inc=", ".join(rule["採用する語"]), inc_rule=rule["採用基準"], exc=", ".join(rule["除外する語"]),
-                                 exc_rules="\n".join(f"{i + 1}. {t}" for i, t in enumerate(rule["除外基準"])), policy=rule["選別規則"], items=lines, n=len(rule["除外基準"]))
+                                 exc_rules="\n".join(f"{i + 1}. {t}" for i, t in enumerate(rule["除外基準"])), policy=rule["選別規則"], items=lines, n=len(rule["除外基準"]),
+                                 criteria="\n".join(f"- {t}" for t in rule.get("適格基準") or []), extra="\n".join(f"- {t}" for t in rule.get("AI への指示") or []))
     out = _json(converse(TITLE_SYSTEM, prompt, 4000, model_id, mode, region))
     return {str(r.get("pmid")): r for r in out.get("results", []) if isinstance(r, dict)}
 

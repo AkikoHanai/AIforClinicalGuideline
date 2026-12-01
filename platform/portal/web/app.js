@@ -337,9 +337,8 @@
       const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const c = S.cqs.find((x) => x.id === cqid); const ed = own(c) || isLead();
       const [list, ref, run] = await Promise.all([api("/search/" + cqid), api(`/search/${cqid}/reference`), api(`/search/${cqid}/run`)]); const cur = list.find((r) => r.id === q.edit) || {};
       const old = (d) => String(d || "").replace(/^CQ\d+-/, ""), ends = (ref.last_search_end_2023 || []).map(old);   // 2023年版の作業フォルダの名前(CQ1-… など)は、名称だけを示す
-      const refCard = !(ref.formula || []).length && !(ref.prior || []).length ? "" : `<div class="card"><h3>参考: 検索式の案、2023年版の検索過程</h3>
+      const refCard = !ends.length && !(ref.prior || []).length ? "" : `<div class="card"><h3>参考: 2023年版の検索過程</h3>
         ${ends.length ? `<p>2023年版の検索の終了日: <b>${esc(ends.length === 1 ? ends[0].split(": ").pop() : ends.join("、"))}</b>(今回の検索期間: この翌日 〜 ${esc(((ref.plan || [])[0] || {}).end || "")})</p>` : '<p>2023年版の検索の終了日: 記録なし</p>'}
-        ${(ref.formula || []).map((f, i) => `<p><b>検索式の案${ref.formula.length > 1 ? `(${esc(old(f.dir))})` : ""}</b> 介入語: ${esc(f.terms)}<br><span class="mono">${esc(f.query)}</span>${ed ? `<br><button data-fill="${i}">検索式の欄に写す(日付の条件を追加する)</button>` : ""}</p>`).join("")}
         ${(ref.prior || []).length ? `<details><summary>2023年版の検索過程(${ref.prior.length} 件)</summary><table><tr><th>CQ</th><th>文書</th><th>データベース</th><th>検索期間(原文)</th><th>検索式(原文)</th><th>件数・除外の記載(原文)</th></tr>
           ${ref.prior.map((p) => `<tr><td>${esc(old(p.dir))}</td><td>${esc(p.file)}</td><td>${esc(p.database)}</td><td>${esc(p.period_text)}</td><td class="w">${esc(p.query)}</td><td class="w">${esc((p.flow_lines || []).join(" / "))}</td></tr>`).join("")}</table></details>` : ""}
         ${(ref.notes || []).map((n) => `<p class="small">${esc(n)}</p>`).join("")}</div>`;
@@ -368,7 +367,6 @@
       $("#sSave")?.addEventListener("click", async () => {
         const b = { database: $("#sDb").value, date: $("#sDate").value, searcher: $("#sWho").value, period: $("#sPeriod").value, query: $("#sQuery").value, hits: $("#sHits").value, note: $("#sNote").value };
         try { await api("/search/" + cqid + (cur.id ? "/" + cur.id : ""), cur.id ? "PUT" : "POST", b); toast("記録しました"); if (cur.id) go("search", { cq: cqid }); else render(); } catch (e) { toast(e.message, true); } });
-      m.querySelectorAll("button[data-fill]").forEach((b) => b.addEventListener("click", () => { $("#sQuery").closest("details").open = true; $("#sQuery").value = ref.formula[Number(b.dataset.fill)].query; $("#sQuery").scrollIntoView({ behavior: "smooth" }); }));
       m.querySelectorAll("button[data-del]").forEach((b) => b.addEventListener("click", async () => { if (!confirm("この検索の記録を削除しますか(削除は作成経過の記録に残ります)")) return;
         try { await api(`/search/${cqid}/${b.dataset.del}`, "DELETE"); render(); } catch (e) { toast(e.message, true); } }));
     },
@@ -586,7 +584,10 @@
     const page = (location.hash || "#scope").slice(1).split("?")[0];
     document.querySelectorAll(".side a").forEach((a) => a.classList.toggle("active", a.dataset.page === page));
     const m = $("#main"); m.innerHTML = '<p class="muted">読み込み中…</p>';
-    try { if (!S.cqs.length) S.cqs = await api("/cq"); await (pages[page] || pages.dashboard)(m);
+    const sr = can("統括委員会", "事務局", "SR委員長", "SR委員", "作成グループ");
+    try { if (!S.cqs.length && sr) S.cqs = await api("/cq");   // 総説執筆者・外部評価委員だけの利用者は、CQ の一覧を読まない(SR の流れを利用できないため、読むと全ての画面が表示できなくなる)
+      if (!sr && ["cq", "search", "screening", "papers", "f45", "sr8", "etd", "vote"].includes(page)) throw new Error("この画面は、SR の流れの画面です。ご利用の役割では、開けません");
+      await (pages[page] || pages.dashboard)(m);
       // 幅の広い表は、画面全体ではなく表の枠の中で横に送る
       m.querySelectorAll("table").forEach((t) => { if (!t.parentElement.classList.contains("scroll")) { const w = document.createElement("div"); w.className = "scroll"; t.replaceWith(w); w.appendChild(t); } });
     } catch (e) { m.innerHTML = `<p class="note need">${esc(e.message)}</p>`; }

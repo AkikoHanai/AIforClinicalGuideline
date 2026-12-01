@@ -41,7 +41,7 @@ p { margin:6px 0; }
 .scroll { overflow-x:auto; }
 table { width:100%; border-collapse:collapse; background:var(--card); }
 th, td { border:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
-th { background:#eef1f6; color:var(--ink); }
+th { background:#eef1f6; color:var(--ink); white-space:nowrap; }   /* 見出しを 1 文字ずつ折り返さない(幅が足りない表は、枠の中で横に送る) */
 td.num { text-align:right; white-space:nowrap; }
 .nw { white-space:nowrap; }
 td.w { min-width:13em; }
