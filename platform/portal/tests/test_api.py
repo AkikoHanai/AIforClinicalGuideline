@@ -1533,7 +1533,7 @@ def test_ai_model_is_discovered_checked_and_recorded(env, monkeypatch):
     assert M.select(Tok(), FakeBedrock(), lambda mid: (None, ["AttributeError: 'BedrockRuntime' object has no attribute 'converse'"]), lines.append) == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"
     assert call("GET", "/admin/ai-model")[1]["model"] == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"
     stack = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read(); assert '"bedrock:ListFoundationModels", "bedrock:ListInferenceProfiles"' in stack and "Duration.seconds(300)" in stack
-    setup = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert setup.index("ai_model.main(email)") < setup.index("search_step(email))]")   # 検索・タイトルスクリーニングの前に、モデルを確かめる
+    setup = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert setup.index("ai_model.main(email)") < setup.index("search_step(email))") < setup.index("prepare_step(email))]")   # 検索・タイトルスクリーニングの前に、モデルを確かめる。採用候補の書類の用意は、その後
     draft45.configure("", "A")
 
 
@@ -1785,7 +1785,7 @@ def test_paper_list_reflects_screening_records_and_bibliography(env, monkeypatch
         H.put("SCR", f"P1#33333331#{who}", {"cq": "P1", "pmid": "33333331", "reviewer": who, "s1": {"decision": "採用", "reason": "", "at": "x"}, "s2": {"decision": "採用", "reason": "", "at": "x"}})
         H.put("SCR", f"P1#33333332#{who}", {"cq": "P1", "pmid": "33333332", "reviewer": who, "s1": {"decision": "除外", "reason": "がん患者でない", "at": "x"}})
     c, a = call("GET", "/papers/P1/adopted", who=R1); assert c == 200
-    assert a["counts"] == {"s1_target": 3, "s2_target": 1, "s2_include": 1, "registered": 0, "papers": 0}                                  # 記録の件数だけ
+    assert a["counts"] == {"s1_target": 3, "s2_target": 1, "s2_include": 1, "registered": 0, "papers": 0, "prepared": 0, "ai_include": 0}   # 記録の件数だけ
     assert a["unregistered"] == [{"pmid": "33333331", "title": "Adopted trial", "authors": "Kono T, Hata T", "journal": "Support Care Cancer", "year": "2024", "by": "2名の一致"}]
     assert call("GET", "/papers/XX/adopted", who=R1)[0] == 404
     # 登録: 候補にある PMID は候補の書誌、候補にない PMID は PubMed の書誌
@@ -1811,3 +1811,69 @@ def test_paper_list_reflects_screening_records_and_bibliography(env, monkeypatch
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
     assert '"一次を経ない" : p.s1.decision === "除外" ? "一次で除外" : "一次の結果なし"' in js and '"対象外"}</td>' not in js
     assert "api(`/papers/${cqid}/adopted`)" in js and "二次で採用 ${n.s2_include} 件" in js and 'p.has_pdf ? \'<button data-act="pdf">PDF</button> \' : "PDF 未登録 "' in js and "data-fill=" in js
+
+
+def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, capsys):
+    """統括委員長の指示(2026-12-02):「採用候補含め、予め全てMinds要求書類をテンプレに沿って準備したうえで、委員がそれを確認修正するスタイルを貫くこと」。
+    AI 採用候補の文献を、委員の判定の前に「論文」に入れ、抄録から、研究特性と SR-5 の AI下書きを作る。委員が除外した文献は、用意しない。先に用意しただけの文献は、SR-5 の対象の件数に数えない。
+    委員が PDF を登録したら、本文から作り直す。出力(Minds書類)には、確定の前の文献の AI下書きを、状態の列を付けて載せる。"""
+    import draft45, importlib
+    AB = "BACKGROUND: Neuropathy is common. METHODS: Randomized, double-blind trial of 120 patients. RESULTS: Grade 2 neuropathy occurred in 12/60 and 21/58. CONCLUSIONS: It reduced neuropathy."
+    def cand(pm, ai, ab=AB):
+        H.put("CAND", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": "T" + pm, "authors": "Kono T, Hata T", "journal": "J", "year": "2024", "source": "検索(PubMed)", "ai_s1": {"decision": ai}})
+        if ab: H.put("ABS", f"P1#{pm}", {"abstract": ab})
+    cand("41000001", "採用候補"); cand("41000002", "採用候補"); cand("41000003", "採用候補", ab=""); cand("41000004", "判定なし"); cand("41000005", "採用候補"); cand("41000006", "除外")
+    for who in ("菊池健", "元雄良治"): H.put("SCR", f"P1#41000005#{who}", {"cq": "P1", "pmid": "41000005", "reviewer": who, "s1": {"decision": "除外", "reason": "がん患者でない", "at": "x"}})   # 委員が除外した採用候補
+    ps = H.abstract_paragraphs("41000001", AB)
+    assert [(x["id"], x["section"]) for x in ps] == [("41000001-a001", "abstract"), ("41000001-a002", "methods"), ("41000001-a003", "results"), ("41000001-a004", "abstract")] and ps[1]["text"].startswith("METHODS: Randomized")
+    assert [x["text"] for x in H.abstract_paragraphs("1", "We studied 10 patients. Pain fell by 2 points. No harm was seen.")] == ["We studied 10 patients.", "Pain fell by 2 points.", "No harm was seen."] and H.abstract_paragraphs("1", " ") == []
+    calls = []
+    def fake(cq_title, population, intervention, outcome, paras, model_id=None):
+        calls.append((outcome, paras[0]["id"]))
+        if paras[0]["id"].startswith("41000002") and outcome == "QOL": raise ValueError("応答が JSON でない")
+        return {"items": {k: {"v": 0, "evidence": [paras[1]["id"]], "quote": "Randomized"} for k in H.ITEM_KEYS}, "design": "RCT", "counts": {"ctrl_num": 21, "ctrl_den": 58, "int_num": 12, "int_den": 60}, "effect": {"measure": "RR", "value": 0.55}, "numbers": {},
+                "study": {"cancer": "大腸癌", "chemo_class": "白金製剤", "chemo_drugs": "FOLFOX", "n_total": 120, "n_int": 60, "intervention_detail": "牛車腎気丸 7.5g/日", "comparator_detail": "プラセボ", "followup": "8週"}}
+    monkeypatch.setattr(draft45, "draft", fake)
+    st = call("GET", "/admin/sr-status")[1]["P1"]; assert (st["prep_targets"], st["prep_left"], st["prep_ready"]) == (3, 3, 0)                 # 採用候補 4件のうち、委員が除外した 1件を除く
+    assert call("POST", "/admin/prepare", {"cq": "P1"}, R1)[0] == 403 and call("POST", "/admin/prepare", {"cq": "XX"})[0] == 404
+    for _ in range(6):
+        c, r = call("POST", "/admin/prepare", {"cq": "P1"}); assert c == 200
+        if r["status"] != "途中": break
+    assert r["status"] == "完了" and (r["targets"], r["failed"], r["no_abstract"], r["left"]) == (3, 1, 1, 0)                                   # 1件は、1つのアウトカムの下書きを 2回試みて作れず、1件は、抄録がない
+    assert sum(1 for o, i in calls if o == "QOL" and i.startswith("41000002")) == H.PREP_TRIES                                                # 作れない下書きを、繰り返し試み続けない
+    st = call("GET", "/admin/sr-status")[1]["P1"]; assert (st["prep_targets"], st["prep_left"], st["prep_ready"], st["prep_failed"], st["prep_no_abstract"], st["prep_status"]) == (3, 0, 1, 1, 1, "完了")
+    pp = {p["pmid"]: p for p in H.query("PAPER", "P1#")}; assert set(pp) == {"41000001", "41000002", "41000003"} and all(p["prepared"] is True and p["s3_key"] == "" for p in pp.values())
+    assert pp["41000001"]["text_source"] == "抄録(PubMed)" and "text_key" not in pp["41000003"]
+    a = H.get("F45", H.f45_key("P1", "41000001", "QOL", "AI")); assert a["status"] == "下書き" and a["basis"] == "抄録" and a["paragraphs_used"] == ["41000001-a001", "41000001-a002", "41000001-a003", "41000001-a004"] and a["design"] == "RCT"
+    bad = H.get("F45", H.f45_key("P1", "41000002", "QOL", "AI")); assert bad["status"] == "失敗" and bad["prep_tries"] == 2 and H.get("F45", H.f45_key("P1", "41000002", "CIPN Grade2以上の発生", "AI"))["status"] == "下書き"
+    assert any(x["action"] == "AI 採用候補の書類の用意" and "対象 3件" in x["detail"] for x in H.query("AUDIT"))
+    n = len(calls); assert call("POST", "/admin/prepare", {"cq": "P1"})[1]["status"] == "完了" and len(calls) == n                              # 用意が済んだ後は、AI を呼ばない
+    # 「論文」の表: 先に用意した文献が、AI下書きの研究特性と、スクリーニングの記録を付けて出る。SR-5 の対象の件数には数えない
+    rows = {p["pmid"]: p for p in call("GET", "/papers/P1", who=R1)[1]}; r1 = rows["41000001"]
+    assert set(rows) == {"41000001", "41000002", "41000003"} and r1["prepared"] is True and r1["screen"] == {"ai": "採用候補", "s1": "", "s2": ""} and r1["has_pdf"] is False
+    assert r1["chars_ai"]["design"] == "RCT" and r1["chars_ai"]["n_total"] == "120" and r1["chars_ai"]["intervention_detail"] == "牛車腎気丸 7.5g/日" and rows["41000003"]["chars_ai"] is None
+    cnt = call("GET", "/papers/P1/adopted", who=R1)[1]["counts"]; assert (cnt["papers"], cnt["prepared"], cnt["ai_include"], cnt["registered"]) == (0, 3, 4, 0)
+    d = next(x for x in call("GET", "/dashboard", who=R1)[1]["cq"] if x["id"] == "P1"); assert d["counts"]["papers"] == 0 and d["counts"]["f45_need"] == 0 and d["counts"]["flow"]["papers"] == 0
+    text = call("GET", "/papers/P1/41000001/text", who=R1)[1]; assert text["source"] == "抄録(PubMed)" and len(text["paragraphs"]) == 4
+    f = call("GET", "/f45/P1/41000001/QOL", who=R1)[1]; assert f["ai"]["basis"] == "抄録" and f["paper"]["prepared"] is True                    # SR-5 の画面で、下書きを確認できる
+    # 出力(Minds書類): 確定の前の文献の AI下書きを、状態の列を付けて載せる
+    import openpyxl
+    r = call("GET", "/export/P1", who=R1)[1]; wb = openpyxl.load_workbook(io.BytesIO(boto3.client("s3").get_object(Bucket=H.BUCKET, Key=r["key"])["Body"].read()))
+    sr5 = [row for row in wb["SR-5"].iter_rows(values_only=True)]; assert sr5[0][-1] == "状態" and {(x[1], x[-1]) for x in sr5[1:]} == {("41000001", "AI下書き(委員の確定前。抄録から)"), ("41000002", "AI下書き(委員の確定前。抄録から)")}
+    ch = {row[0]: row for row in wb["研究特性"].iter_rows(values_only=True)}; assert ch["PMID"][-1] == "研究特性の状態" and ch["41000001"][2] == "RCT" and ch["41000001"][6] == 120 and ch["41000001"][-1] == "AI下書き(委員の確定前。抄録から)" and ch["41000003"][-1] in ("", None)
+    # 委員が登録すると、登録した論文になる。PDF の本文を抽出したら、抄録から作った下書きを、本文から作り直す
+    assert call("POST", "/papers/P1/41000001/upload-url", {"title": ""}, R1)[0] == 200; p = H.get("PAPER", H.paper_key("P1", "41000001")); assert "prepared" not in p and p["s3_key"] == "papers/P1/41000001.pdf" and p["registered_by"] == "元雄良治"
+    d = next(x for x in call("GET", "/dashboard", who=R1)[1]["cq"] if x["id"] == "P1"); assert d["counts"]["papers"] == 1 and d["counts"]["f45_need"] == 2
+    asked = []; monkeypatch.setattr(H, "FUNCTION", "fn"); monkeypatch.setattr(H, "request_draft", lambda u, cq, pm, o: asked.append((pm, o)))
+    H.auto_drafts("P1", "41000001"); assert asked == [("41000001", "CIPN Grade2以上の発生"), ("41000001", "QOL")]
+    monkeypatch.setattr(H, "FUNCTION", "")
+    # 設定のスクリプト: 残りがなくなるまで繰り返し、確認の行を出す
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); RS = importlib.import_module("run_search"); SP = importlib.import_module("setup_portal")
+    class Tok:
+        def call(self, m, p_, b=None): return call(m, p_, b)[1]
+    cand("41000007", "採用候補"); assert RS.prepare_in_portal(Tok(), sleep=lambda s: None) == []
+    out = capsys.readouterr().out; assert "採用候補の書類の用意: 1項目、1件の文献" in out and "書類の用意 牛車腎気丸: 残り 0件" in out
+    assert RS.prepare_in_portal(Tok(), sleep=lambda s: None) == [] and "残りはありません" in capsys.readouterr().out
+    line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("採用候補の書類の用意")); assert line[0] is True and "対象 4件" in line[1] and "残り 0件" in line[1]
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    assert 'p.chars_mine || p.chars_ai || {}' in js and "AI ${sc.ai}(委員の判定前)" in js and "下の本文は、抄録(PubMed)です" in js

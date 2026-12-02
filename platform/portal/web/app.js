@@ -86,10 +86,11 @@
   function paraPanel(text, highlight) {
     const hl = new Set(highlight || []);
     const secJa = { abstract: "抄録", methods: "Method", results: "Result", discussion: "Discussion", other: "その他", references: "文献" };
-    const hasMR = text.paragraphs.some((p) => p.section === "methods" || p.section === "results");
-    const note = !text.paragraphs.length ? '<p class="muted">画像の PDF のため、本文を表示できません。「PDF」を押して確認してください。</p>' : (!hasMR ? '<p class="muted">Method・Result を判別できないため、全文を表示しています。</p>' : "");
+    const abs = String(text.source || "").startsWith("抄録");   // 抄録は、全ての区分を表示する
+    const hasMR = !abs && text.paragraphs.some((p) => p.section === "methods" || p.section === "results");
+    const note = abs ? "" : !text.paragraphs.length ? '<p class="muted">画像の PDF のため、本文を表示できません。「PDF」を押して確認してください。</p>' : (!hasMR ? '<p class="muted">Method・Result を判別できないため、全文を表示しています。</p>' : "");
     return `<div class="paras">${note}<div class="row"><label><input type="checkbox" id="onlyMR" ${hasMR ? "checked" : ""}> Method・Result だけ表示</label><input id="paraFind" placeholder="本文を検索" size="20"> ${text.source && text.source !== "pypdf" ? `<span class="tag">${esc(text.source)}</span>` : ""}</div>
-      ${text.paragraphs.map((p) => `<div class="para ${hl.has(p.id) ? "hl" : ""}" data-sec="${p.section}" data-id="${esc(p.id)}"><span class="pid">${esc(p.id)}</span> <span class="tag">${secJa[p.section] || p.section} p.${p.page}</span><div>${esc(p.text)}</div></div>`).join("")}</div>`;
+      ${text.paragraphs.map((p) => `<div class="para ${hl.has(p.id) ? "hl" : ""}" data-sec="${p.section}" data-id="${esc(p.id)}"><span class="pid">${esc(p.id)}</span> <span class="tag">${secJa[p.section] || p.section}${p.page ? " p." + esc(p.page) : ""}</span><div>${esc(p.text)}</div></div>`).join("")}</div>`;
   }
   function wireParas(root) {
     const apply = () => { const only = root.querySelector("#onlyMR")?.checked; const q = (root.querySelector("#paraFind")?.value || "").toLowerCase();
@@ -146,14 +147,16 @@
       const cite = (p) => esc([(p.authors || "").split(/[,;]/)[0], p.journal, p.year].filter(Boolean).join(". "));
       m.innerHTML = `<h2>論文</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("採用した論文の登録")}</div>
         <p class="small">二次スクリーニングで採用した論文を、PMID と PDF で登録する。</p>
-        <p><a href="#screening?cq=${esc(cqid)}">スクリーニング</a>の記録: 一次の対象 ${n.s1_target} 件、二次の対象 ${n.s2_target} 件、二次で採用 ${n.s2_include} 件(うち登録済み ${n.registered} 件)。「論文」の登録 ${n.papers} 件。</p>
+        <p><a href="#screening?cq=${esc(cqid)}">スクリーニング</a>の記録: 一次の対象 ${n.s1_target} 件、二次の対象 ${n.s2_target} 件、二次で採用 ${n.s2_include} 件(うち登録済み ${n.registered} 件)。「論文」の登録 ${n.papers} 件。AI 採用候補 ${n.ai_include} 件(抄録から、研究特性と SR-5 の下書きを用意した文献 ${n.prepared} 件)。</p>
         ${ed ? `<div class="card"><div class="row"><input id="pmid" placeholder="PMID" size="10"><input id="ptitle" placeholder="タイトル(任意)" size="40"><input type="file" id="pdf" accept="application/pdf"><button id="regBtn" class="primary">登録する</button></div></div>` : ""}
         <div class="scroll"><table style="margin-top:12px"><tr><th>PMID</th><th>筆頭著者・雑誌・発行年</th><th>タイトル</th><th>研究デザイン</th><th>対象者数<br><span class="small">全体 / 介入群</span></th><th>介入</th><th>対照</th><th>評価時点</th><th>担当の記録</th><th></th></tr>
-        ${list.map((p) => { const ch = p.chars || {}; return `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a></td>
+        ${list.map((p) => { const agreed = Object.values(p.chars || {}).some(Boolean), ch = agreed ? p.chars : (p.chars_mine || p.chars_ai || {}), from = agreed ? "" : p.chars_mine ? "自分の承認" : p.chars_ai ? "AI下書き" : "";
+          const sc = p.screen || {}, scr = sc.s2 ? `二次: ${sc.s2}` : sc.s1 ? `一次: ${sc.s1}` : sc.ai ? `AI ${sc.ai}(委員の判定前)` : "";
+          return `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a></td>
           <td class="small">${cite(p)}</td><td class="w">${esc(p.title)}</td><td>${esc(DESIGN[ch.design] || ch.design || "")}</td>
           <td class="num">${esc(ch.n_total || "")}${ch.n_int ? " / " + esc(ch.n_int) : ""}</td><td class="small">${esc(ch.intervention_detail || "")}</td><td class="small">${esc(ch.comparator_detail || "")}</td><td class="small">${esc(ch.followup || "")}</td>
-          <td class="small nw">研究特性: ${okLine(p.chars_ok_by, p.chars_state, c)}<br>SR-5: 提出 ${p.sr5.submitted.length} 名${p.sr5.final ? "、確定" : ""}</td>
-          <td>${p.has_pdf ? '<button data-act="pdf">PDF</button> ' : "PDF 未登録 "}${ed && p.has_pdf && !String(p.status || "").startsWith("本文抽出済") ? '<button data-act="extract">本文を抽出する</button> ' : ""}${ed ? '<button data-act="chars">研究特性</button> ' : ""}<a href="#f45?cq=${esc(cqid)}&pmid=${esc(p.pmid)}">SR-5</a></td></tr>`; }).join("")}
+          <td class="small nw">${scr ? esc(scr) + "<br>" : ""}研究特性: ${from ? esc(from) + "。" : ""}${okLine(p.chars_ok_by, p.chars_state, c)}<br>SR-5: 提出 ${p.sr5.submitted.length} 名${p.sr5.final ? "、確定" : ""}</td>
+          <td>${p.has_pdf ? '<button data-act="pdf">PDF</button> ' : "PDF 未登録 "}${ed && !p.has_pdf ? `<button data-fill="${esc(p.pmid)}" data-title="${esc(p.title)}">PMID を入力欄に入れる</button> ` : ""}${ed && p.has_pdf && !String(p.status || "").startsWith("本文抽出済") ? '<button data-act="extract">本文を抽出する</button> ' : ""}${ed ? '<button data-act="chars">研究特性</button> ' : ""}<a href="#f45?cq=${esc(cqid)}&pmid=${esc(p.pmid)}">SR-5</a></td></tr>`; }).join("")}
         ${ad.unregistered.map((p) => `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a></td><td class="small">${cite(p)}</td><td class="w">${esc(p.title)}</td><td colspan="5"></td>
           <td class="small nw">二次で採用(${esc(p.by)})<br>「論文」に未登録</td><td>${ed ? `<button data-fill="${esc(p.pmid)}" data-title="${esc(p.title)}">PMID を入力欄に入れる</button>` : ""}</td></tr>`).join("")}
         ${list.length + ad.unregistered.length ? "" : "<tr><td colspan=10 class='muted'>登録された論文はありません</td></tr>"}</table></div>
@@ -179,7 +182,7 @@
           if (b.dataset.act === "chars") {
             const p = list.find((x) => x.pmid === pmid); const ch = p.chars_mine || p.chars_ai || p.chars || {}; const CL = { design: "研究デザイン", cancer: "がん種", chemo_class: "化学療法の分類", chemo_drugs: "薬剤名", n_total: "対象者数", n_int: "介入群の人数", intervention_detail: "介入", comparator_detail: "対照", followup: "評価時点" };
             $("#charsBox").innerHTML = `<div class="card" style="margin-top:12px"><h3>研究特性 PMID ${esc(pmid)} <span class="small">${okLine(p.chars_ok_by, p.chars_state, c)}</span></h3>
-              <p class="small">${p.chars_mine ? "自分が承認した内容" : p.chars_ai ? "AI下書き(論文の本文から)。論文で確かめ、違う欄を直して承認する" : "AI下書きなし(本文の抽出の後に作られる)"}</p>
+              <p class="small">${p.chars_mine ? "自分が承認した内容" : p.chars_ai ? `AI下書き(${p.has_pdf ? "論文の本文" : "抄録"}から)。論文で確かめ、違う欄を直して承認する` : "AI下書きなし(本文の抽出の後に作られる)"}</p>
               ${p.chars_state === "不一致" ? `<div class="note need">${diffs(p.chars_mine, p.chars_others, CL, c)}</div>` : ""}<div class="row">
               <label class="small">タイトル <input data-c="title" value="${esc(p.title)}" size="50"></label>
               <label class="small">研究デザイン ${selL(["RCT", "non_RCT", "meta_analysis", "other"], DESIGN, ch.design, 'data-c="design"')}</label>
@@ -206,6 +209,7 @@
       if (!outcome) return ($("#f45body").innerHTML = '<p class="muted">アウトカムが登録されていません。統括委員長に連絡してください。</p>');
       const d = await api(`/f45/${cqid}/${pmid}/${encodeURIComponent(outcome)}`);
       let text = null; try { text = await api(`/papers/${cqid}/${pmid}/text`); } catch {}
+      const fromAbs = String(text?.source || "").startsWith("抄録");   // 先に用意した文献(AI 採用候補)は、PDF の登録の前は、抄録が本文
       const mine = d.mine || { items: {} }; const ai = d.ai; const fin = d.final; const ed = (own(c) || isLead()) && !(mine.submitted && !isLead());
       const K = S.meta.item_keys, JA = S.meta.item_ja;
       const cell = (rec, k, editable, prefix) => { const it = (rec?.items || {})[k] || {}; return editable
@@ -221,7 +225,7 @@
       const hl = new Set(); (ai?.numbers?.evidence || []).forEach((e) => hl.add(e)); [mine, ai, fin, ...Object.values(d.others || {})].forEach((r) => Object.values(r?.items || {}).forEach((it) => (it.evidence || []).forEach((e) => hl.add(e))));
       const otherCols = Object.entries(d.others || {});
       $("#f45body").innerHTML = `<div class="split">
-        <div class="card" id="paraBox"><h3>本文の該当箇所 <button id="pdfBtn">PDF</button></h3>${text ? paraPanel(text, [...hl]) : `<p class="muted">本文がありません。<a href="#papers?cq=${esc(cqid)}">論文</a>で PDF を登録してください。</p>`}</div>
+        <div class="card" id="paraBox"><h3>本文の該当箇所 ${d.paper?.s3_key ? '<button id="pdfBtn">PDF</button>' : ""}</h3>${fromAbs ? `<p class="note">下の本文は、抄録(PubMed)です。AI下書きは、抄録から作っています。<a href="#papers?cq=${esc(cqid)}">論文</a>で PDF を登録すると、本文から作り直します。</p>` : ""}${text ? paraPanel(text, [...hl]) : `<p class="muted">本文がありません。<a href="#papers?cq=${esc(cqid)}">論文</a>で PDF を登録してください。</p>`}</div>
         <div class="card"><h3>判定(0 / -1 / -2) ${mine.submitted ? tag("提出済み", "ok") : ""} ${fin ? tag("確定", "ok") : d.reconcile_open ? tag("照合中", "run") : ""}</h3>
           <ol class="steps">${ai?.items
             ? `<li>AI下書きを確認する(段落 ID を押すと、本文の該当箇所に移る)</li><li>判定が異なる項目だけ修正し、理由を書く</li><li>「承認する」を押す。2名の内容が一致すると、確定する</li>`
@@ -240,7 +244,7 @@
             <label class="small">効果指標 ${sel(["RR", "OR", "HR", "MD", "SMD"], dv(mine.effect?.measure, ai?.effect?.measure), 'id="emeas"', true)} <input id="eval" value="${esc(dv(mine.effect?.value, ai?.effect?.value))}" size="6"> 95%信頼区間 [<input id="elo" value="${esc(dv(mine.effect?.ci_low, ai?.effect?.ci_low))}" size="6">, <input id="ehi" value="${esc(dv(mine.effect?.ci_high, ai?.effect?.ci_high))}" size="6">]</label></div>
           <div class="row"><label class="small">備考 <input id="note45" value="${esc(mine.note || "")}" size="60"></label></div>
           <div class="row">${ed ? `<button id="save45">一時保存</button> <button id="submit45" class="approve">承認する</button>` : ""} ${(d.reconcile_open && d.submitted.includes(S.me.name)) || isLead() ? `<button id="final45" class="approve">照合の結果を確定する</button>` : ""}</div>
-          ${ai?.paragraphs_used ? `<p class="small">AI下書きの根拠: ${ai.paragraphs_used.length} 段落(Method・Result)。モデル ${esc(ai.model)}</p>` : ""}</div></div>`;
+          ${ai?.paragraphs_used ? `<p class="small">AI下書きの根拠: ${ai.paragraphs_used.length} 段落(${ai.basis === "抄録" ? "抄録" : "Method・Result"})。モデル ${esc(ai.model)}</p>` : ""}</div></div>`;
       if (text) wireParas($("#paraBox"));
       $("#pdfBtn")?.addEventListener("click", async () => { try { const r = await api(`/papers/${cqid}/${pmid}/pdf-url`); window.open(r.url, "_blank"); } catch (e) { toast(e.message, true); } });
       m.querySelectorAll("a[data-para]").forEach((a) => a.addEventListener("click", (ev) => { ev.preventDefault(); const el = m.querySelector(`.para[data-id="${a.dataset.para}"]`); if (el) { el.style.display = ""; el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.add("flash"); } }));

@@ -227,10 +227,12 @@ def cq_records(cq):
     """1つの CQ について記録を読み、件数にする。推測はしない。
     戻り値: (counts, units)。units: (PMID, アウトカム) → {"submitted": [提出した評価者], "final": 確定の記録の有無}"""
     cqid = cq["id"]; outs = cq.get("outcomes") or []
-    papers = query("PAPER", f"{cqid}#")
+    papers = member_papers(query("PAPER", f"{cqid}#"))   # 委員が登録した論文(AI 採用候補として先に用意しただけの文献は、SR-5 の対象に数えない)
+    reg = {p["pmid"] for p in papers}
     units = {}
     for r in query("F45", f"{cqid}#"):
         base, reviewer = r["sk"].rsplit("#", 1); _, pmid, outcome = base.split("#", 2)
+        if pmid not in reg and reviewer == "AI": continue   # 先に用意した文献の AI下書きだけの記録
         u = units.setdefault((pmid, outcome), {"submitted": [], "final": False})
         if reviewer == "確定": u["final"] = True
         elif reviewer != "AI" and r.get("submitted"): u["submitted"].append(reviewer)
@@ -407,6 +409,11 @@ def route(method, parts, body, user):
         require(user, ROLE_ADMIN)
         if not get("CQ", str(body.get("cq") or "")): return resp(404, {"error": "ありません"})
         return resp(200, title_round(str(body["cq"]), user))
+    if head == "admin" and parts[1:2] == ["prepare"] and method == "POST":
+        # POST /admin/prepare {"cq": "P1"}  AI 採用候補の書類(「論文」への登録、抄録からの SR-5 の AI下書き)の用意を、1回分だけ進める(残りがなくなるまで、setup_portal.sh が繰り返し呼ぶ)
+        require(user, ROLE_ADMIN)
+        if not get("CQ", str(body.get("cq") or "")): return resp(404, {"error": "ありません"})
+        return resp(200, prepare_round(str(body["cq"]), user))
     if head == "admin" and parts[1:2] == ["ai-screen"]:
         require(user, ROLE_ADMIN); return resp(200, ai_screen_all(user) if method == "POST" else ai_screen_status())
     if head == "phase":
@@ -747,7 +754,8 @@ def auto_drafts(cqid, pmid):
     if not FUNCTION: return
     c = get("CQ", cqid) or {}
     for o in c.get("outcomes") or []:
-        if not get("F45", f45_key(cqid, pmid, o, "AI")): request_draft({"name": "自動(本文の抽出後)", "email": ""}, cqid, pmid, o)
+        a = get("F45", f45_key(cqid, pmid, o, "AI"))
+        if not a or a.get("basis") == "抄録": request_draft({"name": "自動(本文の抽出後)", "email": ""}, cqid, pmid, o)   # 抄録から作った下書きは、本文から作り直す
 
 
 def save_text(user, cqid, pmid, p, pages, source):
@@ -781,18 +789,21 @@ def papers(method, parts, body, user):
             elif r.get("submitted") and reviewer not in u["submitted"]: u["submitted"].append(reviewer)
         rows = sorted(query("PAPER", f"{parts[1]}#"), key=lambda p: p["pmid"])
         fill_biblio(rows, cands)
-        pdfs = pdf_keys(parts[1])
+        pdfs = pdf_keys(parts[1]); recs = {}
+        for r in query("SCR", f"{parts[1]}#"): recs.setdefault(r["pmid"], []).append(r)
         for p in rows:
-            cd = cands.get(p["pmid"]) or {}
+            cd = cands.get(p["pmid"]) or {}; rs = recs.get(p["pmid"], [])
+            scr = {"ai": (cd.get("ai_s1") or {}).get("decision", ""), "s1": stage_result(cd, rs, "s1")["decision"] if cd else "", "s2": stage_result(cd, rs, "s2")["decision"] if cd else ""}   # スクリーニングの記録(AI の下書き、一次・二次の結果)
             out.append({**paper_view(p, user, ai.get(p["pmid"])), "title": p.get("title") or cd.get("title", ""), **{k: cd.get(k) or p.get(k, "") for k in ("authors", "journal", "year")},
-                        "has_pdf": p.get("s3_key") in pdfs if pdfs is not None else bool(p.get("s3_key")), "sr5": sr5.get(p["pmid"], {"submitted": [], "final": False})})
+                        "has_pdf": bool(p.get("s3_key")) and (p.get("s3_key") in pdfs if pdfs is not None else True), "prepared": bool(p.get("prepared")), "screen": scr, "sr5": sr5.get(p["pmid"], {"submitted": [], "final": False})})
         return resp(200, out)
     if method == "GET" and len(parts) == 3 and parts[2] == "adopted":
         # GET /papers/<cq>/adopted  二次スクリーニングの結果が「採用」で、「論文」に未登録の文献(書誌付き)と、記録の件数。「論文」の画面が、スクリーニングの記録を表示するために使う
         if not get("CQ", parts[1]): return resp(404, {"error": "ありません"})
-        cs, recs = screen_data(parts[1]); L = classify(cs, recs); reg = {p["pmid"] for p in query("PAPER", f"{parts[1]}#")}
-        return resp(200, {"unregistered": [{"pmid": cd["pmid"], **{k: cd.get(k, "") for k in ("title", "authors", "journal", "year")}, "by": r2.get("by", "")} for cd, _, r2 in L["s2_include"] if cd["pmid"] not in reg],
-                          "counts": {"s1_target": len(L["s1_target"]), "s2_target": len(L["s2_target"]), "s2_include": len(L["s2_include"]), "registered": sum(1 for cd, _, _ in L["s2_include"] if cd["pmid"] in reg), "papers": len(reg)}})
+        cs, recs = screen_data(parts[1]); L = classify(cs, recs); allp = query("PAPER", f"{parts[1]}#"); have = {p["pmid"] for p in allp}; reg = {p["pmid"] for p in member_papers(allp)}
+        return resp(200, {"unregistered": [{"pmid": cd["pmid"], **{k: cd.get(k, "") for k in ("title", "authors", "journal", "year")}, "by": r2.get("by", "")} for cd, _, r2 in L["s2_include"] if cd["pmid"] not in have],   # 表に行がない文献(行がある文献は、その行に出す)
+                          "counts": {"s1_target": len(L["s1_target"]), "s2_target": len(L["s2_target"]), "s2_include": len(L["s2_include"]), "registered": sum(1 for cd, _, _ in L["s2_include"] if cd["pmid"] in reg), "papers": len(reg),
+                                     "prepared": len(have - reg), "ai_include": sum(1 for cd in cs if (cd.get("ai_s1") or {}).get("decision") == "採用候補")}})
     if len(parts) < 3: return resp(400, {"error": "CQ と PMID が必要です"})
     cqid, pmid = parts[1], re.sub(r"\D", "", parts[2])
     c = get("CQ", cqid)
@@ -814,6 +825,10 @@ def papers(method, parts, body, user):
             fill_biblio([p], {x["pmid"]: x for x in [get("CAND", f"{cqid}#{pmid}")] if x}, save=False)   # スクリーニングの候補にない PMID は、PubMed から、タイトル・著者・雑誌・発行年を取る
             p = put("PAPER", p.pop("sk"), p)
             bump(cqid); audit(user, "論文の登録", f"{cqid} / PMID {pmid}", body.get("title", ""))
+        elif p.get("prepared") or not p.get("s3_key"):   # 先に用意してあった文献(AI 採用候補)を、委員が登録する
+            p.pop("prepared", None); p.update({"s3_key": key, "registered_by": user["name"] or user["email"]})
+            if body.get("title") and not p.get("title"): p["title"] = str(body["title"])
+            put("PAPER", p["sk"], p); bump(cqid); audit(user, "論文の登録", f"{cqid} / PMID {pmid}", "先に用意してあった文献(AI 採用候補)を登録")
         url = s3().generate_presigned_url("put_object", Params={"Bucket": BUCKET, "Key": key, "ContentType": "application/pdf"}, ExpiresIn=900)
         return resp(200, {"url": url, "key": key})
     if method == "POST" and sub == "extract":
@@ -935,12 +950,11 @@ def run_draft45(ev):
         c = get("CQ", cqid); p = get("PAPER", paper_key(cqid, pmid))
         from extract_text import relevant
         draft45 = ai_module()
-        text = json.loads(s3().get_object(Bucket=BUCKET, Key=p["text_key"])["Body"].read())
-        paras = relevant(text["paragraphs"])
+        text = json.loads(s3().get_object(Bucket=BUCKET, Key=p["text_key"])["Body"].read()); from_abs = str(text.get("source", "")).startswith("抄録")
+        paras = text["paragraphs"] if from_abs else relevant(text["paragraphs"])
         if not paras: return resp(400, {"error": "画像の PDF のため、AI下書きを作成できません"})
         out = draft45.draft(c["title"], pico_of(c)["P"], pico_of(c)["I"], outcome, paras)
-        rec = {"cq": cqid, "pmid": pmid, "outcome": outcome, "reviewer": "AI", "status": "下書き", "items": out["items"], "study": out.get("study") or {}, "design": out.get("design"),
-               "counts": out.get("counts") or {}, "effect": out.get("effect") or {}, "numbers": out.get("numbers") or {}, "model": draft45.model_id(), "paragraphs_used": [x["id"] for x in paras], "at": now()}
+        rec = draft_record(cqid, pmid, outcome, out, paras, draft45.model_id(), from_abs)
         put("F45", key, rec); audit(user, "SR-5の下書きを作成", f"{cqid} / PMID {pmid} / {outcome}", f"段落 {len(paras)}件を根拠に。" + summarize_items(out["items"]))
         return {"ok": True}
     except Exception as e:
@@ -1151,7 +1165,8 @@ def minds_book(cqid, c):
     """Minds書類(xlsx のバイト列)"""
     import export_minds
     c = {**c, "pico": pico_of(c)}
-    papers = query("PAPER", f"{cqid}#"); finals = [r for r in query("F45", f"{cqid}#") if r["sk"].endswith("#確定")]
+    papers = query("PAPER", f"{cqid}#"); f45s = query("F45", f"{cqid}#"); finals = [r for r in f45s if r["sk"].endswith("#確定")]
+    drafts = [r for r in f45s if r["sk"].endswith("#AI") and r.get("status") == "下書き"]   # 確定の前の文献は、AI下書きを載せる(先に用意した書類。状態の列で区別する)
     aud = [a for a in sorted(query("AUDIT"), key=lambda a: a["sk"]) if str(a.get("target", "")).startswith(c["title"])]
     cands, recs = screen_data(cqid); rows = []
     for cd in cands:
@@ -1161,7 +1176,7 @@ def minds_book(cqid, c):
                      "s1": {"decision": "一次を経ない"} if cd.get("direct") else stage_result(cd, rs, "s1"), "s2": stage_result(cd, rs, "s2"), "s1_reviewers": who("s1"), "s2_reviewers": who("s2"),
                      "why": " / ".join(f"{STAGE_JA[st]}: {fin[st].get('why', '')}({fin[st].get('by', '')})。第三者の意見({fin[st].get('opinion_by', '')}): {fin[st].get('opinion', '')}" for st in ("s1", "s2") if fin.get(st))})
     scr = {"searches": sorted(query("SEARCH", f"{cqid}#"), key=lambda r: r.get("date", "")), "flow": flow(cqid, cands, recs), "rows": rows}
-    return export_minds.build(c, papers, finals, query("SR8", f"{cqid}#"), get("ETD", cqid), get("GL2023", cqid), aud, screening=scr)
+    return export_minds.build(c, papers, finals, query("SR8", f"{cqid}#"), get("ETD", cqid), get("GL2023", cqid), aud, screening=scr, drafts=drafts)
 
 
 # Minds 様式ごとの出力(共有ドライブの 新規ガイドライン作成/Chap4_SR/SR_n、Chap6_推奨 に、CQ ごとのファイルとして置く)
@@ -1297,7 +1312,7 @@ fname = lambda t: re.sub(r"[^\w一-龥ぁ-んァ-ン・()、]", "_", str(t))   #
 
 
 def cq_data(i):
-    return {"etd": get("ETD", i), "gl2023": get("GL2023", i), "papers": sorted(query("PAPER", f"{i}#"), key=lambda p: p["pmid"]), "cands": {x["pmid"]: x for x in query("CAND", f"{i}#")},
+    return {"etd": get("ETD", i), "gl2023": get("GL2023", i), "papers": sorted(member_papers(query("PAPER", f"{i}#")), key=lambda p: p["pmid"]), "cands": {x["pmid"]: x for x in query("CAND", f"{i}#")},
             "searches": sorted(query("SEARCH", f"{i}#"), key=lambda r: (r.get("date", ""), r["sk"])), "flow": flow_cached(i)}
 
 
@@ -1463,6 +1478,141 @@ def agreed(versions):
     for n, v in versions.items(): groups.setdefault(json.dumps(plain(v), ensure_ascii=False, sort_keys=True), []).append(n)
     k, names = max(groups.items(), key=lambda kv: len(kv[1]), default=(None, []))
     return (json.loads(k), sorted(names)) if len(names) >= 2 else (None, [])
+
+
+def member_papers(papers):
+    """委員が「論文」に登録した論文。AI 採用候補として、プログラムが先に用意しただけの文献(prepared)を除く。"""
+    return [p for p in papers if not p.get("prepared")]
+
+
+def draft_record(cqid, pmid, outcome, out, paras, model, from_abs):
+    """SR-5 の AI下書きの記録。basis: 下書きの根拠(抄録から作ったときだけ「抄録」。PDF の本文から作ったときは付けない)。"""
+    rec = {"cq": cqid, "pmid": pmid, "outcome": outcome, "reviewer": "AI", "status": "下書き", "items": out["items"], "study": out.get("study") or {}, "design": out.get("design"),
+           "counts": out.get("counts") or {}, "effect": out.get("effect") or {}, "numbers": out.get("numbers") or {}, "model": model, "paragraphs_used": [x["id"] for x in paras], "at": now()}
+    if from_abs: rec["basis"] = "抄録"
+    return rec
+
+
+ABS_SOURCE = "抄録(PubMed)"
+ABS_LABEL = r"(?:^|(?<=[.!?] ))(?=[A-Z][A-Za-z /&,-]{2,40}: )"   # PubMed の抄録の区分(BACKGROUND: 、METHODS: など)の前
+
+
+def abstract_paragraphs(pmid, abstract):
+    """抄録を、段落 ID 付きの段落にする(SR-5 の下書きの根拠として示すため)。区分(METHODS: など)があれば区分ごと、なければ文ごと。ID は <PMID>-a001 の形(PDF の本文の段落 ID(-p001)と区別する)。"""
+    t = re.sub(r"\s+", " ", str(abstract or "")).strip()
+    parts = [x.strip() for x in re.split(ABS_LABEL, t) if x.strip()]
+    if len(parts) <= 1: parts = [x.strip() for x in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])", t) if x.strip()]
+    def sec(x):
+        m = re.match(r"^([A-Z][A-Za-z /&,-]{2,40}): ", x); lab = (m.group(1) if m else "").lower()
+        return "methods" if re.search(r"method|design|patient|participant|setting|intervention|material", lab) else "results" if re.search(r"result|finding", lab) else "abstract"
+    return [{"id": f"{pmid}-a{i + 1:03d}", "page": 0, "section": sec(x), "text": x} for i, x in enumerate(parts)]
+
+
+PREP_PARALLEL = 4   # 1回の呼び出しで、同時に下書きを作る文献の数
+PREP_TRIES = 2      # 1つの文献の下書きを試みる回数の上限(混雑以外の理由で作れないとき)
+
+
+def prep_targets(cqid):
+    """書類を先に用意する文献: AI の一次スクリーニングが「採用候補」、または委員の一次の結果が採用・保留、二次の結果が採用、一次を経ずに追加した文献。委員の結果が除外の文献は、用意しない。
+    (統括委員長の指示 2026-12-02: 採用候補を含め、Minds の書類を先に用意し、委員が確認・修正する)"""
+    cands, recs = screen_data(cqid); out = []
+    for cd in cands:
+        rs = recs.get(cd["pmid"], []); r1 = stage_result(cd, rs, "s1")["decision"]; r2 = stage_result(cd, rs, "s2")["decision"]
+        if "除外" in (r1, r2): continue
+        if (cd.get("ai_s1") or {}).get("decision") == "採用候補" or r1 in ("採用", "保留") or r2 == "採用" or cd.get("direct"): out.append(cd)
+    return out
+
+
+def prep_state(cqid, c=None):
+    """先に用意する文献ごとの、残りの作業。戻り値: (対象の文献, 残り [(文献, 論文の記録, 下書きがないアウトカム)], 下書きを作れなかった文献の数, 抄録がない文献の数, 全てのアウトカムの下書きがある文献の数)"""
+    c = c or get("CQ", cqid) or {}; outs = c.get("outcomes") or []; targets = prep_targets(cqid)
+    papers = {p["pmid"]: p for p in query("PAPER", f"{cqid}#")}; absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}
+    ai = {}
+    for r in query("F45", f"{cqid}#"):
+        base, reviewer = r["sk"].rsplit("#", 1)
+        if reviewer == "AI": _, pm, o = base.split("#", 2); ai[(pm, o)] = r
+    todo = []; failed = 0; noabs = 0; ready = 0
+    for cd in targets:
+        p = papers.get(cd["pmid"]); has_text = bool(p and p.get("text_key"))
+        if not has_text and not str(absd.get(cd["pmid"]) or "").strip():
+            noabs += 1
+            if not p: todo.append((cd, None, []))   # 抄録がない文献は、書誌だけを「論文」に入れる
+            continue
+        need = []; gave_up = False
+        for o in outs:
+            a = ai.get((cd["pmid"], o))
+            if a and a.get("status") in ("下書き", "作成中"): continue
+            if a and a.get("status") == "失敗" and int(a.get("prep_tries") or 0) >= PREP_TRIES: gave_up = True; continue
+            need.append(o)
+        if need or not p or not has_text: todo.append((cd, p, need))
+        elif gave_up: failed += 1
+        else: ready += 1
+    return targets, todo, failed, noabs, ready
+
+
+def prep_counts(cqid, c=None):
+    """先に用意する書類の、記録の件数。prep_targets: 対象の文献、prep_ready: SR-5 の下書きがある文献、prep_left: 残り、prep_failed: 下書きを作れなかった件数、prep_no_abstract: 抄録がない文献。"""
+    targets, todo, failed, noabs, ready = prep_state(cqid, c); st = get("PREP", cqid) or {}
+    return {"prep_targets": len(targets), "prep_left": len(todo), "prep_failed": failed, "prep_no_abstract": noabs, "prep_ready": ready, "prep_status": st.get("status", ""), "prep_error": st.get("error", "")}
+
+
+def prepare_round(cqid, user):
+    """AI 採用候補の書類の用意を、1回分だけ進める(最大 PREP_PARALLEL 件)。文献を「論文」に入れ(書誌)、抄録を段落にして保存し、抄録から SR-5 の AI下書き(研究特性を含む)を作る。
+    戻り値: 状態の記録(PREP。status: 途中 / 完了 / 失敗)。自分自身を呼んで続けない(続きは、setup_portal.sh が、残りがなくなるまで繰り返し呼ぶ)。
+    下書きは、委員が確認・修正する出発点であり、判定ではない。委員が PDF を登録したときは、本文から作り直す(auto_drafts)。"""
+    import time, concurrent.futures as cf
+    c = get("CQ", cqid); st = get("PREP", cqid) or {}; prev = int(st.get("done", 0)) if st.get("status") == "途中" else 0
+    try:
+        draft45 = ai_module(); targets, todo, failed, noabs, ready = prep_state(cqid, c)
+        if todo:
+            single = bool(st.get("single")) and st.get("status") == "途中"; busy = int(st.get("busy", 0)) if st.get("status") == "途中" else 0
+            batch = todo[:1 if single else PREP_PARALLEL]; t0 = time.time(); jobs = []; P_ = pico_of(c)
+            for cd, p, need in batch:   # 記録の読み書きは、この流れの中で行う(同時に行うのは、AI の呼び出しだけ)
+                pmid = cd["pmid"]
+                if not p:
+                    p = put("PAPER", paper_key(cqid, pmid), {"cq": cqid, "pmid": pmid, "title": cd.get("title", ""), "s3_key": "", "status": "先に用意(AI 採用候補)", "prepared": True, "registered_by": "", "chars": {}})
+                paras = None
+                if not p.get("text_key"):
+                    ab = (get("ABS", f"{cqid}#{pmid}") or {}).get("abstract", ""); paras = abstract_paragraphs(pmid, ab)
+                    if paras:
+                        key = f"text/{cqid}/{pmid}.json"
+                        s3().put_object(Bucket=BUCKET, Key=key, Body=json.dumps({"pmid": pmid, "pages": 0, "source": ABS_SOURCE, "paragraphs": paras}, ensure_ascii=False).encode(), ContentType="application/json")
+                        p.update({"text_key": key, "n_paragraphs": len(paras), "text_source": ABS_SOURCE, "sections": {s_: sum(1 for x in paras if x["section"] == s_) for s_ in ("abstract", "methods", "results", "discussion", "other")}}); put("PAPER", p["sk"], p)
+                if not need or paras == []: continue
+                if paras is None:
+                    text = json.loads(s3().get_object(Bucket=BUCKET, Key=p["text_key"])["Body"].read()); from_abs = str(text.get("source", "")).startswith("抄録")
+                    from extract_text import relevant
+                    paras = text["paragraphs"] if from_abs else relevant(text["paragraphs"])
+                else: from_abs = True
+                for o in need: jobs.append((pmid, o, paras, from_abs))
+            def one(job):
+                pmid, o, paras, from_abs = job
+                try: return job, draft45.draft(c["title"], P_["P"], P_["I"], o, paras), None
+                except Exception as ex: return job, None, ex
+            if len(jobs) <= 1: results = [one(j) for j in jobs]
+            else:
+                with cf.ThreadPoolExecutor(len(jobs)) as pool: results = list(pool.map(one, jobs))
+            made = 0; errs = []
+            for (pmid, o, paras, from_abs), out, err in results:
+                key = f45_key(cqid, pmid, o, "AI")
+                if err is None: put("F45", key, draft_record(cqid, pmid, o, out, paras, draft45.model_id(), from_abs)); made += 1; continue
+                errs.append(err)
+                if type(err).__name__ not in TRANSIENT:   # 混雑以外の理由(応答が規定の形でない など)。回数を記録し、上限を超えたら、この文献の下書きは作らない
+                    old = get("F45", key) or {}
+                    put("F45", key, {"cq": cqid, "pmid": pmid, "outcome": o, "reviewer": "AI", "status": "失敗", "error": f"{type(err).__name__}: {err}"[:500], "prep_tries": int(old.get("prep_tries") or 0) + 1, "at": now()})
+            bump(cqid); targets, todo2, failed, noabs, ready = prep_state(cqid, c)
+            hard = [e for e in errs if type(e).__name__ not in TRANSIENT]; soft = [e for e in errs if type(e).__name__ in TRANSIENT]
+            rec = {"cq": cqid, "status": "途中", "done": prev + made, "left": len(todo2), "targets": len(targets), "failed": failed, "no_abstract": noabs, "at": now(), "sec": int(time.time() - t0), "parallel": len(batch),
+                   "single": single or bool(soft), "busy": (busy + 1) if soft and not made else 0, "error": f"{type(errs[0]).__name__}: {errs[0]}"[:300] if errs else ""}
+            if soft and len(batch) == 1 and rec["busy"] >= 3: rec["status"] = "失敗"
+            if rec["left"] and rec["status"] != "失敗" or rec["status"] == "失敗": return put("PREP", cqid, rec)
+            st = rec
+        if st.get("done") and st.get("status") != "完了":
+            audit(user, "AI 採用候補の書類の用意", cqid, f"対象 {len(targets)}件。SR-5 の下書きがある文献 {ready}件(今回作成した下書き {st.get('done')}件)、下書きを作れなかった文献 {failed}件、抄録がない文献 {noabs}件(下書き。確認・修正は委員が行う)。モデル {draft45.model_id()}")
+        return put("PREP", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "targets": len(targets), "failed": failed, "no_abstract": noabs, "at": now(), "sec": int(st.get("sec") or 0)})
+    except Exception as ex:
+        import traceback; traceback.print_exc()
+        return put("PREP", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": prev, "left": len(prep_state(cqid)[1]), "at": now()})
 
 
 def fill_biblio(papers, cands, save=True, limit=30):
@@ -1679,18 +1829,22 @@ def redo_sr(user, version, old_queries=None):
                          or bool(re.search(r"式の出典: .*開始日の根拠: .*検索日時 \d{4}-\d{2}-\d{2}", str(r.get("note", "")))))                                  # 取り込みのスクリプト(run_search.py --import)が付けた備考
     out = {}; tot = {"searches": 0, "removed": 0, "kept": 0, "member_searches": 0}
     for c in in_plan_order(query("CQ")):
-        cqid = c["id"]; judged = {r["pmid"] for r in query("SCR", f"{cqid}#")}; papers = {p["pmid"] for p in query("PAPER", f"{cqid}#")}
+        cqid = c["id"]; judged = {r["pmid"] for r in query("SCR", f"{cqid}#")}; allp = query("PAPER", f"{cqid}#"); papers = {p["pmid"] for p in member_papers(allp)}; prep = {p["pmid"]: p for p in allp if p.get("prepared")}
         allsr = query("SEARCH", f"{cqid}#"); srch = [r for r in allsr if by_plan(r)]; sids = {r["id"] for r in srch}; member_sids = {r["id"] for r in allsr} - sids
         cands = [cd for cd in query("CAND", f"{cqid}#") if cd.get("source") in DB_SOURCES and cd.get("search_id") not in member_sids]
         keep = [cd for cd in cands if cd["pmid"] in judged or cd["pmid"] in papers or cd.get("final")]; drop = [cd for cd in cands if cd not in keep]
         imps = [r for r in query("SCRIMP", f"{cqid}#") if r.get("source") in DB_SOURCES and r.get("search_id") not in member_sids]
         tot["member_searches"] += len(member_sids)
-        if not (srch or drop or imps or get("SEARCHRUN", cqid) or get("AISCR", cqid)): continue
+        if not (srch or drop or imps or get("SEARCHRUN", cqid) or get("AISCR", cqid) or get("PREP", cqid)): continue
         with table().batch_writer() as bw:
             for r in srch: bw.delete_item(Key={"pk": "SEARCH", "sk": r["sk"]})
             for r in imps: bw.delete_item(Key={"pk": "SCRIMP", "sk": r["sk"]})
             for cd in drop: bw.delete_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}); bw.delete_item(Key={"pk": "ABS", "sk": f"{cqid}#{cd['pmid']}"})
-            bw.delete_item(Key={"pk": "SEARCHRUN", "sk": cqid}); bw.delete_item(Key={"pk": "AISCR", "sk": cqid})
+            for cd in drop:   # 除いた文献について、先に用意した記録(「論文」の行と、AI下書き)も除く
+                if cd["pmid"] in prep:
+                    bw.delete_item(Key={"pk": "PAPER", "sk": prep[cd["pmid"]]["sk"]})
+                    for o in c.get("outcomes") or []: bw.delete_item(Key={"pk": "F45", "sk": f45_key(cqid, cd["pmid"], o, "AI")})
+            bw.delete_item(Key={"pk": "SEARCHRUN", "sk": cqid}); bw.delete_item(Key={"pk": "AISCR", "sk": cqid}); bw.delete_item(Key={"pk": "PREP", "sk": cqid})
         bump(cqid); out[cqid] = {"title": c["title"], "searches": len(srch), "removed": len(drop), "kept": len(keep)}
         for k in ("searches", "removed", "kept"): tot[k] += out[cqid][k]
         audit(user, "SR のやり直し", cqid, f"{version} 版。プログラムが登録した検索の記録 {len(srch)}件と、データベース検索の文献 {len(drop)}件を除いた。委員の判定または登録がある文献 {len(keep)}件は残した")
@@ -1708,12 +1862,12 @@ def sr_status():
         imps = [b for b in query("SCRIMP", f"{cqid}#") if b.get("search_id") in cur_ids]
         added = sum(len(b.get("added") or []) for b in imps); dup = sum(len(b.get("duplicates") or []) for b in imps); bad = sum(int(b.get("invalid") or 0) for b in imps); hits = sum(int(r.get("hits") or 0) for r in cur)
         cands = query("CAND", f"{cqid}#"); db = [cd for cd in cands if cd.get("source") in DB_SOURCES]; sr_ids = {r["id"] for r in allsr}
-        judged = {r["pmid"] for r in query("SCR", f"{cqid}#")} | {p["pmid"] for p in query("PAPER", f"{cqid}#")}
+        judged = {r["pmid"] for r in query("SCR", f"{cqid}#")} | {p["pmid"] for p in member_papers(query("PAPER", f"{cqid}#"))}
         kept = [cd for cd in db if cd.get("search_id") not in sr_ids]; kept_bare = [cd["pmid"] for cd in kept if cd["pmid"] not in judged and not cd.get("final")]
         ai = {k: sum(1 for cd in db if (cd.get("ai_s1") or {}).get("decision") == k) for k in ("採用候補", "判定なし", "除外")}; st = get("AISCR", cqid) or {}
         out[cqid] = {"title": c["title"], "plan": len(plan), "searched": len({r.get("plan_id") for r in cur}), "hits": hits, "added": added, "duplicates": dup, "invalid": bad,
                      "db": len(db), "db_current": sum(1 for cd in db if cd.get("search_id") in cur_ids), "db_other_search": sum(1 for cd in db if cd.get("search_id") in sr_ids - cur_ids), "other_searches": len(other_sr),
-                     "kept": len(kept), "kept_without_record": sorted(kept_bare)[:20], "non_db": len(cands) - len(db), "ai": ai, "title_left": len(title_todo(cqid)), "title_status": st.get("status", ""),
+                     "kept": len(kept), "kept_without_record": sorted(kept_bare)[:20], "non_db": len(cands) - len(db), "ai": ai, "title_left": len(title_todo(cqid)), "title_status": st.get("status", ""), **prep_counts(cqid, c),
                      "consistent": len({r.get("plan_id") for r in cur}) == len(plan) and hits == added + dup + bad and not kept_bare}
     return out
 
@@ -1866,7 +2020,7 @@ def flow(cqid, cands=None, recs=None):
     for k in ("s1_target", "s1_include", "s1_hold", "s1_exclude", "s1_open", "s1_conflict", "direct", "s2_target", "s2_include", "s2_exclude", "s2_open", "s2_conflict"): f[k] = len(L[k])
     for _, _, r2 in L["s2_exclude"]: f["s2_reasons"][r2.get("reason") or "理由の記録なし"] = f["s2_reasons"].get(r2.get("reason") or "理由の記録なし", 0) + 1
     f["ai"] = {k: sum(1 for c, _, _ in L["all"] if (c.get("ai_s1") or {}).get("decision") == k) for k in ("採用候補", "判定なし", "除外")}   # AI の一次スクリーニング(下書き)の件数
-    papers = {p["pmid"] for p in query("PAPER", f"{cqid}#")}
+    papers = {p["pmid"] for p in member_papers(query("PAPER", f"{cqid}#"))}   # 委員が登録した論文(先に用意しただけの文献を除く)
     f["registered"] = sum(1 for c, _, _ in L["s2_include"] if c["pmid"] in papers)
     f["papers"] = len(papers); f["papers_unscreened"] = len(papers - {c["pmid"] for c in cands})   # スクリーニングの記録がなく登録済みの論文(2023年版の引用文献として取り込んだ論文など)
     return f

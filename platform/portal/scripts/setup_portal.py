@@ -52,6 +52,14 @@ def verify(tok):
     if failed: out.append((False, f"タイトルスクリーニング: 失敗した項目 {'、'.join(failed)}。もう一度 ./setup_portal.sh を実行すると、残りを続けます。上の「失敗」の行を、そのまま貼ってください"))
     elif left: out.append((None, f"タイトルスクリーニング: 残り {left}件(" + "、".join(f"{v['title']} {v['title_left']}件" for v in sr.values() if v.get("title_left")) + ")。文献の登録は済んでいます。もう一度 ./setup_portal.sh を実行すると、続きから判定します"))
     else: out.append((bool(sr), "タイトルスクリーニング: 残り 0件"))
+    # 採用候補の書類の用意(「論文」への登録と、抄録からの SR-5 の AI下書き): 残りがなければ OK。残りがあり、失敗の記録がなければ、未完了(None)
+    for v in sr.values():
+        if v.get("prep_targets"): print(f"  {v['title']}: 書類を先に用意する文献 {v['prep_targets']}件(SR-5 の下書きあり {v.get('prep_ready', 0)}件、抄録がない文献 {v.get('prep_no_abstract', 0)}件、下書きを作れなかった文献 {v.get('prep_failed', 0)}件、残り {v.get('prep_left', 0)}件)")
+    pl = sum(v.get("prep_left", 0) for v in sr.values()); pf = [f"{v['title']}(残り {v['prep_left']}件。{v.get('prep_error', '')})" for v in sr.values() if v.get("prep_left") and v.get("prep_status") == "失敗"]
+    tot = lambda k: sum(v.get(k, 0) for v in sr.values())
+    if pf: out.append((False, f"採用候補の書類の用意: 失敗した項目 {'、'.join(pf)}。もう一度 ./setup_portal.sh を実行すると、残りを続けます。上の「失敗」の行を、そのまま貼ってください"))
+    elif pl: out.append((None, f"採用候補の書類の用意: 残り {pl}件(" + "、".join(f"{v['title']} {v['prep_left']}件" for v in sr.values() if v.get("prep_left")) + ")。もう一度 ./setup_portal.sh を実行すると、続きから用意します"))
+    else: out.append((bool(sr), f"採用候補の書類の用意: 対象 {tot('prep_targets')}件。SR-5 の下書きあり {tot('prep_ready')}件、抄録がない文献 {tot('prep_no_abstract')}件、下書きを作れなかった文献 {tot('prep_failed')}件、残り 0件"))
     return out
 
 
@@ -62,13 +70,21 @@ def search_step(email):
     if bad: raise SystemExit("; ".join(bad))
 
 
+def prepare_step(email):
+    """AI 採用候補の書類(「論文」への登録、抄録からの研究特性と SR-5 の AI下書き)を、先に用意する。委員は、用意された書類を確認・修正する。"""
+    import admin_user, run_search
+    bad = run_search.prepare_in_portal(admin_user.token(email))
+    if bad: raise SystemExit("; ".join(bad))
+
+
 def main(email=None):
     import admin_user, upload_docs, import_soron2023, import_search_reference, ai_model
     steps = [("企画書の項目と担当", lambda: admin_user.seed(email)), ("手順書", lambda: upload_docs.main(email)), ("2023年版の総論", lambda: import_soron2023.main(email)),
              ("2023年版の CQ の記述", lambda: admin_user.gl2023(os.path.join(ROOT, "data", "gl2023", "etd_2023.json"), email)),
              ("検索の参考資料", lambda: import_search_reference.main(email)), ("アウトカム CIPN", lambda: admin_user.outcomes(email)),
              ("AI のモデルの確認(AWS の一覧にあるモデルを、実際に呼んで確かめ、ポータルに記録する)", lambda: ai_model.main(email)),
-             ("文献の検索と、AI の一次スクリーニング(タイトル・抄録の規則)", lambda: search_step(email))]
+             ("文献の検索と、AI の一次スクリーニング(タイトル・抄録の規則)", lambda: search_step(email)),
+             ("採用候補の書類の用意(「論文」への登録、抄録からの研究特性と SR-5 の AI下書き)", lambda: prepare_step(email))]
     failed = []
     for name, fn in steps:
         print(f"\n===== {name} =====")
@@ -80,7 +96,7 @@ def main(email=None):
     for ok, msg in res: print(("[未完了] " if ok is None else "[OK] " if ok else "[NG] ") + msg)
     bad = [m for ok, m in res if ok is False] + [f"{n}: {m}" for n, m in failed]; rest = [m for ok, m in res if ok is None]
     print("\n" + ("登録されていないものがあります。上の [NG] の行を確認してください。" if bad else
-                  "登録は、全て済んでいます。タイトルスクリーニングに、残りがあります。もう一度 ./setup_portal.sh を実行してください(続きから判定します)。" if rest else "全て登録されています。"))
+                  "登録は、全て済んでいます。AI の下書き(上の [未完了] の行)に、残りがあります。もう一度 ./setup_portal.sh を実行してください(続きから行います)。" if rest else "全て登録されています。"))
     return 1 if bad or rest else 0
 
 

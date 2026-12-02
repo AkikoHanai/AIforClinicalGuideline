@@ -28,7 +28,7 @@ def v(x):
     return "" if x is None else x
 
 
-def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, screening=None):
+def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, screening=None, drafts=None):
     """cq: CQ item。papers: PAPER items。finals: SR-5の確定レコード。sr8_rows: SR8 items。etd: ETD item。gl2023: GL2023 item。audit: 作成経過"""
     wb = openpyxl.Workbook()
     ws = wb.active; ws.title = "CQ"
@@ -70,15 +70,20 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
     style(ws, widths=[11, 44, 30, 16, 20, 8, 22, 12, 8, 22, 12, 30, 30, 30])
 
     ws = wb.create_sheet("研究特性")
-    ws.append(["PMID", "タイトル", "デザイン", "がん種", "化学療法の分類", "薬剤名", "全症例数", "介入群症例数", "介入", "対照", "評価時点", "本文"])
+    ws.append(["PMID", "タイトル", "デザイン", "がん種", "化学療法の分類", "薬剤名", "全症例数", "介入群症例数", "介入", "対照", "評価時点", "本文", "研究特性の状態"])
+    drafts = drafts or []; dstudy = {}
+    for d_ in drafts: dstudy.setdefault(d_["pmid"], d_)
+    src = lambda d_: "AI下書き(委員の確定前" + ("。抄録から" if d_.get("basis") == "抄録" else "") + ")"
     for p in sorted(papers, key=lambda p: p["pmid"]):
-        ch = p.get("chars") or {}
-        ws.append([p["pmid"], p.get("title", ""), ch.get("design", ""), ch.get("cancer", ""), ch.get("chemo_class", ""), ch.get("chemo_drugs", ""), ch.get("n_total", ""), ch.get("n_int", ""),
-                   ch.get("intervention_detail", ""), ch.get("comparator_detail", ""), ch.get("followup", ""), p.get("status", "")])
-    style(ws, widths=[11, 40, 10, 12, 14, 20, 8, 8, 24, 20, 14, 10])
+        ch = p.get("chars") or {}; state = "2名の承認が一致" if p.get("chars_agreed_by") else ""
+        if not any(ch.values()) and p["pmid"] in dstudy:   # 承認の前は、AI下書きの内容を載せる
+            d_ = dstudy[p["pmid"]]; ch = {"design": d_.get("design") or "", **{k: ("" if x is None else x) for k, x in (d_.get("study") or {}).items()}}; state = src(d_)
+        ws.append([p["pmid"], p.get("title", ""), ch.get("design", ""), ch.get("cancer", ""), ch.get("chemo_class", ""), ch.get("chemo_drugs", ""), v(ch.get("n_total", "")), v(ch.get("n_int", "")),
+                   ch.get("intervention_detail", ""), ch.get("comparator_detail", ""), ch.get("followup", ""), p.get("status", ""), state])
+    style(ws, widths=[11, 40, 10, 12, 14, 20, 8, 8, 24, 20, 14, 10, 20])
 
     ws = wb.create_sheet("SR-5")
-    ws.append(["アウトカム", "PMID", "研究(タイトル)", "デザイン"] + ITEM_JA + ["対照 分子", "対照 分母", "介入 分子", "介入 分母", "効果指標", "値", "95%CI下", "95%CI上", "測定尺度", "根拠(段落ID)", "確定者", "照合の元(評価者)", "備考"])
+    ws.append(["アウトカム", "PMID", "研究(タイトル)", "デザイン"] + ITEM_JA + ["対照 分子", "対照 分母", "介入 分子", "介入 分母", "効果指標", "値", "95%CI下", "95%CI上", "測定尺度", "根拠(段落ID)", "確定者", "照合の元(評価者)", "備考", "状態"])
     pmap = {p["pmid"]: p for p in papers}
     for o in cq.get("outcomes") or []:
         for f in sorted((x for x in finals if x["outcome"] == o), key=lambda x: x["pmid"]):
@@ -86,8 +91,15 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
             ev = "; ".join(f"{ja}: {', '.join(it.get(k, {}).get('evidence') or [])} {it.get(k, {}).get('quote', '')}".strip() for k, ja in zip(ITEM_KEYS, ITEM_JA) if it.get(k, {}).get("evidence") or it.get(k, {}).get("quote"))
             ws.append([o, f["pmid"], p.get("title", ""), (p.get("chars") or {}).get("design", "")] + [v(it.get(k, {}).get("v")) for k in ITEM_KEYS]
                       + [v(cnt.get("ctrl_num")), v(cnt.get("ctrl_den")), v(cnt.get("int_num")), v(cnt.get("int_den")), v(ef.get("measure")), v(ef.get("value")), v(ef.get("ci_low")), v(ef.get("ci_high")),
-                         f.get("instrument", ""), ev, f.get("fixed_by", ""), "・".join(f.get("based_on") or []), f.get("note", "")])
-    style(ws, widths=[16, 11, 36, 8] + [7] * 15 + [7, 7, 7, 7, 8, 7, 7, 7, 14, 60, 10, 14, 20])
+                         f.get("instrument", ""), ev, f.get("fixed_by", ""), "・".join(f.get("based_on") or []), f.get("note", ""), "確定"])
+        done = {f["pmid"] for f in finals if f["outcome"] == o}
+        for f in sorted((x for x in drafts if x["outcome"] == o and x["pmid"] not in done), key=lambda x: x["pmid"]):   # 確定の前の文献: AI下書き(委員が確認・修正する)
+            p = pmap.get(f["pmid"], {}); it = f.get("items", {}); cnt = f.get("counts") or {}; ef = f.get("effect") or {}
+            ev = "; ".join(f"{ja}: {', '.join(it.get(k, {}).get('evidence') or [])} {it.get(k, {}).get('quote', '')}".strip() for k, ja in zip(ITEM_KEYS, ITEM_JA) if it.get(k, {}).get("evidence") or it.get(k, {}).get("quote"))
+            ws.append([o, f["pmid"], p.get("title", ""), f.get("design") or ""] + [v(it.get(k, {}).get("v")) for k in ITEM_KEYS]
+                      + [v(cnt.get("ctrl_num")), v(cnt.get("ctrl_den")), v(cnt.get("int_num")), v(cnt.get("int_den")), v(ef.get("measure")), v(ef.get("value")), v(ef.get("ci_low")), v(ef.get("ci_high")),
+                         "", ev, "", "", "", src(f)])
+    style(ws, widths=[16, 11, 36, 8] + [7] * 15 + [7, 7, 7, 7, 8, 7, 7, 7, 14, 60, 10, 14, 20, 22])
 
     ws = wb.create_sheet("SR-8")   # Minds の SR-8(エビデンス総体。絶対効果指標の結果を記入する場合)の列。統合値・絶対効果は委員が記入した値
     ws.append(["アウトカム", "研究デザイン／研究数", "バイアスリスク", "非一貫性", "不精確性", "非直接性", "その他(出版バイアスなど)", "上昇要因(観察研究)", "対照群 分母", "対照群 分子", "対照群 (%)", "介入群 分母", "介入群 分子", "介入群 (%)",
