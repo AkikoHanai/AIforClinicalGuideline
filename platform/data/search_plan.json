@@ -173,7 +173,7 @@
  "decision": "統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。検索期間は 2026年11月30日まで(2026-11-30 に、10月1日から延ばした)。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
  "counts_2026-11-30": {
   "period_end": "2026/10/01(件数を数えた時の検索期間の終わり。2026/11/30 までの件数は、実行した時の検索の記録に出る)",
-  "by": "式と期間をそのまま検索した件数。P1-M1・P2-M1・P3-M1・N1-M1・N3-M1・N5-M1・T1-M1・T2-M1・T3-M1・F2-M1・F4-M1 は PubMed コネクタ(2026-11-30)。N1-M2・N2-M1・N4-M1・F1-M1・F3-M1 は 2026-11-22 の件数、P2-M2・T3-M2 は 2026-11-27 の件数(式が同じ)",
+  "by": "式と期間をそのまま検索した件数。P1-M1・P2-M1・P3-M1・N1-M1・N3-M1・N5-M1・T1-M1・T2-M1・T3-M1・F2-M1・F4-M1 は PubMed コネクタ(2026-11-30)。N1-M2・N2-M1・N4-M1・F1-M1・F3-M1 は 2026-11-22 の件数、P2-M2・T3-M2 は 2026-11-27 の件数(式が同じ)。F1-M2 は 2026-12-02 の件数(検索期間 2026/11/30 まで)",
   "counts": {
    "P1-M1": 18,
    "P2-M1": 34,
@@ -190,6 +190,7 @@
    "N4-M1": 1086,
    "N5-M1": 327,
    "F1-M1": 45,
+   "F1-M2": 19,
    "F2-M1": 355,
    "F3-M1": 856,
    "F4-M1": 14
@@ -619,6 +620,27 @@
    "end": "2026/11/30",
    "notes": [],
    "full_query": "(((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Vitamin B 12\"[Mesh]) AND (\"2021/07/01\"[dp] : \"2026/11/30\"[dp])",
+   "proposal": false
+  },
+  {
+   "id": "F1-M2",
+   "cq": "F1",
+   "cq_name": "ビタミンB12による治療",
+   "dir": "CQ2-ビタミン-B12",
+   "database": "PubMed",
+   "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND mecobalamin",
+   "formula_kind": "共通+介入成分名(MeSH の見出し語がない成分)",
+   "formula_source": "統括委員長の指示(2026-11-30): 共通＋介入成分名(なるべくMesh)。見出し語と件数は、PubMed で確認した(2026-11-30)",
+   "confirmed": true,
+   "prior_end": "2021-06",
+   "start": "2021/07/01",
+   "start_basis": "前回の検索の終了月(2021年6月)の翌月",
+   "end": "2026/11/30",
+   "notes": [
+    "統括委員長の指定(2026-12-02): ビタミンB12 は mecobalamin。mecobalamin は MeSH の見出し語がない(補助概念)。成分名で検索する",
+    "件数 19 は、2026-12-02 に PubMed コネクタで、検索期間 2026/11/30 までで数えた(共通の部分を、同値の短い式((survivor OR cancer))に置き換えた)。19件のうち 14件は、F1-M1(\"Vitamin B 12\"[Mesh]。同じ期間で 45件)に含まれない。F1-M1 の 45件のうち、タイトル・抄録に mecobalamin がある文献は 2件、methylcobalamin がある文献は 5件"
+   ],
+   "full_query": "(((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND mecobalamin) AND (\"2021/07/01\"[dp] : \"2026/11/30\"[dp])",
    "proposal": false
   },
   {

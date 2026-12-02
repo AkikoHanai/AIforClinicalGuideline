@@ -462,7 +462,7 @@ def test_run_search_saves_and_imports_exact_lists(env, monkeypatch, tmp_path):
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); RS = importlib.import_module("run_search"); import pubmed
     plan = json.load(open(RS.PLAN, encoding="utf-8"))["searches"]
     p22 = next(s for s in plan if s["id"] == "P2-M2"); assert p22["confirmed"] and not p22["proposal"] and p22["query"].endswith("AND Mirogabalin") and p22["cq_name"] == "ガバペンチノイド(プレガバリン、ミロガバリン)(予防)"   # 検索式は、共通+介入成分名(統括委員長の指示 2026-11-30)。ミロガバリンは MeSH の見出し語がないため、成分名
-    assert len(plan) == 18 and sum(s["proposal"] for s in plan) == 0 and sum(s["confirmed"] for s in plan) == 18 and all(s["end"] == "2026/11/30" and s["full_query"].endswith(f'AND ("{s["start"]}"[dp] : "2026/11/30"[dp])') for s in plan)   # 検索期間は 2026年11月30日まで(統括委員長の指示 2026-11-30)
+    assert len(plan) == 19 and sum(s["proposal"] for s in plan) == 0 and sum(s["confirmed"] for s in plan) == 19 and all(s["end"] == "2026/11/30" and s["full_query"].endswith(f'AND ("{s["start"]}"[dp] : "2026/11/30"[dp])') for s in plan)   # 検索期間は 2026年11月30日まで(統括委員長の指示 2026-11-30)
     assert next(s for s in plan if s["id"] == "T1-M1")["start"] == "2021/12/13" and next(s for s in plan if s["id"] == "T1-M1")["query"].endswith('AND "Duloxetine Hydrochloride"[Mesh]') and next(s for s in plan if s["id"] == "P1-M1")["query"].endswith("AND goshajinkigan")
     # 模擬の PubMed: 文献ごとに出版日を持ち、期間で絞る
     base = RS.s2d("2021/07/01"); DB = {"goshajinkigan": [(str(40000000 + i), base + __import__("datetime").timedelta(days=i * 37)) for i in range(25)], "Duloxetine": [(str(41000000 + i), RS.s2d("2022/01/01")) for i in range(3)]}
@@ -1258,8 +1258,8 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
     sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); plan_ = sp["searches"]
     for s_ in plan_:   # 検索式は、共通(ASCO の式の P・C)+介入成分名(統括委員長の指示 2026-11-30)。MeSH の見出し語がない成分は、成分名
         assert s_["query"].startswith('((survivor OR (survivor AND cancer) OR "cancer survivor" OR cancer)) AND ((neuropathy OR ') and not s_["proposal"], s_["id"]
-        term = s_["query"].split("neoplasms/complications)) AND ", 1)[1]; assert "[Mesh]" in term or term in ("goshajinkigan", "Mirogabalin"), s_["id"]
-    assert len(plan_) == 18 and all(s_["confirmed"] for s_ in plan_) and len(sp["replaced"]) == 21                                # 以前の式は、記録として残す
+        term = s_["query"].split("neoplasms/complications)) AND ", 1)[1]; assert "[Mesh]" in term or term in ("goshajinkigan", "Mirogabalin", "mecobalamin"), s_["id"]
+    assert len(plan_) == 19 and all(s_["confirmed"] for s_ in plan_) and len(sp["replaced"]) == 21                                # 以前の式は、記録として残す
     f4 = next(s_ for s_ in plan_ if s_["id"] == "F4-M1")["query"]                                                                    # 併用療法: Combination を必須、CIPN に対するもの、がんの併用化学療法を除外(統括委員長の指示 2026-11-30)
     assert '"Drug Therapy, Combination"[Mesh:NoExp]' in f4 and '"Peripheral Nervous System Diseases/chemically induced"[Mesh] OR CIPN OR' in f4 and f4.endswith('NOT "combination chemotherapy"[tiab]') and sp["counts_2026-11-30"]["counts"]["F4-M1"] == 14
     for cq, terms in R["D"].items():   # D 群は、その CQ の検索式(現在の式、以前の式)と、前回Scope の ASCO の式にある介入語だけ(語を足していない)
@@ -1619,7 +1619,9 @@ def test_title_screening_gives_ai_the_scope_criteria_and_rescreens_when_the_rule
     # D群(介入関連用語)は、全ての CQ・FRQ にある。語は、検索式(現在の式と、以前の式)にある語
     sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); qs = " ".join(x["query"] for x in sp["searches"] + sp["replaced"]).lower()
     assert set(R["D"]) == {c["id"] for c in call("GET", "/cq")[1]} and all(w.lower() in qs for ws in R["D"].values() for w in ws)
-    assert (R["D"]["F1"], R["D"]["F3"], R["D"]["F4"]) == (["vitamin B 12"], ["opioid"], ["combination", "combination therapy", "combined therapy"])
+    assert (R["D"]["F1"], R["D"]["F3"], R["D"]["F4"]) == (["vitamin B 12", "mecobalamin"], ["opioid"], ["combination", "combination therapy", "combined therapy"])
+    f1 = [x for x in sp["searches"] if x["cq"] == "F1"]; assert [x["id"] for x in f1] == ["F1-M1", "F1-M2"] and f1[1]["query"].endswith(" AND mecobalamin") and f1[1]["confirmed"]   # 統括委員長の指定(2026-12-02): ビタミンB12 は mecobalamin
+    assert title_filter.screen("F1", "Mecobalamin for chemotherapy-induced peripheral neuropathy", "")["decision"] == "採用候補"
     assert title_filter.screen("F3", "Opioid use for chemotherapy-induced peripheral neuropathy", "")["decision"] == "採用候補" and title_filter.screen("F4", "Duloxetine in combination with pregabalin for CIPN", "")["decision"] == "採用候補"
     prompts = []
     class FakeRuntime:

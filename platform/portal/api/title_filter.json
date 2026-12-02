@@ -34,11 +34,11 @@
   "N4": ["exercise"],
   "N5": ["acupuncture"],
   "F2": ["non steroidal anti inflammatory drugs", "NSAIDs", "aspirin", "acemetacin", "ampiroxicam", "ibuprofen", "indometacin", "ethenzamide", "etodolac", "oxaprozin", "zaltoprofen", "diclofenac", "sulindac", "celecoxib", "tiaprofenic acid", "nabumetone", "naproxen", "piroxicam", "pranoprofen", "flufenamic acid", "mefenamic acid", "meloxicam", "loxoprofen", "lornoxicam", "ketoprofen", "sodium salicylate"],
-  "F1": ["vitamin B 12"],
+  "F1": ["vitamin B 12", "mecobalamin"],
   "F3": ["opioid"],
   "F4": ["combination", "combination therapy", "combined therapy"]
  },
- "D_出典": "検索計画(platform/data/search_plan.json)の式の介入成分名と、以前の検索式(前回Scope の ASCO の式、手引き2017 の式)の介入語。式が MeSH の見出し語だけの項目(F1、F3)は、見出し語の中の介入の語(Vitamin B 12、Analgesics, Opioid の opioid)。F4 は、式の Combination、combination therapy、combined therapy。同義語は、指定がないため、入れていない(別名、個々の薬剤名。vitamin B12 のような空白のない表記と、複数形も、入れていない)",
+ "D_出典": "検索計画(platform/data/search_plan.json)の式の介入成分名と、以前の検索式(前回Scope の ASCO の式、手引き2017 の式)の介入語。式が MeSH の見出し語だけの項目(F1、F3)は、見出し語の中の介入の語(Vitamin B 12、Analgesics, Opioid の opioid)。F4 は、式の Combination、combination therapy、combined therapy。同義語は、指定がないため、入れていない(別名、個々の薬剤名。vitamin B12 のような空白のない表記と、複数形も、入れていない)。ビタミンB12(F1)は、統括委員長の指定(2026-12-02: ビタミンB12 は mecobalamin)により、mecobalamin を入れた(検索式 F1-M2 の語)",
  "照合の方法": ["大文字と小文字を区別しない", "ハイフンは、空白と同じに扱う", "末尾が * の語は、語の先頭が一致すれば当たり(例: neuropath* は neuropathy、neuropathic)", "* のない語は、語の全体が一致したときだけ当たり(例: platinum は platinum-based に当たり、cisplatinum には当たらない)"],
  "結果": {"採用候補": "タイトルスクリーニングで除外されず、タイトルと抄録が論理式に当たる", "判定なし": "タイトルスクリーニングで除外されず、論理式に当たらない、または D 群がない。AI は除外しない(語がないことだけを根拠に、除外しない)。担当の委員が、タイトルと抄録で判定する", "除外": "タイトルスクリーニングで、タイトルから適格基準外であることが明確と判定した文献。理由は、除外基準の文"}
 }
