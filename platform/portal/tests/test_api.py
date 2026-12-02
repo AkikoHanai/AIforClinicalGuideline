@@ -90,7 +90,7 @@ def test_seed_follows_plan(env):
     s_ = H.get("SORON", "J_2"); s_["title"] = "デュロキセチン"; s_["status"] = "執筆中"; H.put("SORON", "J_2", s_)
     r = call("POST", "/admin/seed")[1]; assert r["created"] == 0 and r["updated"] == ["鍼灸による予防", "総論J-2"]
     p1 = H.get("CQ", "P1"); p1["approved"] = "統括委員長承認済み(企画書 Ver1 2026-06-17)"; H.put("CQ", "P1", p1); assert call("POST", "/admin/seed")[1]["updated"] == [] and "Ver1.2" in H.get("CQ", "P1")["approved"]   # 基準の版の表記だけの更新は、数えない
-    n3 = H.get("CQ", "N3"); assert (n3["title"], n3["assignees"], n3["kind"], n3["category"], n3["note"], n3["outcomes"]) == ("鍼灸による予防", ["田辺", "鈴木雅雄"], "FRQ", "FRQ", "記録", ["CIPN"]) and n3["old_titles"] == ["鍼灸(予防)"]
+    n3 = H.get("CQ", "N3"); assert (n3["title"], n3["assignees"], n3["kind"], n3["category"], n3["note"], n3["outcomes"]) == ("鍼灸による予防", ["田辺", "鈴木雅雄"], "FRQ", "FRQ(監修:華井)", "記録", ["CIPN"]) and n3["old_titles"] == ["鍼灸(予防)"]
     j2 = H.get("SORON", "J_2"); assert j2["title"] == "薬物療法の考え方(実際の処方)デュロキセチン" and j2["status"] == "執筆中"
     assert any(a["action"] == "企画書に合わせて更新" and "鍼灸(予防) → 鍼灸による予防" in a["detail"] for a in call("GET", "/audit")[1])
 
@@ -1755,3 +1755,21 @@ def test_screens_show_where_a_record_was_saved():
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
     assert js.count("${AUDIT_LINK}に残ります") == 3 and 'n.id = "savedNote"' in js and 'r.id === S.savedId ? "hl" : ""' in js
     assert 'const AUDIT_LINK = \'<a href="#audit">作成経過の記録</a>\'' in js
+
+
+def test_cq_lists_are_grouped_by_the_plan_sections_with_supervisors(env):
+    """CQ・FRQ の一覧は、企画書 2_1 の順のまま、区分(薬物療法による予防、非薬物療法による予防、薬物療法による治療、非薬物療法による治療、FRQ)ごとにまとめ、区分と監修を示す。
+    FRQ 5項目の監修は、華井(統括委員長の回答 2026-12-02:「FRQ監修は華井です」)。"""
+    cqs = call("GET", "/cq")[1]; grp = lambda c: re.sub(r"\(監修:.*\)$", "", c["category"]); sup = lambda c: re.search(r"\(監修:(.+?)\)$", c["category"]).group(1)
+    seq = [(grp(c), sup(c)) for c in cqs]; runs = [x for i, x in enumerate(seq) if i == 0 or seq[i - 1] != x]
+    assert runs == [("薬物療法による予防", "古川"), ("非薬物療法による予防", "華井"), ("薬物療法による治療", "吉田"), ("非薬物療法による治療", "華井"), ("FRQ", "華井")]   # 区分は、1回ずつ、企画書の順に出る
+    assert [c["title"] for c in cqs if grp(c) == "FRQ"] == ["鍼灸による予防", "ビタミンB12による治療", "非ステロイド性消炎鎮痛薬(NSAIDs)による治療", "オピオイドによる治療", "併用療法による治療"]
+    assert [grp(c) for c in call("GET", "/dashboard")[1]["cq"]] == [g for g, _ in seq]                                                     # ホームの表も、同じ順と区分
+    old = H.get("CQ", "F1"); old["category"] = "FRQ"; H.put("CQ", "F1", old); H.seed(dict(email=CHAIR["email"], name="華井明子", groups=["統括委員会"]))   # 以前の記録(監修なし)は、設定のやり直しで直る
+    assert H.get("CQ", "F1")["category"] == "FRQ(監修:華井)" and any(a["action"] == "企画書に合わせて更新" and "区分 FRQ → FRQ(監修:華井)" in a["detail"] for a in H.query("AUDIT"))
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    assert "<th>区分</th><th>監修</th><th>介入</th>" in js and "<th>区分</th><th>監修</th><th>CQ・FRQ</th>" in js and '<optgroup label="${esc(g.k)}">' in js   # CQ一覧、ホーム、CQ の選択欄
+    import zipfile
+    xml = zipfile.ZipFile(os.path.join(HERE, "..", "..", "manuals", "out", "4_SR委員の手順書.docx")).read("word/document.xml").decode("utf-8")
+    row = lambda *cells: "".join(re.findall(r">([^<]+)<", "".join(re.findall(r"<w:tr[ >].*?</w:tr>", xml, re.S)))).count("".join(cells))
+    assert row("区分", "CQ・FRQ", "ご担当", "監修") == 1 and row("FRQ", "鍼灸による予防", "田辺・鈴木雅雄", "華井") == 1 and row("薬物療法による治療", "デュロキセチン", "神林・武井", "吉田") == 1

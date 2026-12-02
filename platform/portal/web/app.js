@@ -67,7 +67,10 @@
   const diffs = (mine, others, labels, c) => Object.entries(others || {}).map(([n, o]) => { const d = Object.keys(labels).filter((k) => String((o || {})[k] ?? "") !== String((mine || {})[k] ?? "")); return d.length ? `<div>${esc(sei(n, c))} との違い: ${d.map((k) => `${esc(labels[k])} ${esc(String((o || {})[k] ?? "") || "空欄")}`).join("、")}</div>` : ""; }).join("");
   const vsel = (cur, attrs = "") => sel([0, -1, -2], cur === null || cur === undefined ? "" : cur, attrs, true);
   const tanto = (c) => [...(c?.assignees || []), ...(Number(c?.open_call) ? ["公募"] : [])].join("・");   // 担当(企画書の担当表)。決まっていない枠は「公募」
-  const cqSelect = (cur, id) => `<select id="${id}">${S.cqs.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</select> <span class="small">担当: ${esc(tanto(S.cqs.find((c) => c.id === cur)))}</span>`;
+  const kubun = (c) => String(c?.category || "").replace(/\(監修:.*\)$/, ""), kanshu = (c) => (String(c?.category || "").match(/\(監修:(.+?)\)$/) || [])[1] || "";   // 企画書 2_1 の区分と、監修
+  const groups = (list) => list.reduce((g, c) => { const k = kubun(c), last = g[g.length - 1]; if (last && last.k === k) last.rows.push(c); else g.push({ k, sup: kanshu(c), rows: [c] }); return g; }, []);   // 区分ごとにまとめる(順は、企画書の順のまま)
+  const kubunCells = (g, i) => i ? "" : `<td rowspan="${g.rows.length}">${esc(g.k)}</td><td rowspan="${g.rows.length}">${esc(g.sup || "—")}</td>`;   // 区分と監修の欄(区分の最初の行に、まとめて出す)
+  const cqSelect = (cur, id) => `<select id="${id}">${groups(S.cqs).map((g) => `<optgroup label="${esc(g.k)}">${g.rows.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</optgroup>`).join("")}</select> <span class="small">担当: ${esc(tanto(S.cqs.find((c) => c.id === cur)))}</span>`;
   const sup = (t) => esc(t).replace(/\^([^^]{1,24})\^/g, "<sup>$1</sup>");   // 2023年版の本文の、上付きの文献番号(^1)^ の形)
   const para23 = (p) => {   // 2023年版の総論の 1段落。見出し(段落 ID なし)、表・図(行ごと)、署名、文献
     const hd = (p.head || []).map((h) => `<div class="phead">${esc(h)}</div>`).join(""), fig = p.kind === "fig" || (!p.kind && /^［[^］]*\(2023年版 p\.\d+\)］/.test(p.text)), i = p.text.indexOf("］");
@@ -114,10 +117,10 @@
       const soronTable = !showSoron || !(d.my_soron || []).length ? "" : `<table><tr><th>担当の総論</th><th>状態</th><th></th></tr>${d.my_soron.map((x) => `<tr><td>総論${esc(x.label)} ${esc(x.title)}</td><td>${esc(x.status)}</td><td class="nw">${link("開く", "soron")}</td></tr>`).join("")}</table>`;
       const nothing = !rows.length && !work.length && !soronTable;
       const overview = !(showSr && can("統括委員会", "事務局", "SR委員長", "作成グループ")) ? "" : `<div class="card"><h3>全 CQ・FRQ の記録(件数)</h3>
-        <div class="scroll"><table><tr><th>CQ・FRQ</th><th>担当</th><th class="nw">検索</th><th>一次<br><span class="small">結果あり / 対象</span></th><th>二次<br><span class="small">結果あり / 対象</span></th><th class="nw">採用</th><th>SR-5<br><span class="small">確定 / 対象</span></th><th>SR-8<br><span class="small">記入 / アウトカム</span></th></tr>
-        ${d.cq.map((c) => { const n = c.counts, f = n.flow, nc = f.s1_conflict + f.s2_conflict; return `<tr class="${c.mine ? "mine" : ""}"><td>${link(esc(c.title), "papers", { cq: c.id })}</td><td>${esc(tanto(c))}</td>
+        <div class="scroll"><table><tr><th>区分</th><th>監修</th><th>CQ・FRQ</th><th>担当</th><th class="nw">検索</th><th>一次<br><span class="small">結果あり / 対象</span></th><th>二次<br><span class="small">結果あり / 対象</span></th><th class="nw">採用</th><th>SR-5<br><span class="small">確定 / 対象</span></th><th>SR-8<br><span class="small">記入 / アウトカム</span></th></tr>
+        ${groups(d.cq).map((g) => g.rows.map((c, i) => { const n = c.counts, f = n.flow, nc = f.s1_conflict + f.s2_conflict; return `<tr class="${c.mine ? "mine" : ""}">${kubunCells(g, i)}<td>${link(esc(c.title), "papers", { cq: c.id })}</td><td>${esc(tanto(c))}</td>
           <td class="num">${link(f.searches, "search", { cq: c.id })}</td><td class="num">${f.s1_target - f.s1_open} / ${f.s1_target}</td><td class="num">${f.s2_target - f.s2_open} / ${f.s2_target}${nc ? ` <a href="${href("screening", { cq: c.id, show: "conflict" })}">不一致 ${nc}</a>` : ""}</td>
-          <td class="num">${link(f.s2_include, "screening", { cq: c.id })}</td><td class="num">${n.f45_fixed} / ${n.f45_need}</td><td class="num">${n.sr8} / ${n.outcomes}</td></tr>`; }).join("")}</table></div></div>`;
+          <td class="num">${link(f.s2_include, "screening", { cq: c.id })}</td><td class="num">${n.f45_fixed} / ${n.f45_need}</td><td class="num">${n.sr8} / ${n.outcomes}</td></tr>`; }).join("")).join("")}</table></div></div>`;
       m.innerHTML = `<h2>ホーム</h2><p class="small">${esc(S.me.name || S.me.email)}(${esc(S.me.groups.join("・"))})</p>
         ${rows.length ? `<div class="card"><h3>対応が必要なもの</h3><table><tr><th>内容</th><th>対象</th><th></th></tr>${rows.join("")}</table></div>` : ""}
         ${work.length ? `<div class="card"><h3>担当 CQ</h3>${workTable}</div>` : ""}
@@ -132,9 +135,9 @@
       const list = await api("/cq"); S.cqs = list; const p0 = (list[0] || {}).pico || {};
       m.innerHTML = `<h2>CQ一覧</h2>
         <div class="card">P: <b>${esc(p0.P)}</b> / I: 下表の介入 / C: <b>${esc(p0.C)}</b> / O: <b>${esc(p0.O)}</b>(全 CQ・FRQ で共通)</div>
-        <table style="margin-top:12px"><tr><th>区分</th><th>介入</th><th>担当</th><th>画面</th></tr>
-        ${list.map((c) => `<tr class="${own(c) ? "mine" : ""}"><td>${esc(c.category)}</td><td>${esc(c.title)}${c.pico.O !== p0.O ? ` <span class="small">(アウトカム: ${esc(c.pico.O)})</span>` : ""}</td><td>${esc(tanto(c))}</td>
-          <td class="nw"><a href="#search?cq=${esc(c.id)}">検索の記録</a> <a href="#screening?cq=${esc(c.id)}">スクリーニング</a> <a href="#papers?cq=${esc(c.id)}">論文</a> <a href="#f45?cq=${esc(c.id)}">SR-5</a> <a href="#sr8?cq=${esc(c.id)}">SR-8</a> <a href="#etd?cq=${esc(c.id)}">EtD</a></td></tr>`).join("")}</table>`;
+        <table style="margin-top:12px"><tr><th>区分</th><th>監修</th><th>介入</th><th>担当</th><th>画面</th></tr>
+        ${groups(list).map((g) => g.rows.map((c, i) => `<tr class="${own(c) ? "mine" : ""}">${kubunCells(g, i)}<td>${esc(c.title)}${c.pico.O !== p0.O ? ` <span class="small">(アウトカム: ${esc(c.pico.O)})</span>` : ""}</td><td>${esc(tanto(c))}</td>
+          <td class="nw"><a href="#search?cq=${esc(c.id)}">検索の記録</a> <a href="#screening?cq=${esc(c.id)}">スクリーニング</a> <a href="#papers?cq=${esc(c.id)}">論文</a> <a href="#f45?cq=${esc(c.id)}">SR-5</a> <a href="#sr8?cq=${esc(c.id)}">SR-8</a> <a href="#etd?cq=${esc(c.id)}">EtD</a></td></tr>`).join("")).join("")}</table>`;
     },
 
     async papers(m) {

@@ -197,7 +197,7 @@ def seed(user):
     plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8"))
     n = 0; changed = []
     for it in plan_items(plan):
-        want = {"kind": "FRQ" if it["frq"] else "SR", "category": it.get("区分") or "FRQ", "title": it["名称"], "assignees": it["担当"], "open_call": int(it.get("公募") or 0), "dirs": it["dir"],
+        want = {"kind": "FRQ" if it["frq"] else "SR", "category": it.get("区分") or ("FRQ" + (f"(監修:{it['監修']})" if it.get("監修") else "")), "title": it["名称"], "assignees": it["担当"], "open_call": int(it.get("公募") or 0), "dirs": it["dir"],
                 "old_titles": it.get("旧名称") or [], "approved": f"統括委員長承認済み({PLAN_VERSION})"}
         c = get("CQ", it["id"])
         if not c:
@@ -205,8 +205,9 @@ def seed(user):
         diff = {k: v for k, v in want.items() if c.get(k, [] if k == "old_titles" else 0 if k == "open_call" else None) != v}   # DynamoDB の数(Decimal)は、整数と比べられる
         if diff:
             was = "、".join(f"{ja} {c.get(k)} → {diff[k]}" for k, ja in (("title", "名称"), ("assignees", "担当"), ("kind", "種別")) if k in diff)
+            if "category" in diff: was = "、".join(x for x in (was, f"区分 {c.get('category')} → {diff['category']}") if x)
             c.update(diff); put("CQ", it["id"], c)
-            if was or "open_call" in diff: changed.append(it["名称"])   # 名称・担当・CQ か FRQ か・公募の枠が変わった項目(基準の版の表記だけの更新は、数えない)
+            if was or "open_call" in diff: changed.append(it["名称"])   # 名称・担当・CQ か FRQ か・区分(監修)・公募の枠が変わった項目(基準の版の表記だけの更新は、数えない)
             if was: audit(user, "企画書に合わせて更新", it["名称"], was)
     for k, v in plan["総論"].items():
         title, _, author = v.rpartition(":"); s_ = get("SORON", k)

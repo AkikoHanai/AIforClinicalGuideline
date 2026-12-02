@@ -53,6 +53,8 @@ table.sheet input, table.sheet select { width:100%; box-sizing:border-box; paddi
 .nw { white-space:nowrap; }
 td.w { min-width:13em; }
 tr.mine td { background:#f7f9ff; }
+td[rowspan] { vertical-align:middle; }
+tr.mine td[rowspan] { background:var(--card); }   /* 区分・監修の欄(行をまとめた欄)には、担当の行の色を付けない */
 
 /* 札(状態の表示)。字は濃色、地は淡色、枠で種類を示す */
 .tag { display:inline-block; padding:0 8px; border:1px solid var(--line); border-radius:4px; background:#eef1f6; color:var(--ink); margin:1px; white-space:nowrap; }
