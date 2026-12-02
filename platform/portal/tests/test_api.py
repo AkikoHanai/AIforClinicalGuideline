@@ -1768,7 +1768,7 @@ def test_cq_lists_are_grouped_by_the_plan_sections_with_supervisors(env):
     old = H.get("CQ", "F1"); old["category"] = "FRQ"; H.put("CQ", "F1", old); H.seed(dict(email=CHAIR["email"], name="華井明子", groups=["統括委員会"]))   # 以前の記録(監修なし)は、設定のやり直しで直る
     assert H.get("CQ", "F1")["category"] == "FRQ(監修:華井)" and any(a["action"] == "企画書に合わせて更新" and "区分 FRQ → FRQ(監修:華井)" in a["detail"] for a in H.query("AUDIT"))
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
-    assert "<th>区分</th><th>監修</th><th>介入</th>" in js and "<th>区分</th><th>監修</th><th>CQ・FRQ</th>" in js and '<optgroup label="${esc(g.k)}">' in js   # CQ一覧、ホーム、CQ の選択欄
+    assert "<th>区分</th><th>監修</th><th>介入</th>" in js and "<th>区分</th><th>CQ・FRQ</th><th>担当</th>" in js and '<optgroup label="${esc(g.k)}">' in js   # CQ一覧、ホーム、CQ の選択欄
     import zipfile
     xml = zipfile.ZipFile(os.path.join(HERE, "..", "..", "manuals", "out", "4_SR委員の手順書.docx")).read("word/document.xml").decode("utf-8")
     row = lambda *cells: "".join(re.findall(r">([^<]+)<", "".join(re.findall(r"<w:tr[ >].*?</w:tr>", xml, re.S)))).count("".join(cells))
