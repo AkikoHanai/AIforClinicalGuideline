@@ -43,6 +43,13 @@ table { width:100%; border-collapse:collapse; background:var(--card); }
 th, td { border:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
 th { background:#eef1f6; color:var(--ink); white-space:nowrap; }   /* 見出しを 1 文字ずつ折り返さない(幅が足りない表は、枠の中で横に送る) */
 td.num { text-align:right; white-space:nowrap; }
+/* 評価シート(SR-8 の画面)。様式と同じ列の表。列の幅を決め、見出しは折り返す。文字の大きさは変えない。縦書きは、字体によって崩れるため使わない */
+table.sheet { table-layout:fixed; width:100%; min-width:900px; }
+table.sheet th { white-space:normal; text-align:center; vertical-align:middle; padding:4px 3px; line-height:1.25; overflow-wrap:anywhere; }
+table.sheet td { padding:3px 3px; vertical-align:middle; overflow-wrap:anywhere; }
+table.sheet td.c { text-align:center; }
+table.sheet input, table.sheet select { width:100%; box-sizing:border-box; padding:2px 2px; }
+.card h4 { margin:12px 0 4px; }
 .nw { white-space:nowrap; }
 td.w { min-width:13em; }
 tr.mine td { background:#f7f9ff; }
@@ -56,6 +63,8 @@ tr.mine td { background:#f7f9ff; }
 .approve { display:inline-block; padding:0 8px; border:2px solid var(--warn); border-radius:4px; background:var(--warnbg); color:var(--ink); font-weight:700; white-space:nowrap; }
 .note { border-left:4px solid var(--line); padding:4px 10px; margin:8px 0; color:var(--ink); background:#fafbfc; }
 .note.need { border-left-color:var(--warn); background:var(--warnbg); }
+.note.ok { border-left-color:var(--ok); background:var(--okbg); }
+tr.hl td { background:#fff7d6; }
 ol.steps { margin:6px 0; padding-left:26px; } ol.steps li { margin:2px 0; }
 
 /* 入力部品。ボタンは白地または淡色地に濃色の字 */
@@ -90,6 +99,9 @@ label { max-width:100%; }
 .paras { max-height:75vh; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:6px; background:#fafbfc; }
 .para { padding:6px 8px; border-bottom:1px solid var(--line); }
 .para .pid { font-family: ui-monospace, Menlo, monospace; color:var(--accent); }
+.paras .phead { font-weight:700; padding:10px 8px 4px; border-bottom:1px solid var(--line); background:#eef1f6; }
+.para .pfig { border-left:3px solid var(--line); padding-left:8px; }
+.para .psign { text-align:right; }
 .para.hl { background:#fff7d6; }
 .para.flash { outline:2px solid var(--accent); }
 

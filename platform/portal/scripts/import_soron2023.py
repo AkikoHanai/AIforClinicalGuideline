@@ -21,6 +21,19 @@ def paragraphs(path):
     return [p for p in body[:end] if len(p) >= 2]
 
 
+def unit_paragraphs(u):
+    """units.json の 1項目の段落(文字列)を、段落ID付きの一覧にする。
+    見出しの行(#)と、文献の見出し(##文献)には、段落ID を付けない。次の段落の head に入れる(段落ID の番号は、見出しを数えない)。
+    kind: 表・図(fig。行の区切りは「 ／ 」)、署名(sign)、文献(ref)。本文には付けない。上付きの文献番号は、^1)^ の形のまま渡す(画面で上付きにする)。"""
+    out = []; heads = []; in_ref = False; label = u["key"].replace("_", "-")
+    for p in u["paras"]:
+        if p.startswith("##"): heads.append(p[2:]); in_ref = True; continue
+        if p.startswith("#"): heads.append(p[1:]); in_ref = False; continue
+        kind = "fig" if p.startswith("［") and "］" in p else "sign" if re.fullmatch(r"（[^（）]{2,20}）", p) else "ref" if in_ref else ""
+        out.append({"id": f"GL2023-総論{label}-p{len(out) + 1:03d}", "text": p, **({"kind": kind} if kind else {}), **({"head": heads} if heads else {})}); heads = []
+    return out
+
+
 def main(email, use_docx=False):
     tok = token(email)
     items = []
@@ -31,9 +44,9 @@ def main(email, use_docx=False):
             key = u["key"]
             if key not in plan:
                 print(f"{key}: 2028年版の企画書に対応する項目がないため、取り込まない"); continue
-            paras = [p for p in u["paras"] if not p.startswith("#")]  # 見出し行(#)と文献(##文献)の印を除く。本文・表図・文献の段落
+            paras = unit_paragraphs(u)   # 本文・表図・文献の段落。見出しは、次の段落の head
             docx = glob.glob(os.path.join(SRC, f"総論{key}_*.docx"))
-            items.append({"key": key, "title": u["title"], "paragraphs": [{"id": f"GL2023-総論{key.replace('_', '-')}-p{i + 1:03d}", "text": p} for i, p in enumerate(paras)], "filename": os.path.basename(docx[0]) if docx else ""})
+            items.append({"key": key, "title": u["title"], "paragraphs": paras, "filename": os.path.basename(docx[0]) if docx else ""})
             print(f"総論{key}: {len(paras)}段落 (2023年版 章{u['letter2023']} pp.{u['chapter_pages']}。照合: 落ちた文字 {u['verify']['missing']} 字)")
         for key, v in plan.items():      # 新設の項目(2023年版に本文がない)。依頼書だけを置く
             if any(it["key"] == key for it in items): continue

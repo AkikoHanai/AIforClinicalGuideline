@@ -73,8 +73,12 @@ def test_seed_follows_plan(env):
     登録済みの項目は、名称・担当・CQ か FRQ かを、企画書に合わせる(記録は変えない)。"""
     c, cqs = call("GET", "/cq"); by = {x["id"]: x for x in cqs}; assert c == 200 and len(cqs) == 15 and sum(1 for x in cqs if x["kind"] == "SR") == 10 and sum(1 for x in cqs if x["kind"] == "FRQ") == 5
     assert [x["title"] for x in cqs][:3] == ["牛車腎気丸", "ガバペンチノイド(プレガバリン、ミロガバリン)(予防)", "カルニチン(アセチルLカルニチン)"] and [x["title"] for x in cqs][10] == "鍼灸による予防" and cqs[-1]["title"] == "併用療法による治療"
-    assert by["N3"]["kind"] == "FRQ" and by["N3"]["assignees"] == ["田辺", "鈴木"] and by["N2"]["assignees"] == ["荒尾", "山本", "鈴木"] and by["N5"]["assignees"] == ["神田", "久保"]
-    assert by["P2"]["assignees"] == ["中島"] and by["P2"]["open_call"] == 1 and by["F3"]["assignees"] == ["山田"] and by["F3"]["open_call"] == 1 and by["P1"]["open_call"] == 0       # 公募の枠は、氏名を入れない
+    assert by["N3"]["kind"] == "FRQ" and by["N3"]["assignees"] == ["田辺", "鈴木雅雄"] and by["N2"]["assignees"] == ["荒尾", "山本", "鈴木克喜"] and by["N5"]["assignees"] == ["神田", "久保"]
+    assert by["P2"]["assignees"] == ["中島", "水地"] and by["F3"]["assignees"] == ["山田", "直井"] and all(x["open_call"] == 0 for x in cqs)       # 公募の 2枠は、埋まった(統括委員長の指摘 2026-12-02)
+    # 同じ姓の 2名(鈴木克喜: 運動(予防)、鈴木雅雄: 鍼灸による予防)は、氏名で区別する。それぞれ、自分の項目だけの担当になる
+    for nm, mine, other in (("鈴木克喜", "N2", "N3"), ("鈴木雅雄", "N3", "N2"), ("水地智基", "P2", "F3"), ("直井美萌", "F3", "P2")):
+        assert H.roster_roles(nm) == ["SR委員"], nm
+        u = {"name": H.roster_name(nm), "groups": ["SR委員"]}; assert H.is_assignee(u, by[mine]) and not H.is_assignee(u, by[other]), nm
     assert by["P2"]["pico"]["I"] == "ガバペンチノイド(プレガバリン、ミロガバリン)(予防)" and by["T3"]["title"] == "ガバペンチノイド(プレガバリン、ミロガバリン)(治療)" and len({x["title"] for x in cqs}) == 15   # 予防と治療を、名称で区別する
     names = [n for lst in json.load(open(os.path.join(HERE, "..", "api", "approved_plan.json"), encoding="utf-8"))["体制"].values() for n in lst]
     assert not any(n.startswith(x) for n in names for x in ("伊藤哲也", "高木雄亮", "草場正彦", "京田亜由美")) and any(n.startswith("鈴木克喜") for n in names) and H.roster_roles("鈴木克喜") == ["SR委員"]
@@ -86,7 +90,7 @@ def test_seed_follows_plan(env):
     s_ = H.get("SORON", "J_2"); s_["title"] = "デュロキセチン"; s_["status"] = "執筆中"; H.put("SORON", "J_2", s_)
     r = call("POST", "/admin/seed")[1]; assert r["created"] == 0 and r["updated"] == ["鍼灸による予防", "総論J-2"]
     p1 = H.get("CQ", "P1"); p1["approved"] = "統括委員長承認済み(企画書 Ver1 2026-06-17)"; H.put("CQ", "P1", p1); assert call("POST", "/admin/seed")[1]["updated"] == [] and "Ver1.2" in H.get("CQ", "P1")["approved"]   # 基準の版の表記だけの更新は、数えない
-    n3 = H.get("CQ", "N3"); assert (n3["title"], n3["assignees"], n3["kind"], n3["category"], n3["note"], n3["outcomes"]) == ("鍼灸による予防", ["田辺", "鈴木"], "FRQ", "FRQ", "記録", ["CIPN"]) and n3["old_titles"] == ["鍼灸(予防)"]
+    n3 = H.get("CQ", "N3"); assert (n3["title"], n3["assignees"], n3["kind"], n3["category"], n3["note"], n3["outcomes"]) == ("鍼灸による予防", ["田辺", "鈴木雅雄"], "FRQ", "FRQ", "記録", ["CIPN"]) and n3["old_titles"] == ["鍼灸(予防)"]
     j2 = H.get("SORON", "J_2"); assert j2["title"] == "薬物療法の考え方(実際の処方)デュロキセチン" and j2["status"] == "執筆中"
     assert any(a["action"] == "企画書に合わせて更新" and "鍼灸(予防) → 鍼灸による予防" in a["detail"] for a in call("GET", "/audit")[1])
 
@@ -1701,3 +1705,53 @@ def test_title_screening_runs_batches_in_parallel_and_survives_busy_service(env,
     src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[未完了] " if ok is None' in src and "実行中" not in src
     draft45.configure("", "A")
 
+
+
+def test_soron_2023_text_keeps_headings_tables_and_paragraph_ids(env, tmp_path, monkeypatch):
+    """総論の 2023年版の本文: 見出し(#)を落とさず、次の段落の head に入れる。段落 ID の番号は、見出しを数えない(以前の番号と同じ)。表・図、署名、文献に、種類を付ける。
+    画面は、見出し、上付きの文献番号、表・図の行を分けて表示する(統括委員長の指摘 2026-12-02: 総論 I-1 の表示が崩れている)。"""
+    import importlib
+    outs = tmp_path / "outputs.json"; outs.write_text(json.dumps({"jascc-gl-portal": {}}), encoding="utf-8")
+    monkeypatch.setenv("JASCC_OUTPUTS", str(outs)); sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
+    with mock_aws(): I = importlib.import_module("import_soron2023")
+    units = json.load(open(os.path.join(HERE, "..", "..", "data", "gl2023", "units.json"), encoding="utf-8"))
+    for u in units:
+        ps = I.unit_paragraphs(u); old = [p for p in u["paras"] if not p.startswith("#")]; label = u["key"].replace("_", "-")
+        assert [p["text"] for p in ps] == old and [p["id"] for p in ps] == [f"GL2023-総論{label}-p{i + 1:03d}" for i in range(len(old))]      # 段落 ID と本文は、以前と同じ
+        assert sum(len(p.get("head", [])) for p in ps) == sum(1 for p in u["paras"] if p.startswith("#"))                                     # 見出しを、1つも落とさない
+        assert all(p.get("kind") == "fig" for p in ps if re.match(r"^［[^］]*\(2023年版 p\.\d+\)］", p["text"]))                               # 表・図
+        assert sum(1 for p in ps if p.get("kind") == "sign") == 1 and all(p["text"].count("^") % 2 == 0 for p in ps)                          # 署名は 1つ。上付きの印は、対になっている
+    u = next(x for x in units if x["key"] == "I_1"); ps = I.unit_paragraphs(u)
+    assert ps[0]["head"] == ["1．がん薬物療法に伴う中枢神経障害"] and ps[1]["head"] == ["1）可逆性後頭葉白質脳症"] and "kind" not in ps[1]
+    assert ps[6]["kind"] == "fig" and ps[6]["text"].startswith("［表1．") and " ／ " in ps[6]["text"]
+    ref = [p for p in ps if p.get("kind") == "ref"]; assert len(ref) == 29 and ref[0]["head"] == ["文献"] and ref[0]["text"].startswith("1）")
+    assert call("POST", "/gl2023/soron", {"items": [{"key": "I_1", "title": u["title"], "paragraphs": ps}]})[0] == 200
+    c, g = call("GET", "/soron/I_1/gl2023"); assert c == 200 and len(g["paragraphs"]) == 57
+    assert g["paragraphs"][1] == {"id": "GL2023-総論I-1-p002", "text": ps[1]["text"], "head": ["1）可逆性後頭葉白質脳症"]} and g["paragraphs"][6]["kind"] == "fig" and g["paragraphs"][-1]["kind"] == "ref"
+    assert call("POST", "/gl2023/soron", {"items": [{"key": "I_1", "title": "x", "paragraphs": [{"id": "a", "text": "b", "kind": "<script>", "head": "x"}]}]})[0] == 200   # 決めた種類以外と、一覧でない head は、保存しない
+    assert call("GET", "/soron/I_1/gl2023")[1]["paragraphs"] == [{"id": "a", "text": "b"}]
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); css = open(os.path.join(HERE, "..", "web", "style.css"), encoding="utf-8").read()
+    assert "g.paragraphs.map(para23)" in js and 'class="phead"' in js and "<sup>$1</sup>" in js and ".paras .phead" in css
+    assert '総論${esc(b.dataset.gl.replace("_", "-"))} ${esc(g.title)}' not in js                                                           # 「総論I-1 I-1. …」と、番号を 2回出さない
+
+
+def test_sr8_screen_gets_every_sr5_item_of_each_study(env):
+    """SR-8 の画面の「各研究の評価(確定した SR-5)」の表: 研究ごとに、SR-5 の全項目(バイアスリスク 10、非直接性 5)、研究デザイン、人数、効果指標を返す。
+    画面は、Minds の様式と同じ列の表で表示する(統括委員長の指摘 2026-12-02: SR-8 の画面が崩れている)。"""
+    register_paper("11111111"); o = "CIPN Grade2以上の発生"
+    call("PUT", "/papers/P1/11111111", {"chars": {"chemo_class": "白金製剤", "design": "RCT"}}, R1); call("PUT", "/papers/P1/11111111", {"chars": {"chemo_class": "白金製剤", "design": "RCT"}}, R2)
+    items = {k: {"v": -1 if k in ("blinding_participants", "bias_summary") else 0, "evidence": [], "quote": "x"} for k in H.ITEM_KEYS}
+    assert call("PUT", f"/f45/P1/11111111/{o}/final", {"items": items, "counts": {"ctrl_num": 30, "ctrl_den": 60, "int_num": 20, "int_den": 60}, "effect": {"measure": "RR", "value": 0.67, "ci_low": 0.43, "ci_high": 1.03}}, LEAD)[0] == 200
+    x = next(z for z in call("GET", "/sr8/P1", who=R1)[1]["outcomes"] if z["outcome"] == o); row = x["by_chemo_class"]["白金製剤"][0]
+    assert list(row["items"]) == H.ITEM_KEYS and row["items"]["blinding_participants"] == -1 and row["items"]["randomization"] == 0 and row["design"] == "RCT"
+    assert row["counts"]["ctrl_den"] == 60 and row["effect"]["ci_high"] == 1.03 and row["bias_summary"] == -1
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); css = open(os.path.join(HERE, "..", "web", "style.css"), encoding="utf-8").read()
+    for h in ("各研究の評価(確定した SR-5)", "エビデンス総体(SR-8)", '<th colspan="3">対照群</th><th colspan="3">介入群</th><th colspan="3">効果指標</th>', "研究デザイン／研究数", "エビデンスの確実性"): assert h in js
+    assert "writing-mode" not in re.sub(r"/\*.*?\*/", "", css, flags=re.S) and "table.sheet { table-layout:fixed;" in css                   # 縦書きは、字体によって崩れるため、使わない。列の幅を決めて、画面に収める
+
+
+def test_screens_show_where_a_record_was_saved():
+    """「記録する」を押した後、記録の内容と、記録が残る場所(その画面の表、作成経過の記録)を、画面に出す(統括委員長の指摘 2026-12-02:「記録する、を押したらどこにログが残るのか不明」)。"""
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    assert js.count("${AUDIT_LINK}に残ります") == 3 and 'n.id = "savedNote"' in js and 'r.id === S.savedId ? "hl" : ""' in js
+    assert 'const AUDIT_LINK = \'<a href="#audit">作成経過の記録</a>\'' in js

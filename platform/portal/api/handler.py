@@ -952,7 +952,8 @@ def sr8(method, parts, body, user):
             by_class = {}
             for f in fs:
                 cls = (papers.get(f["pmid"], {}).get("chars") or {}).get("chemo_class") or "不明"
-                by_class.setdefault(cls, []).append({"pmid": f["pmid"], "bias_summary": f["items"]["bias_summary"]["v"], "ind_summary": f["items"]["ind_summary"]["v"], "effect": f.get("effect"), "counts": f.get("counts")})
+                by_class.setdefault(cls, []).append({"pmid": f["pmid"], "bias_summary": f["items"]["bias_summary"]["v"], "ind_summary": f["items"]["ind_summary"]["v"], "effect": f.get("effect"), "counts": f.get("counts"),
+                                                     "items": {k: (f["items"].get(k) or {}).get("v") for k in ITEM_KEYS}, "design": (papers.get(f["pmid"], {}).get("chars") or {}).get("design") or ""})   # 画面の「各研究の評価」の表(SR-5 の全項目)
             def tot(k):
                 t = 0
                 for f in fs:
@@ -1074,7 +1075,8 @@ def gl2023_soron(method, parts, body, user):
         for it in items:
             key = str(it.get("key", "")).strip()
             if not key or not isinstance(it.get("paragraphs"), list): urls.append(None); continue
-            paras = [{"id": str(p.get("id")), "text": str(p.get("text", ""))[:4000]} for p in it["paragraphs"] if p.get("id")]
+            paras = [{"id": str(p.get("id")), "text": str(p.get("text", ""))[:4000], **({"kind": p["kind"]} if p.get("kind") in ("fig", "sign", "ref") else {}),   # kind: 表・図、署名、文献。head: この段落の前の見出し
+                      **({"head": [str(h)[:200] for h in p["head"][:6]]} if isinstance(p.get("head"), list) and p["head"] else {})} for p in it["paragraphs"] if isinstance(p, dict) and p.get("id")]
             rec = {"key": key, "title": str(it.get("title", "")), "paragraphs": paras}
             if it.get("filename") and BUCKET:
                 safe = re.sub(r"[^\w.\-一-龥ぁ-んァ-ン（）()．.]", "_", it["filename"])[:80]
