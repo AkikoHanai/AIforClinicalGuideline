@@ -1579,7 +1579,7 @@ def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
     # 最後の確認の表示(setup_portal.sh): 項目ごとの記録された件数と、検索の件数 = 登録 + 重複
     import setup_portal as SP
     ok, line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("検索と文献の登録")); out = capsys.readouterr().out
-    assert ok is True and "検索の件数の合計 4 = 登録 4 + 重複 0。全項目で一致。タイトルスクリーニングの残り 0件" in line, line
+    assert ok is True and "検索の件数の合計 4 = 登録 4 + 重複 0。全項目で一致" in line and (True, "タイトルスクリーニング: 残り 0件") in SP.verify(Tok()), line
     assert "デュロキセチン: 検索 1件(検索計画 1件。件数の合計 4)→ 登録 4件、重複 0件。スクリーニングの対象: データベース検索 4件(うち、以前の検索から残した文献 0件、委員が記録した検索の文献 0件)、委員が追加した文献 0件。AI: 採用候補 4、判定なし 0、タイトルから除外 0、タイトルスクリーニングの残り 0" in out
     draft45.configure("", "A")
 
@@ -1634,5 +1634,55 @@ def test_title_screening_gives_ai_the_scope_criteria_and_rescreens_when_the_rule
     p0 = prompts[0]; assert all(t in p0 for t in T["適格基準"]) and all(t in p0 for t in T["AI への指示"]) and "除外基準の「適格基準」" in p0 and "タイトル" in p0
     cd = H.get("CAND", "N3#46000001"); assert cd["ai_title"]["rule"] == T["版"] and cd["ai_title"]["decision"] == "抄録へ" and cd["ai_s1"]["decision"] == "採用候補" and cd["ai_title"]["model"] == "m1"
     assert call("POST", "/admin/ai-screen", {})[1]["N3"]["title_pending"] == 0 and len(prompts) == 1                                  # 同じ版では、判定し直さない
+    draft45.configure("", "A")
+
+
+class ThrottlingException(Exception): pass   # Bedrock が、混雑のときに返す例外と同じ名前
+
+
+def test_title_screening_runs_batches_in_parallel_and_survives_busy_service(env, monkeypatch, capsys):
+    """タイトルスクリーニングは、文献が多い項目では、1回の実行で複数回を同時に判定する(2026-12-02: 40分の待ち時間で、1,283件が残ったため)。
+    AI は、除外とした文献だけを返す(返さなかった文献は「抄録へ」)。混雑のときは、1回ずつに切り替えて続ける。実行中は、失敗として表示しない。"""
+    import draft45, title_filter, boto3 as B, json as J, threading
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import setup_portal as SP, run_search as RS
+    class Tok:
+        def call(self, m, p, b=None): return call(m, p, b)[1]
+    calls = []; lock = threading.Lock(); busy = {"on": False}
+    class FakeRuntime:
+        def converse(self, modelId, system, messages, inferenceConfig):
+            text = messages[0]["content"][0]["text"]; pm = re.findall(r"^(\d+) \| ", text, re.M)
+            with lock: calls.append(len(pm)); n = len(calls)
+            if busy["on"] and n % 2 == 0: raise ThrottlingException("Too many requests")
+            assert "除外と判定した文献だけを" in text and '"exclude"' in text
+            return {"stopReason": "end_turn", "output": {"message": {"content": [{"text": J.dumps({"exclude": [{"pmid": x, "criterion": 1, "basis": "in rats"} for x in pm if x.endswith("7")]})}]}}}
+    monkeypatch.setattr(B, "client", (lambda orig: lambda name, *a, **k: FakeRuntime() if name == "bedrock-runtime" else orig(name, *a, **k))(B.client))
+    H.put("AIMODEL", "current", {"model": "m1", "mode": "A"}); V = title_filter.TITLE["版"]
+    def seed(cq, n, base):
+        for k in range(n): H.put("CAND", f"{cq}#{base + k}", {"cq": cq, "pmid": str(base + k), "title": f"Exercise for neuropathy {'in rats ' if str(base + k).endswith('7') else ''}{k}", "source": "検索(PubMed)", "search_id": "", "ai_s1": {}})
+    # 1) 文献が多い項目(450件): 1回の実行で 4回(各 40件)を同時に判定する。少ない項目(50件)は、1回ずつ
+    seed("N2", 450, 47000000); seed("P3", 50, 48000000)
+    assert H.TITLE_BATCH == 40 and H.TITLE_PARALLEL == 4
+    H.run_title_screen({"task": "title_screen", "cq": "P3", "user": {"name": "華井明子"}}); assert calls == [40, 10]; calls.clear()
+    H.run_title_screen({"task": "title_screen", "cq": "N2", "user": {"name": "華井明子"}})
+    st = H.get("AISCR", "N2"); assert st["status"] == "完了" and st["done"] == 450 and st["left"] == 0 and sum(calls) == 450 and len(calls) == 12
+    cands = [c for c in H.query("CAND", "N2#")]; assert all(c["ai_title"]["rule"] == V for c in cands)
+    assert sum(1 for c in cands if c["ai_title"]["decision"] == "除外") == 45 and all((c["ai_title"]["decision"] == "除外") == c["pmid"].endswith("7") for c in cands)   # 返さなかった文献は、抄録へ
+    # 2) 混雑(同時の呼び出しの一部が ThrottlingException): 判定できた分は記録し、1回ずつに切り替えて続ける。3回続けて混雑のときは、失敗として記録する(残りは、次の実行で続ける)
+    seed("N4", 200, 49000000); calls.clear(); busy["on"] = True
+    H.run_title_screen({"task": "title_screen", "cq": "N4", "user": {"name": "華井明子"}})
+    st = H.get("AISCR", "N4"); assert st["status"] in ("完了", "失敗") and st["done"] + st["left"] == 200 and st["done"] >= 40
+    if st["status"] == "失敗": assert "ThrottlingException" in st["error"]
+    busy["on"] = False; calls.clear(); H.run_title_screen({"task": "title_screen", "cq": "N4", "user": {"name": "華井明子"}})
+    assert H.get("AISCR", "N4")["status"] == "完了" and not H.title_todo("N4")
+    # 3) 実行中(残りがあり、失敗の記録がない)は、失敗として表示しない。最後の確認に [実行中] と出る
+    seed("N5", 3, 50000000); H.put("AISCR", "N5", {"cq": "N5", "status": "実行中", "done": 0, "left": 3, "at": H.now(), "sec": 160, "parallel": 1})
+    res = SP.verify(Tok()); line = next((o, m) for o, m in res if m.startswith("タイトルスクリーニング")); reg = next((o, m) for o, m in res if m.startswith("検索と文献の登録"))
+    assert line[0] is None and "ポータルの側で続いています(残り 3件: 鍼灸(治療) 3件)。文献の登録は済んでいます" in line[1] and "タイトルスクリーニング" not in reg[1]   # 登録の行は、タイトルスクリーニングの残りで NG にしない
+    H.put("SRMETA", "version", {"version": J.load(open(RS.PLAN, encoding="utf-8"))["sr_version"]})                                 # SR のやり直しは、済んでいる状態
+    capsys.readouterr(); assert RS.run_in_portal(Tok(), sleep=lambda s_: None, ai_wait=0) == []                                # 実行中は、失敗の一覧に入れない
+    out = capsys.readouterr().out; assert "タイトルスクリーニングは、ポータルの側で続いています。残り 3件。直近の 1回 160秒、同時 1回" in out
+    H.put("AISCR", "N5", {"cq": "N5", "status": "失敗", "error": "ThrottlingException: x", "done": 0, "left": 3, "at": H.now()})
+    line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("タイトルスクリーニング")); assert line[0] is False and "失敗した項目 鍼灸(治療)(残り 3件)" in line[1]
+    src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[実行中] " if ok is None' in src and "登録は、全て済んでいます。タイトルスクリーニングが、ポータルの側で続いています" in src
     draft45.configure("", "A")
 

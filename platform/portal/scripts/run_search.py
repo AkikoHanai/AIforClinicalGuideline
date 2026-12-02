@@ -125,10 +125,10 @@ def run_in_portal(tok, wait=1200, sleep=None, ai_wait=2400):
     st = tok.call("GET", "/admin/ai-screen") or {}
     for cq, n in ai.items():
         v = st.get(cq) or n
-        print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、タイトルから除外 {v['除外']}件")
         x = st.get(cq) or {}
-        if x.get("status") == "失敗": bad.append(f"AI のタイトルスクリーニング {n['title']}: 失敗 {x.get('error', '')}(残り {x.get('left', 0)}件)".strip())
-        elif x.get("status") == "実行中": bad.append(f"AI のタイトルスクリーニング {n['title']}: 時間内に終わっていません(残り {x.get('left', 0)}件。ポータルの側で続いています。もう一度 ./setup_portal.sh を実行すると、結果を確認できます)")
+        print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、タイトルから除外 {v['除外']}件"
+              + (f"(タイトルスクリーニングは、ポータルの側で続いています。残り {x.get('left', 0)}件。直近の 1回 {x.get('sec', 0)}秒、同時 {x.get('parallel', 1)}回)" if x.get("status") == "実行中" else ""))
+        if x.get("status") == "失敗": bad.append(f"AI のタイトルスクリーニング {n['title']}: 失敗 {x.get('error', '')}(残り {x.get('left', 0)}件)".strip())   # 実行中は、失敗ではない(最後の確認に [実行中] と出る)
     if not ai: print("  AI の一次スクリーニング: 対象の文献がありません")
     return bad
 

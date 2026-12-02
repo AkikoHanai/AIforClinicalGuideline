@@ -45,8 +45,13 @@ def verify(tok):
               + f"。AI: 採用候補 {v['ai']['採用候補']}、判定なし {v['ai']['判定なし']}、タイトルから除外 {v['ai']['除外']}、タイトルスクリーニングの残り {v['title_left']}"
               + (f"。【確認】委員の判定も登録もないのに残っている文献: PMID {', '.join(v['kept_without_record'])}" if v.get("kept_without_record") else ""))
     ng = [v["title"] for v in sr.values() if not v.get("consistent")]; left = sum(v.get("title_left", 0) for v in sr.values())
-    out.append((bool(sr) and not ng and not left, f"検索と文献の登録: {len(sr)}項目。検索の件数の合計 {sum(v['hits'] for v in sr.values())} = 登録 {sum(v['added'] for v in sr.values())} + 重複 {sum(v['duplicates'] for v in sr.values())}"
-                + (f"。件数が合わない項目: {', '.join(ng)}" if ng else "。全項目で一致") + (f"。タイトルスクリーニングの残り {left}件" if left else "。タイトルスクリーニングの残り 0件")))
+    out.append((bool(sr) and not ng, f"検索と文献の登録: {len(sr)}項目。検索の件数の合計 {sum(v['hits'] for v in sr.values())} = 登録 {sum(v['added'] for v in sr.values())} + 重複 {sum(v['duplicates'] for v in sr.values())}"
+                + (f"。件数が合わない項目: {', '.join(ng)}" if ng else "。全項目で一致")))
+    # タイトルスクリーニング(AI): 残りがなければ OK。残りがあり、失敗の記録がなければ、ポータルの側で続いている(None = 実行中)
+    failed = [f"{v['title']}(残り {v['title_left']}件)" for v in sr.values() if v.get("title_left") and v.get("title_status") == "失敗"]
+    if failed: out.append((False, f"タイトルスクリーニング: 失敗した項目 {'、'.join(failed)}。もう一度 ./setup_portal.sh を実行すると、残りを続けます。上の「失敗」の行を、そのまま貼ってください"))
+    elif left: out.append((None, f"タイトルスクリーニング: ポータルの側で続いています(残り {left}件: " + "、".join(f"{v['title']} {v['title_left']}件" for v in sr.values() if v.get("title_left")) + ")。文献の登録は済んでいます"))
+    else: out.append((bool(sr), "タイトルスクリーニング: 残り 0件"))
     return out
 
 
@@ -72,9 +77,10 @@ def main(email=None):
         except Exception as e: failed.append((name, f"{type(e).__name__}: {e}")); traceback.print_exc(); print("[NG]", name, e)
     print("\n===== ポータルに登録された内容 =====")
     tok = admin_user.token(email); res = verify(tok)
-    for ok, msg in res: print(("[OK] " if ok else "[NG] ") + msg)
-    bad = [m for ok, m in res if not ok] + [f"{n}: {m}" for n, m in failed]
-    print("\n" + ("全て登録されています。" if not bad else "登録されていないものがあります。上の [NG] の行を確認してください。"))
+    for ok, msg in res: print(("[実行中] " if ok is None else "[OK] " if ok else "[NG] ") + msg)
+    bad = [m for ok, m in res if ok is False] + [f"{n}: {m}" for n, m in failed]; running = [m for ok, m in res if ok is None]
+    print("\n" + ("登録されていないものがあります。上の [NG] の行を確認してください。" if bad else
+                  "登録は、全て済んでいます。タイトルスクリーニングが、ポータルの側で続いています。後で、もう一度 ./setup_portal.sh を実行して、[実行中] の行が [OK] になることを確認してください。" if running else "全て登録されています。"))
     return 1 if bad else 0
 
 

@@ -1543,26 +1543,47 @@ def title_todo(cqid):
     return [c for c in query("CAND", f"{cqid}#") if c.get("source") in DB_SOURCES and c.get("title") and (not c.get("ai_title") or (c["ai_title"].get("rule", "") != ver))]
 
 
+TITLE_PARALLEL = 4   # 1回の実行で、同時に判定する回数の上限(文献が多い項目だけ。1回は TITLE_BATCH 件)
+TRANSIENT = ("ThrottlingException", "TooManyRequestsException", "ServiceUnavailableException", "ModelTimeoutException", "ModelNotReadyException", "InternalServerException", "ReadTimeoutError", "ConnectTimeoutError", "EndpointConnectionError")   # 混雑・一時的な誤り
+
+
 def run_title_screen(ev):
-    """タイトルスクリーニング(AI)。まだ判定していないタイトルを、TITLE_BATCH 件ずつ判定し、結果を文献に付ける。残りがあれば、自分自身を呼んで続ける。"""
-    import title_filter
+    """タイトルスクリーニング(AI)。まだ判定していないタイトルを、TITLE_BATCH 件ずつ判定し、結果を文献に付ける。残りがあれば、自分自身を呼んで続ける。
+    残りが多い項目は、1回の実行で、複数回(最大 TITLE_PARALLEL)を同時に判定する。混雑(一時的な誤り)のときは、同時に判定する数を 1 にし、間を置いて続ける(3回まで)。"""
+    import title_filter, time, concurrent.futures as cf
     cqid = ev["cq"]; user = ev.get("user") or {"name": "system", "email": ""}; c = get("CQ", cqid); st = get("AISCR", cqid) or {}
     try:
         draft45 = ai_module()
         while True:
-            todo = title_todo(cqid); batch = todo[:TITLE_BATCH]
-            if not batch: break
-            absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}
-            out = draft45.screen_titles(c["title"], title_filter.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "terms": title_filter.title_terms(cd["title"])} for cd in batch])
-            for cd in batch:
-                t = {**title_filter.check_title_result(cd["title"], out.get(cd["pmid"]) or {}), "model": draft45.model_id(), "rule": title_filter.TITLE.get("版", ""), "at": now()}
-                table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_title = :t, ai_s1 = :a",
-                                    ExpressionAttributeValues={":t": t, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": absd.get(cd["pmid"], "")}, t)})
-            st = put("AISCR", cqid, {"cq": cqid, "status": "実行中", "done": int(st.get("done", 0)) + len(batch), "left": len(todo) - len(batch), "at": now()}); bump(cqid)
-            if len(todo) > len(batch) and FUNCTION:   # 残りは、次の呼び出しで続ける(1回の実行の時間の上限のため)
+            todo = title_todo(cqid)
+            if not todo: break
+            par = 1 if ev.get("single") else min(TITLE_PARALLEL, 1 if len(todo) <= TITLE_BATCH * 4 else 2 if len(todo) <= TITLE_BATCH * 10 else TITLE_PARALLEL)
+            batches = [todo[k:k + TITLE_BATCH] for k in range(0, len(todo), TITLE_BATCH)][:par]; t0 = time.time()
+            def one(batch):
+                try: return batch, draft45.screen_titles(c["title"], title_filter.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "terms": title_filter.title_terms(cd["title"])} for cd in batch]), None
+                except Exception as ex: return batch, None, ex
+            if len(batches) == 1: results = [one(batches[0])]
+            else:
+                with cf.ThreadPoolExecutor(len(batches)) as pool: results = list(pool.map(one, batches))
+            done = 0; errs = []
+            for batch, out, err in results:
+                if err is not None: errs.append(err); continue
+                for cd in batch:
+                    t = {**title_filter.check_title_result(cd["title"], out.get(cd["pmid"]) or {}), "model": draft45.model_id(), "rule": title_filter.TITLE.get("版", ""), "at": now()}
+                    ab = (get("ABS", f"{cqid}#{cd['pmid']}") or {}).get("abstract", "")
+                    table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_title = :t, ai_s1 = :a", ExpressionAttributeValues={":t": t, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": ab}, t)})
+                done += len(batch)
+            st = put("AISCR", cqid, {"cq": cqid, "status": "実行中", "done": int(st.get("done", 0)) + done, "left": len(todo) - done, "at": now(), "sec": int(time.time() - t0), "parallel": len(batches)}); bump(cqid)
+            if errs:
+                transient = all(type(e).__name__ in TRANSIENT for e in errs); tries = int(ev.get("retry") or 0)
+                if not transient or (len(batches) == 1 and tries >= 3): raise errs[0]
+                ev = {**ev, "single": True, "retry": tries + (1 if len(batches) == 1 else 0)}   # 混雑: 次から 1回ずつ。1回ずつでも混雑のときは、間を置いて、3回まで続ける
+                if len(batches) == 1 and FUNCTION: time.sleep(20)
+            elif ev.get("retry"): ev = {**ev, "retry": 0}
+            if len(todo) > done and FUNCTION:   # 残りは、次の呼び出しで続ける(1回の実行の時間の上限のため)
                 boto3.client("lambda").invoke(FunctionName=FUNCTION, InvocationType="Event", Payload=json.dumps(ev, ensure_ascii=False).encode()); return {"ok": True}
         n = sum(1 for cd in query("CAND", f"{cqid}#") if (cd.get("ai_title") or {}).get("decision") == "除外")
-        put("AISCR", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "at": now()})
+        put("AISCR", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "at": now(), "sec": st.get("sec", 0), "parallel": st.get("parallel", 1)})
         if st.get("done"): audit(user, "AI のタイトルスクリーニング", cqid, f"判定 {st.get('done')}件、うちタイトルから除外とした文献 {n}件(下書き。判定は委員が記録する)。モデル {draft45.model_id()}")
     except Exception as ex:
         put("AISCR", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": int(st.get("done", 0)), "left": len(title_todo(cqid)), "at": now()})
@@ -1659,7 +1680,7 @@ def ai_screen_status():
         for cd in query("CAND", f"{cqid}#"):
             d = (cd.get("ai_s1") or {}).get("decision")
             if d in n: n[d] += 1
-        out[cqid] = {"title": c["title"], "status": st.get("status"), "error": st.get("error", ""), "left": len(title_todo(cqid)), **n}
+        out[cqid] = {"title": c["title"], "status": st.get("status"), "error": st.get("error", ""), "left": len(title_todo(cqid)), "sec": int(st.get("sec") or 0), "parallel": int(st.get("parallel") or 1), **n}
     return out
 
 

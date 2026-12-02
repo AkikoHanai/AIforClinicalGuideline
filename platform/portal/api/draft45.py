@@ -227,17 +227,19 @@ TITLE_PROMPT = """対象の CQ・FRQ の介入: {cq_title}(がん薬物療法に
 文献(PMID、タイトル、タイトルにある採用する語・除外する語):
 {items}
 
-次の形式の JSON だけを返す: {{"results": [{{"pmid": "...", "decision": "除外" または "抄録へ", "criterion": 0〜{n}, "basis": "..."}}]}}"""
+除外と判定した文献だけを、次の形式の JSON で返す(「抄録へ」の文献は、返さない。除外がなければ、exclude を空にする): {{"exclude": [{{"pmid": "...", "criterion": 1〜{n}, "basis": "..."}}]}}"""
 
 
 def screen_titles(cq_title, rule, items, model_id=None, mode=None, region=None):
-    """items: [{{"pmid", "title", "terms"}}] → {{pmid: {{"decision", "criterion", "basis"}}}}。検めは title_filter.check_title_result で行う。"""
+    """items: [{{"pmid", "title", "terms"}}] → {{pmid: {{"decision", "criterion", "basis"}}}}(全ての文献。AI が除外として返さなかった文献は「抄録へ」)。検めは title_filter.check_title_result で行う。"""
     lines = "\n".join(f"{it['pmid']} | {it['title']} | 採用する語: {', '.join(it['terms']['採用する語']) or 'なし'} / 除外する語: {', '.join(it['terms']['除外する語']) or 'なし'}" for it in items)
     prompt = TITLE_PROMPT.format(cq_title=cq_title, inc=", ".join(rule["採用する語"]), inc_rule=rule["採用基準"], exc=", ".join(rule["除外する語"]),
                                  exc_rules="\n".join(f"{i + 1}. {t}" for i, t in enumerate(rule["除外基準"])), policy=rule["選別規則"], items=lines, n=len(rule["除外基準"]),
                                  criteria="\n".join(f"- {t}" for t in rule.get("適格基準") or []), extra="\n".join(f"- {t}" for t in rule.get("AI への指示") or []))
     out = _json(converse(TITLE_SYSTEM, prompt, 4000, model_id, mode, region))
-    return {str(r.get("pmid")): r for r in out.get("results", []) if isinstance(r, dict)}
+    res = {str(r.get("pmid")): {**r, "decision": "除外"} for r in (out.get("exclude") or []) if isinstance(r, dict)}
+    res.update({str(r.get("pmid")): r for r in (out.get("results") or []) if isinstance(r, dict)})   # 以前の形式(全ての文献を返す)も受け付ける
+    return {str(it["pmid"]): res.get(str(it["pmid"])) or {"pmid": str(it["pmid"]), "decision": "抄録へ"} for it in items}   # 返されなかった文献は、抄録へ(除外しない)
 
 
 CHECK_TITLES = [{"pmid": "1", "title": "Check item A: effect of an agent on neuropathy in a rat model"},
