@@ -92,7 +92,7 @@ def import_all(tok, folder, searcher, batch=200):
     return done
 
 
-def run_in_portal(tok, wait=1200, sleep=None, ai_wait=2400):
+def run_in_portal(tok, wait=1200, sleep=None, ai_wait=None, workers=4):
     """ポータル(AWS)の側で、検索計画の検索(確認済みの式で、記録のないもの)を実行し、文献を登録する。続けて、AI の一次スクリーニング(タイトル・抄録の規則)を、現在の規則で付け直す。
     setup_portal.sh から呼ぶ(人は、検索も登録もしない)。戻り値: 失敗の一覧"""
     import time
@@ -114,21 +114,28 @@ def run_in_portal(tok, wait=1200, sleep=None, ai_wait=2400):
         r = tok.call("GET", f"/search/{c['id']}/run") or {}
         if r.get("status") != "完了": bad.append(f"{c['title']}: {r.get('status', '')} {r.get('error', '')}".strip())
         for x in r.get("results") or []: print(f"  {c['title']}: 検索 {x.get('hits')}件 → 登録 {x.get('added')}件、重複 {x.get('duplicates')}件" + (f"。{x['error']}" if x.get("error") else ""))
-    ai = tok.call("POST", "/admin/ai-screen", {})   # 論理式の印を付け直し、タイトルスクリーニング(AI)がまだの文献があれば、始める
+    ai = tok.call("POST", "/admin/ai-screen", {})   # 論理式の印を付け直す。タイトルスクリーニング(AI)がまだの文献の数(title_pending)が返る
     if not isinstance(ai, dict) or "error" in ai: bad.append(f"AI の一次スクリーニング: {ai}"); return bad
-    t = 0
-    while t < ai_wait:   # タイトルスクリーニング(AI)は、ポータルの側で、項目ごとに進む
-        st = tok.call("GET", "/admin/ai-screen") or {}
-        left = [v for v in st.values() if v.get("status") == "実行中"]
-        if not left: break
-        print(f"  AI のタイトルスクリーニングを実行中: 残り {sum(v.get('left', 0) for v in left)} 件"); sleep(15); t += 15
+    pend = [(cq, v["title"], int(v.get("title_pending") or 0)) for cq, v in ai.items() if v.get("title_pending")]
+    if pend:   # タイトルスクリーニング(AI)は、このスクリプトが、項目ごとに、1回分ずつ、残りがなくなるまで呼ぶ(ポータルの関数が自分自身を呼んで続ける作りは、AWS Lambda の再帰の検出で止められる)
+        print(f"  AI のタイトルスクリーニング: {len(pend)}項目、{sum(p[2] for p in pend)}件を判定します(同時に {min(workers, len(pend))}項目ずつ)")
+        def work(item):
+            cq, title, n0 = item
+            for _ in range(n0 // 40 + 10):   # 回数の上限(1回で 40件以上進む。混雑のときの繰り返しの分を足す)
+                try: r = tok.call("POST", "/admin/title-screen", {"cq": cq})
+                except Exception as ex: return f"AI のタイトルスクリーニング {title}: 失敗 {type(ex).__name__}: {ex}"[:400]
+                if not isinstance(r, dict) or not r.get("status"): return f"AI のタイトルスクリーニング {title}: 失敗 {r}"[:400]
+                print(f"  タイトルスクリーニング {title}: 残り {r.get('left', 0)}件(この回 {r.get('sec', 0)}秒、同時 {r.get('parallel', 1)}回)" + (f"。混雑のため、間を置いて続けます({r.get('error')})" if r["status"] == "途中" and r.get("error") else ""))
+                if r["status"] == "完了": return None
+                if r["status"] == "失敗": return f"AI のタイトルスクリーニング {title}: 失敗 {r.get('error', '')}(残り {r.get('left', 0)}件)"
+                if r.get("error"): sleep(20)
+            return f"AI のタイトルスクリーニング {title}: 回数の上限まで繰り返しましたが、残りがあります"
+        import concurrent.futures as cf
+        with cf.ThreadPoolExecutor(max(1, min(workers, len(pend)))) as pool: bad += [x for x in pool.map(work, pend) if x]
     st = tok.call("GET", "/admin/ai-screen") or {}
     for cq, n in ai.items():
         v = st.get(cq) or n
-        x = st.get(cq) or {}
-        print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、タイトルから除外 {v['除外']}件"
-              + (f"(タイトルスクリーニングは、ポータルの側で続いています。残り {x.get('left', 0)}件。直近の 1回 {x.get('sec', 0)}秒、同時 {x.get('parallel', 1)}回)" if x.get("status") == "実行中" else ""))
-        if x.get("status") == "失敗": bad.append(f"AI のタイトルスクリーニング {n['title']}: 失敗 {x.get('error', '')}(残り {x.get('left', 0)}件)".strip())   # 実行中は、失敗ではない(最後の確認に [実行中] と出る)
+        print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、タイトルから除外 {v['除外']}件" + (f"(タイトルスクリーニングの残り {v.get('left')}件)" if v.get("left") else ""))
     if not ai: print("  AI の一次スクリーニング: 対象の文献がありません")
     return bad
 

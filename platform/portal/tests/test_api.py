@@ -1642,7 +1642,8 @@ class ThrottlingException(Exception): pass   # Bedrock が、混雑のときに�
 
 def test_title_screening_runs_batches_in_parallel_and_survives_busy_service(env, monkeypatch, capsys):
     """タイトルスクリーニングは、文献が多い項目では、1回の実行で複数回を同時に判定する(2026-12-02: 40分の待ち時間で、1,283件が残ったため)。
-    AI は、除外とした文献だけを返す(返さなかった文献は「抄録へ」)。混雑のときは、1回ずつに切り替えて続ける。実行中は、失敗として表示しない。"""
+    AI は、除外とした文献だけを返す(返さなかった文献は「抄録へ」)。混雑のときは、1回ずつに切り替えて続ける。
+    関数は、自分自身を呼んで続けない(AWS Lambda の再帰の検出で止められるため)。続きは、setup_portal.sh が、1回分ずつ、残りがなくなるまで呼ぶ。"""
     import draft45, title_filter, boto3 as B, json as J, threading
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import setup_portal as SP, run_search as RS
     class Tok:
@@ -1674,15 +1675,27 @@ def test_title_screening_runs_batches_in_parallel_and_survives_busy_service(env,
     if st["status"] == "失敗": assert "ThrottlingException" in st["error"]
     busy["on"] = False; calls.clear(); H.run_title_screen({"task": "title_screen", "cq": "N4", "user": {"name": "華井明子"}})
     assert H.get("AISCR", "N4")["status"] == "完了" and not H.title_todo("N4")
-    # 3) 実行中(残りがあり、失敗の記録がない)は、失敗として表示しない。最後の確認に [実行中] と出る
-    seed("N5", 3, 50000000); H.put("AISCR", "N5", {"cq": "N5", "status": "実行中", "done": 0, "left": 3, "at": H.now(), "sec": 160, "parallel": 1})
-    res = SP.verify(Tok()); line = next((o, m) for o, m in res if m.startswith("タイトルスクリーニング")); reg = next((o, m) for o, m in res if m.startswith("検索と文献の登録"))
-    assert line[0] is None and "ポータルの側で続いています(残り 3件: 鍼灸(治療) 3件)。文献の登録は済んでいます" in line[1] and "タイトルスクリーニング" not in reg[1]   # 登録の行は、タイトルスクリーニングの残りで NG にしない
+    # 3) AWS では、関数が自分自身を呼ばない(2026-12-02: 自分自身を呼んで続ける作りが、AWS Lambda の再帰の検出で止められた)。1回の呼び出しは、1回分だけ進める。続きは、setup_portal.sh が繰り返し呼ぶ
+    import inspect
+    assert ".invoke(" not in inspect.getsource(H.title_round) and ".invoke(" not in inspect.getsource(H.run_title_screen) and ".invoke(" not in inspect.getsource(H.ai_screen_all)
+    seed("N5", 90, 50000000); invoked = []
+    class FakeLambda:
+        def invoke(self, **k): invoked.append(k)
+    monkeypatch.setattr(H, "FUNCTION", "portal-fn")                                                                             # AWS の上と同じ状態
+    monkeypatch.setattr(B, "client", (lambda orig: lambda name, *a, **k: FakeLambda() if name == "lambda" else orig(name, *a, **k))(B.client))
+    calls.clear(); r = call("POST", "/admin/ai-screen", {})[1]; assert r["N5"]["title_pending"] == 90 and not calls and not invoked   # 印の付け直しだけ。タイトルスクリーニングは、始めない
+    assert call("POST", "/admin/title-screen", {"cq": "N5"}, R1)[0] == 403 and call("POST", "/admin/title-screen", {"cq": "ZZ"})[0] == 404
+    r = call("POST", "/admin/title-screen", {"cq": "N5"})[1]; assert (r["status"], r["done"], r["left"], r["parallel"]) == ("途中", 40, 50, 1) and calls == [40]
+    line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("タイトルスクリーニング")); reg = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("検索と文献の登録"))
+    assert line[0] is None and "残り 50件(鍼灸(治療) 50件)。文献の登録は済んでいます。もう一度 ./setup_portal.sh を実行すると、続きから判定します" in line[1] and "タイトルスクリーニング" not in reg[1]
     H.put("SRMETA", "version", {"version": J.load(open(RS.PLAN, encoding="utf-8"))["sr_version"]})                                 # SR のやり直しは、済んでいる状態
-    capsys.readouterr(); assert RS.run_in_portal(Tok(), sleep=lambda s_: None, ai_wait=0) == []                                # 実行中は、失敗の一覧に入れない
-    out = capsys.readouterr().out; assert "タイトルスクリーニングは、ポータルの側で続いています。残り 3件。直近の 1回 160秒、同時 1回" in out
-    H.put("AISCR", "N5", {"cq": "N5", "status": "失敗", "error": "ThrottlingException: x", "done": 0, "left": 3, "at": H.now()})
-    line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("タイトルスクリーニング")); assert line[0] is False and "失敗した項目 鍼灸(治療)(残り 3件)" in line[1]
-    src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[実行中] " if ok is None' in src and "登録は、全て済んでいます。タイトルスクリーニングが、ポータルの側で続いています" in src
+    capsys.readouterr(); assert RS.run_in_portal(Tok(), sleep=lambda s_: None) == [] and not invoked                            # スクリプトが、残りがなくなるまで、1回分ずつ呼ぶ
+    out = capsys.readouterr().out; assert "AI のタイトルスクリーニング: 1項目、50件を判定します" in out and "タイトルスクリーニング 鍼灸(治療): 残り 10件(この回" in out and "タイトルスクリーニング 鍼灸(治療): 残り 0件" in out
+    assert H.get("AISCR", "N5")["status"] == "完了" and not H.title_todo("N5") and (True, "タイトルスクリーニング: 残り 0件") in SP.verify(Tok())
+    H.handler({"task": "title_screen", "cq": "N5", "user": {"name": "華井明子"}}); assert not invoked                               # 以前の版が送った続きの呼び出しが届いても、自分自身を呼ばない
+    # 失敗の記録があるときは、[NG]。失敗の行を表示する
+    seed("N3", 3, 51000000); H.put("AISCR", "N3", {"cq": "N3", "status": "失敗", "error": "ThrottlingException: x", "done": 0, "left": 3, "at": H.now()})
+    line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("タイトルスクリーニング")); assert line[0] is False and "失敗した項目 鍼灸による予防(残り 3件)" in line[1]
+    src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[未完了] " if ok is None' in src and "実行中" not in src
     draft45.configure("", "A")
 

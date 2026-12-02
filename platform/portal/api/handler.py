@@ -339,8 +339,8 @@ def handler(event, context=None):
         return run_draft_etd(event)
     if event.get("task") == "run_search":
         return run_search(event)
-    if event.get("task") == "title_screen":
-        return run_title_screen(event)
+    if event.get("task") == "title_screen":   # 以前の版が送った、続きの呼び出し。1回分だけ進めて終わる(自分自身を呼ばない)
+        title_round(event.get("cq", ""), event.get("user") or {"name": "system", "email": ""}); return {"ok": True}
     if event.get("task") == "draft_sr8":
         return run_draft_sr8(event)
     method = (event.get("requestContext") or {}).get("http", {}).get("method") or event.get("httpMethod", "GET")
@@ -401,6 +401,11 @@ def route(method, parts, body, user):
         require(user, ROLE_ADMIN); return resp(200, ai_model_select(user, body.get("candidates"), bool(body.get("discover"))) if method == "POST" else (get("AIMODEL", "current") or {}))
     if head == "admin" and parts[1:2] == ["sr-status"] and method == "GET":
         require(user, ROLE_ADMIN); return resp(200, sr_status())   # 検索と文献の登録の確認(記録された件数)
+    if head == "admin" and parts[1:2] == ["title-screen"] and method == "POST":
+        # POST /admin/title-screen {"cq": "P1"}  タイトルスクリーニング(AI)を、1回分だけ進める(残りがなくなるまで、setup_portal.sh が繰り返し呼ぶ)
+        require(user, ROLE_ADMIN)
+        if not get("CQ", str(body.get("cq") or "")): return resp(404, {"error": "ありません"})
+        return resp(200, title_round(str(body["cq"]), user))
     if head == "admin" and parts[1:2] == ["ai-screen"]:
         require(user, ROLE_ADMIN); return resp(200, ai_screen_all(user) if method == "POST" else ai_screen_status())
     if head == "phase":
@@ -1543,21 +1548,22 @@ def title_todo(cqid):
     return [c for c in query("CAND", f"{cqid}#") if c.get("source") in DB_SOURCES and c.get("title") and (not c.get("ai_title") or (c["ai_title"].get("rule", "") != ver))]
 
 
-TITLE_PARALLEL = 4   # 1回の実行で、同時に判定する回数の上限(文献が多い項目だけ。1回は TITLE_BATCH 件)
+TITLE_PARALLEL = 4   # 1回の呼び出しで、同時に判定する回数の上限(文献が多い項目だけ。1回は TITLE_BATCH 件)
 TRANSIENT = ("ThrottlingException", "TooManyRequestsException", "ServiceUnavailableException", "ModelTimeoutException", "ModelNotReadyException", "InternalServerException", "ReadTimeoutError", "ConnectTimeoutError", "EndpointConnectionError")   # 混雑・一時的な誤り
 
 
-def run_title_screen(ev):
-    """タイトルスクリーニング(AI)。まだ判定していないタイトルを、TITLE_BATCH 件ずつ判定し、結果を文献に付ける。残りがあれば、自分自身を呼んで続ける。
-    残りが多い項目は、1回の実行で、複数回(最大 TITLE_PARALLEL)を同時に判定する。混雑(一時的な誤り)のときは、同時に判定する数を 1 にし、間を置いて続ける(3回まで)。"""
+def title_round(cqid, user):
+    """タイトルスクリーニング(AI)を、1回分だけ進める(最大 TITLE_PARALLEL 回を同時に判定。各 TITLE_BATCH 件)。戻り値: 状態の記録(AISCR。status: 途中 / 完了 / 失敗)。
+    この関数は、自分自身を呼んで続けることをしない。続きは、呼び出し側(setup_portal.sh)が、残りがなくなるまで繰り返し呼ぶ
+    (2026-12-02: 自分自身を呼んで続ける作りが、AWS Lambda の再帰の検出で 16回目に止められ、文献が多い項目が 600件で止まったため)。
+    混雑(一時的な誤り)のときは、次から 1回ずつ判定する。1回ずつでも 3回続けて混雑のときは、失敗として記録する(残りは、次の実行で続ける)。"""
     import title_filter, time, concurrent.futures as cf
-    cqid = ev["cq"]; user = ev.get("user") or {"name": "system", "email": ""}; c = get("CQ", cqid); st = get("AISCR", cqid) or {}
+    c = get("CQ", cqid); st = get("AISCR", cqid) or {}; prev = int(st.get("done", 0))
     try:
-        draft45 = ai_module()
-        while True:
-            todo = title_todo(cqid)
-            if not todo: break
-            par = 1 if ev.get("single") else min(TITLE_PARALLEL, 1 if len(todo) <= TITLE_BATCH * 4 else 2 if len(todo) <= TITLE_BATCH * 10 else TITLE_PARALLEL)
+        draft45 = ai_module(); todo = title_todo(cqid)
+        if todo:
+            single = bool(st.get("single")) and st.get("status") == "途中"; busy = int(st.get("busy", 0)) if st.get("status") == "途中" else 0
+            par = 1 if single else min(TITLE_PARALLEL, 1 if len(todo) <= TITLE_BATCH * 4 else 2 if len(todo) <= TITLE_BATCH * 10 else TITLE_PARALLEL)
             batches = [todo[k:k + TITLE_BATCH] for k in range(0, len(todo), TITLE_BATCH)][:par]; t0 = time.time()
             def one(batch):
                 try: return batch, draft45.screen_titles(c["title"], title_filter.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "terms": title_filter.title_terms(cd["title"])} for cd in batch]), None
@@ -1573,26 +1579,29 @@ def run_title_screen(ev):
                     ab = (get("ABS", f"{cqid}#{cd['pmid']}") or {}).get("abstract", "")
                     table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_title = :t, ai_s1 = :a", ExpressionAttributeValues={":t": t, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": ab}, t)})
                 done += len(batch)
-            st = put("AISCR", cqid, {"cq": cqid, "status": "実行中", "done": int(st.get("done", 0)) + done, "left": len(todo) - done, "at": now(), "sec": int(time.time() - t0), "parallel": len(batches)}); bump(cqid)
-            if errs:
-                transient = all(type(e).__name__ in TRANSIENT for e in errs); tries = int(ev.get("retry") or 0)
-                if not transient or (len(batches) == 1 and tries >= 3): raise errs[0]
-                ev = {**ev, "single": True, "retry": tries + (1 if len(batches) == 1 else 0)}   # 混雑: 次から 1回ずつ。1回ずつでも混雑のときは、間を置いて、3回まで続ける
-                if len(batches) == 1 and FUNCTION: time.sleep(20)
-            elif ev.get("retry"): ev = {**ev, "retry": 0}
-            if len(todo) > done and FUNCTION:   # 残りは、次の呼び出しで続ける(1回の実行の時間の上限のため)
-                boto3.client("lambda").invoke(FunctionName=FUNCTION, InvocationType="Event", Payload=json.dumps(ev, ensure_ascii=False).encode()); return {"ok": True}
+            if done: bump(cqid)
+            rec = {"cq": cqid, "status": "途中", "done": prev + done, "left": len(todo) - done, "at": now(), "sec": int(time.time() - t0), "parallel": len(batches), "single": single or bool(errs), "busy": (busy + 1) if errs and not done else 0,
+                   "error": f"{type(errs[0]).__name__}: {errs[0]}"[:300] if errs else ""}
+            if errs and (not all(type(e).__name__ in TRANSIENT for e in errs) or (len(batches) == 1 and rec["busy"] >= 3)): rec["status"] = "失敗"
+            if rec["left"] or rec["status"] == "失敗": return put("AISCR", cqid, rec)
+            st = rec
         n = sum(1 for cd in query("CAND", f"{cqid}#") if (cd.get("ai_title") or {}).get("decision") == "除外")
-        put("AISCR", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "at": now(), "sec": st.get("sec", 0), "parallel": st.get("parallel", 1)})
-        if st.get("done"): audit(user, "AI のタイトルスクリーニング", cqid, f"判定 {st.get('done')}件、うちタイトルから除外とした文献 {n}件(下書き。判定は委員が記録する)。モデル {draft45.model_id()}")
+        if st.get("done") and st.get("status") != "完了": audit(user, "AI のタイトルスクリーニング", cqid, f"判定 {st.get('done')}件、うちタイトルから除外とした文献 {n}件(下書き。判定は委員が記録する)。モデル {draft45.model_id()}")
+        return put("AISCR", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "at": now(), "sec": int(st.get("sec") or 0), "parallel": int(st.get("parallel") or 1)})
     except Exception as ex:
-        put("AISCR", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": int(st.get("done", 0)), "left": len(title_todo(cqid)), "at": now()})
-    return {"ok": True}
+        return put("AISCR", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": prev, "left": len(title_todo(cqid)), "at": now()})
+
+
+def run_title_screen(ev):
+    """タイトルスクリーニング(AI)を、残りがなくなるか、失敗するまで、同じ実行の中で繰り返す(手元の実行とテスト用。AWS では、setup_portal.sh が title_round を 1回分ずつ呼ぶ)。"""
+    while True:
+        st = title_round(ev["cq"], ev.get("user") or {"name": "system", "email": ""})
+        if st.get("status") != "途中": return {"ok": True}
 
 
 def ai_screen_all(user):
     """登録済みの文献(データベース検索の文献)の AI の一次スクリーニングを、現在の規則でやり直す(検索はやり直さない)。委員の判定の記録は変えない。
-    タイトルスクリーニングがまだの文献がある CQ は、タイトルスクリーニング(AI)を始める。"""
+    タイトルスクリーニングがまだの文献の数(title_pending)を返す。AWS では、タイトルスクリーニングを始めない(setup_portal.sh が、POST /admin/title-screen を、残りがなくなるまで繰り返し呼ぶ)。"""
     out = {}
     for c in in_plan_order(query("CQ")):
         cqid = c["id"]; absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}; n = {"採用候補": 0, "判定なし": 0, "除外": 0}; changed = 0
@@ -1603,14 +1612,8 @@ def ai_screen_all(user):
             if new != (cd.get("ai_s1") or {}):
                 table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_s1 = :a", ExpressionAttributeValues={":a": new}); changed += 1
         if changed: bump(cqid)
-        pending = len(title_todo(cqid)); st = get("AISCR", cqid) or {}
-        try: stale = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(st.get("at", ""))).total_seconds() > 600   # 10分より前の「実行中」は、途中で止まったものとして、再開する
-        except ValueError: stale = True
-        if pending and (st.get("status") != "実行中" or stale):
-            ev = {"task": "title_screen", "cq": cqid, "user": {"name": user.get("name", ""), "email": user.get("email", ""), "groups": list(user.get("groups", []))}}
-            put("AISCR", cqid, {"cq": cqid, "status": "実行中", "done": 0, "left": pending, "at": now()})
-            if FUNCTION: boto3.client("lambda").invoke(FunctionName=FUNCTION, InvocationType="Event", Payload=json.dumps(ev, ensure_ascii=False).encode())
-            else: run_title_screen(ev)
+        pending = len(title_todo(cqid))
+        if pending and not FUNCTION: run_title_screen({"cq": cqid, "user": {"name": user.get("name", ""), "email": user.get("email", ""), "groups": list(user.get("groups", []))}})   # 手元の実行とテスト。AWS では、setup_portal.sh が POST /admin/title-screen を繰り返し呼ぶ(関数が自分自身を呼ばない)
         if sum(n.values()): out[cqid] = {"title": c["title"], **n, "changed": changed, "title_pending": pending}
     return out
 

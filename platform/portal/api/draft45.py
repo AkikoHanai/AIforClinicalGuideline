@@ -20,13 +20,13 @@ def configure(model, mode="A"):
 def model_id(): return _CFG["model"]
 
 
-def converse(system, prompt, max_tokens, model_id=None, mode=None, region=None):
+def converse(system, prompt, max_tokens, model_id=None, mode=None, region=None, read_timeout=240):
     """Bedrock の Converse API を 1回呼び、応答の本文(文字列)を返す。応答が上限の長さで途切れたときは、エラーにする(途中までの応答を、結果として扱わない)。"""
     from botocore.config import Config
     mid = model_id or _CFG["model"]; mode = mode or _CFG["mode"]
     if not mid: raise RuntimeError("AI のモデルが、ポータルに記録されていません(setup_portal.sh が、利用できるモデルを確かめて記録します)")
     cfg = {"maxTokens": max_tokens, "temperature": 0} if mode == "A" else {"maxTokens": max_tokens * 4}
-    client = boto3.client("bedrock-runtime", **({"region_name": region} if region else {}), config=Config(read_timeout=120, connect_timeout=10, retries={"max_attempts": 3, "mode": "adaptive"}))
+    client = boto3.client("bedrock-runtime", **({"region_name": region} if region else {}), config=Config(read_timeout=read_timeout, connect_timeout=10, retries={"max_attempts": 2, "mode": "adaptive"}))   # 応答を待つ時間と再試行の合計を、関数の実行時間の上限(300秒)より短くする
     resp = client.converse(modelId=mid, system=[{"text": system}], messages=[{"role": "user", "content": [{"text": prompt}]}], inferenceConfig=cfg)
     if resp.get("stopReason") == "max_tokens": raise Truncated("AI の応答が、長さの上限で途切れました")
     return "".join(b.get("text", "") for b in resp["output"]["message"]["content"] if isinstance(b, dict))
@@ -236,7 +236,7 @@ def screen_titles(cq_title, rule, items, model_id=None, mode=None, region=None):
     prompt = TITLE_PROMPT.format(cq_title=cq_title, inc=", ".join(rule["採用する語"]), inc_rule=rule["採用基準"], exc=", ".join(rule["除外する語"]),
                                  exc_rules="\n".join(f"{i + 1}. {t}" for i, t in enumerate(rule["除外基準"])), policy=rule["選別規則"], items=lines, n=len(rule["除外基準"]),
                                  criteria="\n".join(f"- {t}" for t in rule.get("適格基準") or []), extra="\n".join(f"- {t}" for t in rule.get("AI への指示") or []))
-    out = _json(converse(TITLE_SYSTEM, prompt, 4000, model_id, mode, region))
+    out = _json(converse(TITLE_SYSTEM, prompt, 4000, model_id, mode, region, read_timeout=110))
     res = {str(r.get("pmid")): {**r, "decision": "除外"} for r in (out.get("exclude") or []) if isinstance(r, dict)}
     res.update({str(r.get("pmid")): r for r in (out.get("results") or []) if isinstance(r, dict)})   # 以前の形式(全ての文献を返す)も受け付ける
     return {str(it["pmid"]): res.get(str(it["pmid"])) or {"pmid": str(it["pmid"]), "decision": "抄録へ"} for it in items}   # 返されなかった文献は、抄録へ(除外しない)
