@@ -33,3 +33,11 @@ def test_reference_notes_do_not_name_the_secretariat():
     ref = json.load(open(os.path.join(ROOT, "platform", "data", "search_reference.json"), encoding="utf-8"))["cq"]
     assert not [n for v in ref.values() for n in (v.get("notes") or []) if "事務局" in n]
 
+
+def test_scope_states_the_decided_search_formula_rule():
+    """Scope(SC-3)の検索式の説明は、統括委員長の指示(2026-11-30: 共通＋介入成分名)のとおり。以前の記載(前回の式を用いる。担当者が介入語を省いて検索してよい)を残さない。"""
+    import openpyxl
+    v = openpyxl.load_workbook(os.path.join(ROOT, "platform", "scope", "out", "minds", "SC-3_スコープ.xlsx")).worksheets[0]["F55"].value
+    assert "共通の式" in v and "介入成分名(MeSH の見出し語" in v and "ポータルの「検索の記録」に示す" in v and "省いて検索してよい" not in v and "前回(2023年版)の式を用いる" not in v
+    assert "検索期間: 前回の検索の終了日の翌日から2026年11月30日まで" in v
+
