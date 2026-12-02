@@ -142,18 +142,24 @@
 
     async papers(m) {
       const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const c = S.cqs.find((x) => x.id === cqid);
-      const list = await api("/papers/" + cqid); const ed = own(c) || isLead();
+      const [list, ad] = await Promise.all([api("/papers/" + cqid), api(`/papers/${cqid}/adopted`)]); const ed = own(c) || isLead(); const n = ad.counts;
+      const cite = (p) => esc([(p.authors || "").split(/[,;]/)[0], p.journal, p.year].filter(Boolean).join(". "));
       m.innerHTML = `<h2>論文</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("採用した論文の登録")}</div>
         <p class="small">二次スクリーニングで採用した論文を、PMID と PDF で登録する。</p>
+        <p><a href="#screening?cq=${esc(cqid)}">スクリーニング</a>の記録: 一次の対象 ${n.s1_target} 件、二次の対象 ${n.s2_target} 件、二次で採用 ${n.s2_include} 件(うち登録済み ${n.registered} 件)。「論文」の登録 ${n.papers} 件。</p>
         ${ed ? `<div class="card"><div class="row"><input id="pmid" placeholder="PMID" size="10"><input id="ptitle" placeholder="タイトル(任意)" size="40"><input type="file" id="pdf" accept="application/pdf"><button id="regBtn" class="primary">登録する</button></div></div>` : ""}
         <div class="scroll"><table style="margin-top:12px"><tr><th>PMID</th><th>筆頭著者・雑誌・発行年</th><th>タイトル</th><th>研究デザイン</th><th>対象者数<br><span class="small">全体 / 介入群</span></th><th>介入</th><th>対照</th><th>評価時点</th><th>担当の記録</th><th></th></tr>
         ${list.map((p) => { const ch = p.chars || {}; return `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a></td>
-          <td class="small">${esc([(p.authors || "").split(/[,;]/)[0], p.journal, p.year].filter(Boolean).join(". "))}</td><td class="w">${esc(p.title)}</td><td>${esc(DESIGN[ch.design] || ch.design || "")}</td>
+          <td class="small">${cite(p)}</td><td class="w">${esc(p.title)}</td><td>${esc(DESIGN[ch.design] || ch.design || "")}</td>
           <td class="num">${esc(ch.n_total || "")}${ch.n_int ? " / " + esc(ch.n_int) : ""}</td><td class="small">${esc(ch.intervention_detail || "")}</td><td class="small">${esc(ch.comparator_detail || "")}</td><td class="small">${esc(ch.followup || "")}</td>
           <td class="small nw">研究特性: ${okLine(p.chars_ok_by, p.chars_state, c)}<br>SR-5: 提出 ${p.sr5.submitted.length} 名${p.sr5.final ? "、確定" : ""}</td>
-          <td>${p.s3_key ? '<button data-act="pdf">PDF</button> ' : ""}${ed && p.s3_key && !String(p.status || "").startsWith("本文抽出済") ? '<button data-act="extract">本文を抽出する</button> ' : ""}${ed ? '<button data-act="chars">研究特性</button> ' : ""}<a href="#f45?cq=${esc(cqid)}&pmid=${esc(p.pmid)}">SR-5</a></td></tr>`; }).join("") || "<tr><td colspan=10 class='muted'>登録された論文はありません</td></tr>"}</table></div>
+          <td>${p.has_pdf ? '<button data-act="pdf">PDF</button> ' : "PDF 未登録 "}${ed && p.has_pdf && !String(p.status || "").startsWith("本文抽出済") ? '<button data-act="extract">本文を抽出する</button> ' : ""}${ed ? '<button data-act="chars">研究特性</button> ' : ""}<a href="#f45?cq=${esc(cqid)}&pmid=${esc(p.pmid)}">SR-5</a></td></tr>`; }).join("")}
+        ${ad.unregistered.map((p) => `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a></td><td class="small">${cite(p)}</td><td class="w">${esc(p.title)}</td><td colspan="5"></td>
+          <td class="small nw">二次で採用(${esc(p.by)})<br>「論文」に未登録</td><td>${ed ? `<button data-fill="${esc(p.pmid)}" data-title="${esc(p.title)}">PMID を入力欄に入れる</button>` : ""}</td></tr>`).join("")}
+        ${list.length + ad.unregistered.length ? "" : "<tr><td colspan=10 class='muted'>登録された論文はありません</td></tr>"}</table></div>
         <div id="charsBox"></div>`;
       $("#cqSel").addEventListener("change", () => go("papers", { cq: $("#cqSel").value }));
+      m.querySelectorAll("button[data-fill]").forEach((b) => b.addEventListener("click", () => { $("#pmid").value = b.dataset.fill; $("#ptitle").value = b.dataset.title; $("#pdf").focus(); $("#pmid").scrollIntoView({ block: "center" }); }));   // 二次で採用した文献の PMID とタイトルを、登録の欄に入れる
       $("#regBtn")?.addEventListener("click", async () => {
         const pmid = $("#pmid").value.replace(/\D/g, ""); const f = $("#pdf").files[0];
         if (!pmid) return toast("PMID を入力してください", true);
@@ -430,7 +436,7 @@
       const others = (p, st) => p[st + "_others"].map((o) => `${esc(o.reviewer)}: ${esc(o.decision)}${o.reason ? `(${esc(o.reason)})` : ""}`).join("<br>");
       const result = (p, st) => { const r = p[st]; return r.decision ? `${tag(r.decision, r.decision === "除外" ? "" : "ok")} ${esc(r.by)}${r.reason ? `<br>除外理由: ${esc(r.reason)}` : ""}` : (r.state === "不一致" ? need("不一致") : `判定 ${r.n} 名`); };
       const cell = (p, st) => { const opts = st === "s1" ? ["採用", "除外", "保留"] : ["採用", "除外"]; const cur = p.mine[st] || {}; const na = st === "s1" ? p.direct : !s2ok(p);
-        if (na) return `<td>${st === "s1" ? "一次を経ない" : "対象外"}</td>`;
+        if (na) return `<td>${st === "s1" ? "一次を経ない" : p.s1.decision === "除外" ? "一次で除外" : "一次の結果なし"}</td>`;   // 二次の対象は、一次の結果が採用・保留の文献。記録の事実だけを出す(「対象外」とは書かない)
         return `<td class="w">${d.reviewer ? `<div>自分: ${sel(opts, cur.decision || "", `data-dec="${st}"`, true)} <select class="sm${cur.decision === "除外" ? "" : " hidden"}" data-reason="${st}"><option value="">(除外理由)</option>${d.reasons.filter((o) => st === "s2" || !d.reasons_s2_only.includes(o)).map((o) => `<option ${o === cur.reason ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>` : ""}
           ${st === "s2" && d.reviewer ? `<div>全文: ${sel(["未入手", "入手済", "読了"], p.mine.ft || "未入手", "data-ft")}</div>` : ""}<div>結果: ${result(p, st)}${st === "s2" && p.s2.decision === "採用" ? ` <a href="#papers?cq=${esc(cqid)}">「論文」に登録する</a>` : ""}</div>${others(p, st) ? `<div class="small">${others(p, st)}</div>` : ""}
           ${d.can_edit && (p[st].state === "不一致" || p[st].decision) && p[st].n >= 2 ? `<button class="${p[st].state === "不一致" ? "approve" : "link"}" data-final="${st}">${p[st].state === "不一致" ? "協議の結論を記録する" : "結果を修正する(協議の結論)"}</button>` : ""}</td>`; };

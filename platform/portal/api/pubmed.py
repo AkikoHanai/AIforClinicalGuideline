@@ -46,9 +46,9 @@ def parse(data):
     return out
 
 
-def fetch(pmids, batch=200):
-    """PMID の書誌と抄録を取る。取れなかった PMID は結果に含めない。"""
+def fetch(pmids, batch=200, **kw):
+    """PMID の書誌と抄録を取る。取れなかった PMID は結果に含めない。kw: call の待ち時間と回数(画面の表示の中で呼ぶときは、短くする)。"""
     out = {}
     for i in range(0, len(pmids), batch):
-        out.update(parse(call("efetch.fcgi", {"db": "pubmed", "retmode": "xml", "id": ",".join(pmids[i:i + batch])})))
+        out.update(parse(call("efetch.fcgi", {"db": "pubmed", "retmode": "xml", "id": ",".join(pmids[i:i + batch])}, **kw)))
     return out

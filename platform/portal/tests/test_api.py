@@ -48,7 +48,8 @@ def make_pdf():
 
 
 @pytest.fixture
-def env():
+def env(monkeypatch):
+    monkeypatch.setattr(H, "pubmed_meta", lambda pmids, **kw: {})   # テストは、PubMed に接続しない(書誌を使うテストは、各テストで置き換える)
     with mock_aws():
         boto3.resource("dynamodb").create_table(TableName=H.TABLE, KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
                                                 AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}], BillingMode="PAY_PER_REQUEST")
@@ -371,7 +372,7 @@ def test_search_record_screening_and_flow(env, monkeypatch):
     assert call("POST", "/screening/P1/candidates", {"source": "検索(PubMed)", "direct": True, "items": []}, R1)[0] == 400
     assert call("POST", "/screening/P1/candidates", {"source": "既存ガイドラインの引用文献", "direct": True, "why": "ASCO 2020 の引用文献", "items": [{"pmid": "30000009", "title": "Cited trial"}]}, R2)[1]["added"] == 1
     # タイトル・抄録の取得(PubMed は模擬)
-    monkeypatch.setattr(H, "pubmed_meta", lambda pmids: {pm: {"title": "T" + pm, "authors": "A B", "journal": "J", "year": "2024", "abstract": "Background: x"} for pm in pmids if pm != "30000005"})
+    monkeypatch.setattr(H, "pubmed_meta", lambda pmids, **kw: {pm: {"title": "T" + pm, "authors": "A B", "journal": "J", "year": "2024", "abstract": "Background: x"} for pm in pmids if pm != "30000005"})
     c, r = call("POST", "/screening/P1/fetch", {}, R1); assert c == 200 and r["fetched"] == 5 and r["remaining"] == 0
     put = lambda who, pmid, **b: call("PUT", f"/screening/P1/{pmid}", b, who)
     # 一次: 除外は理由が必要。変更は理由が必要。相手の判定は、自分が判定するまで返らない
@@ -1773,3 +1774,40 @@ def test_cq_lists_are_grouped_by_the_plan_sections_with_supervisors(env):
     xml = zipfile.ZipFile(os.path.join(HERE, "..", "..", "manuals", "out", "4_SR委員の手順書.docx")).read("word/document.xml").decode("utf-8")
     row = lambda *cells: "".join(re.findall(r">([^<]+)<", "".join(re.findall(r"<w:tr[ >].*?</w:tr>", xml, re.S)))).count("".join(cells))
     assert row("区分", "CQ・FRQ", "ご担当", "監修") == 1 and row("FRQ", "鍼灸による予防", "田辺・鈴木雅雄", "華井") == 1 and row("薬物療法による治療", "デュロキセチン", "神林・武井", "吉田") == 1
+
+
+def test_paper_list_reflects_screening_records_and_bibliography(env, monkeypatch):
+    """「論文」の画面: 二次スクリーニングで採用した文献を、PMID の打ち直しなしで表に出す。登録した論文には、著者・雑誌・発行年を必ず出す(候補にない PMID は、PubMed から取る)。
+    PDF がない論文に、PDF のボタンを出さない。スクリーニングの二次の欄に「対象外」と書かない(統括委員長の指摘 2026-12-02:「全く情報が反映されてない」「対象外 これはどういう意図？？」)。"""
+    for pm, t in (("33333331", "Adopted trial"), ("33333332", "Excluded trial"), ("33333333", "Open trial")):
+        H.put("CAND", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": t, "authors": "Kono T, Hata T", "journal": "Support Care Cancer", "year": "2024", "source": "検索(PubMed)"})
+    for who in ("菊池健", "元雄良治"):
+        H.put("SCR", f"P1#33333331#{who}", {"cq": "P1", "pmid": "33333331", "reviewer": who, "s1": {"decision": "採用", "reason": "", "at": "x"}, "s2": {"decision": "採用", "reason": "", "at": "x"}})
+        H.put("SCR", f"P1#33333332#{who}", {"cq": "P1", "pmid": "33333332", "reviewer": who, "s1": {"decision": "除外", "reason": "がん患者でない", "at": "x"}})
+    c, a = call("GET", "/papers/P1/adopted", who=R1); assert c == 200
+    assert a["counts"] == {"s1_target": 3, "s2_target": 1, "s2_include": 1, "registered": 0, "papers": 0}                                  # 記録の件数だけ
+    assert a["unregistered"] == [{"pmid": "33333331", "title": "Adopted trial", "authors": "Kono T, Hata T", "journal": "Support Care Cancer", "year": "2024", "by": "2名の一致"}]
+    assert call("GET", "/papers/XX/adopted", who=R1)[0] == 404
+    # 登録: 候補にある PMID は候補の書誌、候補にない PMID は PubMed の書誌
+    asked = []
+    monkeypatch.setattr(H, "pubmed_meta", lambda pmids, **kw: asked.append((list(pmids), kw)) or {pm: {"title": "From PubMed", "authors": "Nakayama A, Tsuchiya K, Xu L, et al", "journal": "J Nat Med", "year": "2022"} for pm in pmids if pm == "34304352"})
+    assert call("POST", "/papers/P1/33333331/upload-url", {"title": ""}, R1)[0] == 200 and call("POST", "/papers/P1/34304352/upload-url", {"title": ""}, R1)[0] == 200 and call("POST", "/papers/P1/99999999/upload-url", {"title": ""}, R1)[0] == 200
+    assert asked == [(["34304352"], {"timeout": 8, "tries": 1}), (["99999999"], {"timeout": 8, "tries": 1})]                              # 候補に書誌がある PMID は、問い合わせない。待ち時間は短い
+    rows = {p["pmid"]: p for p in call("GET", "/papers/P1", who=R1)[1]}
+    assert (rows["33333331"]["title"], rows["33333331"]["authors"], rows["33333331"]["journal"], rows["33333331"]["year"]) == ("Adopted trial", "Kono T, Hata T", "Support Care Cancer", "2024")
+    assert (rows["34304352"]["title"], rows["34304352"]["authors"], rows["34304352"]["journal"], rows["34304352"]["year"]) == ("From PubMed", "Nakayama A, Tsuchiya K, Xu L, et al", "J Nat Med", "2022")
+    assert rows["99999999"]["authors"] == "" and len(asked) == 2                                                                           # PubMed にない PMID は、空のまま。表示のたびには、問い合わせない
+    assert all(p["has_pdf"] is False for p in rows.values())                                                                               # PDF を置いていない
+    boto3.client("s3").put_object(Bucket=H.BUCKET, Key="papers/P1/33333331.pdf", Body=make_pdf(), ContentType="application/pdf")
+    assert {p["pmid"]: p["has_pdf"] for p in call("GET", "/papers/P1", who=R1)[1]} == {"33333331": True, "34304352": False, "99999999": False}
+    a = call("GET", "/papers/P1/adopted", who=R1)[1]; assert a["unregistered"] == [] and a["counts"]["registered"] == 1 and a["counts"]["papers"] == 3
+    # 以前に登録した論文(書誌の記録がない)は、表示のときに PubMed から取り、記録に残す
+    H.put("PAPER", H.paper_key("P1", "34304353"), {"cq": "P1", "pmid": "34304353", "title": "", "s3_key": "papers/P1/34304353.pdf", "status": "登録", "chars": {}})
+    monkeypatch.setattr(H, "pubmed_meta", lambda pmids, **kw: {pm: {"title": "Old one", "authors": "Abe D", "journal": "J Test", "year": "2020"} for pm in pmids})
+    old = next(p for p in call("GET", "/papers/P1", who=R1)[1] if p["pmid"] == "34304353"); assert (old["title"], old["authors"], old["year"]) == ("Old one", "Abe D", "2020") and H.get("PAPER", H.paper_key("P1", "34304353"))["journal"] == "J Test"
+    def down(pmids, **kw): raise OSError("PubMed に接続できない")
+    H.put("PAPER", H.paper_key("P1", "34304354"), {"cq": "P1", "pmid": "34304354", "title": "", "s3_key": "", "status": "登録", "chars": {}}); monkeypatch.setattr(H, "pubmed_meta", down)
+    assert call("GET", "/papers/P1", who=R1)[0] == 200 and "biblio_tried" not in H.get("PAPER", H.paper_key("P1", "34304354"))             # PubMed に接続できなくても、一覧は表示する。次の表示で、もう一度試みる
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    assert '"一次を経ない" : p.s1.decision === "除外" ? "一次で除外" : "一次の結果なし"' in js and '"対象外"}</td>' not in js
+    assert "api(`/papers/${cqid}/adopted`)" in js and "二次で採用 ${n.s2_include} 件" in js and 'p.has_pdf ? \'<button data-act="pdf">PDF</button> \' : "PDF 未登録 "' in js and "data-fill=" in js

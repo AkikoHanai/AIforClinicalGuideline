@@ -779,10 +779,20 @@ def papers(method, parts, body, user):
             elif reviewer == "AI":   # 研究特性の AI下書き(SR-5 の下書きが、論文の本文から読み取った内容)
                 if r.get("study") or r.get("design"): ai[pm_] = {k: ("" if v is None else str(v)) for k, v in {"design": r.get("design"), **{k: (r.get("study") or {}).get(k) for k in CHAR_KEYS if k != "design"}}.items()}
             elif r.get("submitted") and reviewer not in u["submitted"]: u["submitted"].append(reviewer)
-        for p in sorted(query("PAPER", f"{parts[1]}#"), key=lambda p: p["pmid"]):
+        rows = sorted(query("PAPER", f"{parts[1]}#"), key=lambda p: p["pmid"])
+        fill_biblio(rows, cands)
+        pdfs = pdf_keys(parts[1])
+        for p in rows:
             cd = cands.get(p["pmid"]) or {}
-            out.append({**paper_view(p, user, ai.get(p["pmid"])), "title": p.get("title") or cd.get("title", ""), "authors": cd.get("authors", ""), "journal": cd.get("journal", ""), "year": cd.get("year", ""), "sr5": sr5.get(p["pmid"], {"submitted": [], "final": False})})
+            out.append({**paper_view(p, user, ai.get(p["pmid"])), "title": p.get("title") or cd.get("title", ""), **{k: cd.get(k) or p.get(k, "") for k in ("authors", "journal", "year")},
+                        "has_pdf": p.get("s3_key") in pdfs if pdfs is not None else bool(p.get("s3_key")), "sr5": sr5.get(p["pmid"], {"submitted": [], "final": False})})
         return resp(200, out)
+    if method == "GET" and len(parts) == 3 and parts[2] == "adopted":
+        # GET /papers/<cq>/adopted  二次スクリーニングの結果が「採用」で、「論文」に未登録の文献(書誌付き)と、記録の件数。「論文」の画面が、スクリーニングの記録を表示するために使う
+        if not get("CQ", parts[1]): return resp(404, {"error": "ありません"})
+        cs, recs = screen_data(parts[1]); L = classify(cs, recs); reg = {p["pmid"] for p in query("PAPER", f"{parts[1]}#")}
+        return resp(200, {"unregistered": [{"pmid": cd["pmid"], **{k: cd.get(k, "") for k in ("title", "authors", "journal", "year")}, "by": r2.get("by", "")} for cd, _, r2 in L["s2_include"] if cd["pmid"] not in reg],
+                          "counts": {"s1_target": len(L["s1_target"]), "s2_target": len(L["s2_target"]), "s2_include": len(L["s2_include"]), "registered": sum(1 for cd, _, _ in L["s2_include"] if cd["pmid"] in reg), "papers": len(reg)}})
     if len(parts) < 3: return resp(400, {"error": "CQ と PMID が必要です"})
     cqid, pmid = parts[1], re.sub(r"\D", "", parts[2])
     c = get("CQ", cqid)
@@ -800,7 +810,9 @@ def papers(method, parts, body, user):
     if method == "POST" and sub == "upload-url":
         key = f"papers/{cqid}/{pmid}.pdf"
         if not p:
-            p = put("PAPER", paper_key(cqid, pmid), {"cq": cqid, "pmid": pmid, "title": body.get("title", ""), "s3_key": key, "status": "登録", "registered_by": user["name"] or user["email"], "chars": {}})
+            p = {"cq": cqid, "pmid": pmid, "title": str(body.get("title", "")), "s3_key": key, "status": "登録", "registered_by": user["name"] or user["email"], "chars": {}, "sk": paper_key(cqid, pmid)}
+            fill_biblio([p], {x["pmid"]: x for x in [get("CAND", f"{cqid}#{pmid}")] if x}, save=False)   # スクリーニングの候補にない PMID は、PubMed から、タイトル・著者・雑誌・発行年を取る
+            p = put("PAPER", p.pop("sk"), p)
             bump(cqid); audit(user, "論文の登録", f"{cqid} / PMID {pmid}", body.get("title", ""))
         url = s3().generate_presigned_url("put_object", Params={"Bucket": BUCKET, "Key": key, "ContentType": "application/pdf"}, ExpiresIn=900)
         return resp(200, {"url": url, "key": key})
@@ -1453,6 +1465,36 @@ def agreed(versions):
     return (json.loads(k), sorted(names)) if len(names) >= 2 else (None, [])
 
 
+def fill_biblio(papers, cands, save=True, limit=30):
+    """登録した論文の書誌(タイトル、著者、雑誌、発行年)。スクリーニングの候補に書誌がなく、論文の記録にもないとき、PubMed から取り、論文の記録に保存する。
+    PubMed に接続できないとき、PubMed にない PMID のときは、空のままにする(取得を試みたことを記録し、同じ PMID を毎回は問い合わせない)。"""
+    need = [p for p in papers if not (cands.get(p["pmid"]) or {}).get("authors") and not p.get("authors") and not p.get("biblio_tried")][:limit]
+    if not need: return
+    try: meta = pubmed_meta([p["pmid"] for p in need], timeout=8, tries=1)   # 画面の表示・登録の中で呼ぶため、待ち時間を短くする(取れないときは、次に表示するときに、もう一度試みる)
+    except Exception as ex:
+        print("fill_biblio:", type(ex).__name__, str(ex)[:200]); return
+    for p in need:
+        m = meta.get(p["pmid"]) or {}
+        for k in ("authors", "journal", "year"):
+            if m.get(k): p[k] = m[k]
+        if m.get("title") and not p.get("title"): p["title"] = m["title"]
+        p["biblio_tried"] = now()
+        if save: put("PAPER", p["sk"], p)
+
+
+def pdf_keys(cqid):
+    """この CQ の、置き場にある PDF の一覧(キー)。置き場を読めないときは None(その場合、画面は登録の記録だけで判断する)。"""
+    if not BUCKET: return None
+    try:
+        keys = set(); kw = {"Bucket": BUCKET, "Prefix": f"papers/{cqid}/"}
+        while True:
+            r = s3().list_objects_v2(**kw); keys |= {o["Key"] for o in r.get("Contents", [])}
+            if not r.get("IsTruncated"): return keys
+            kw["ContinuationToken"] = r["NextContinuationToken"]
+    except Exception as ex:
+        print("pdf_keys:", type(ex).__name__, str(ex)[:200]); return None
+
+
 def paper_view(p, user, ai=None):
     """論文の記録を、画面に返す形にする。研究特性は、AI下書き、自分の承認、相手の承認(自分が承認した後だけ)、一致の有無。"""
     ok = p.get("chars_ok") or {}; name = user["name"]; show = bool(set(user["groups"]) & ROLE_LEAD) or name in ok
@@ -1767,10 +1809,10 @@ def search(method, parts, body, user):
     return resp(405, {"error": "方法が不正です"})
 
 
-def pubmed_meta(pmids):
+def pubmed_meta(pmids, **kw):
     """PubMed(E-utilities の efetch)から、タイトル・著者・誌名・年・抄録を取る。取れなかった PMID は結果に含めない。"""
     import pubmed
-    return pubmed.fetch(pmids)
+    return pubmed.fetch(pmids, **kw)
 
 
 def stage_result(c, recs, stage):
