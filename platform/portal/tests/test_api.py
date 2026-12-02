@@ -1600,13 +1600,22 @@ def test_writer_only_and_external_reviewer_can_open_their_screens(env):
 
 
 def test_title_screening_gives_ai_the_scope_criteria_and_rescreens_when_the_rule_changes(env, monkeypatch):
-    """タイトルスクリーニングの AI には、Scope の適格基準(SR委員の手順書 4.1 と同じ文)を渡す。予防か治療かの違い、総説・症例報告・ケースシリーズであることを、除外の理由にしない
-    (2026-12-01 の確認: それまで、AI に適格基準を渡していなかった)。規則の版が変わったときは、以前の版で判定した文献を、判定し直す。"""
+    """タイトルスクリーニングの AI には、Scope の適格基準(SR委員の手順書 4.1 と同じ文)を渡す。
+    記述研究(症例報告、ケースシリーズ)と英語の総説は、SR に使わず、解説(=総論)でだけ使う(統括委員長の指摘 2026-12-02)。AI は、症例報告・ケースシリーズ・総説であることが
+    タイトルから明確な文献を、除外の下書きにする。予防か治療かの違い、観察研究であることは、除外の理由にしない。規則の版が変わったときは、以前の版で判定した文献を、判定し直す。"""
     import draft45, title_filter, boto3 as B, json as J
     T = title_filter.TITLE; R = title_filter.RULES
-    assert T["版"] == "2026-12-01" and len(T["適格基準"]) == 7 and T["AI への指示"] == ["予防か治療かの違いを理由に、除外しない(予防か治療かは、論文の Method を読んで判定する)。", "総説、症例報告、ケースシリーズであることを理由に、除外しない(適格基準に含まれる)。"]
+    assert T["版"] == "2026-12-02" and len(T["適格基準"]) == 7 and len(T["AI への指示"]) == 3
+    assert T["AI への指示"][0].startswith("症例報告、ケースシリーズ、総説であることがタイトルから明確な文献は、除外基準 5 に当たるとして除外する") and "システマティックレビューとメタアナリシスは、総説として除外しない。" in T["AI への指示"][0]
+    assert T["AI への指示"][1].startswith("予防か治療かの違いを理由に、除外しない") and T["AI への指示"][2].startswith("観察研究(コホート研究、症例対照研究、横断研究)であることを理由に、除外しない")
+    assert not any("総説、症例報告、ケースシリーズであることを理由に、除外しない" in t for t in T["AI への指示"])                      # 2026-12-01 の読み違いの指示を、残さない
+    assert "記述研究と英語の総説の内容は、解説で紹介してよいが、推奨の根拠にしない。" in T["適格基準"]                                  # 適格基準の文(前回Scope)は、変えない
     man = open(os.path.join(HERE, "..", "..", "manuals", "build_manuals.js"), encoding="utf-8").read(); assert all(t in man for t in T["適格基準"])   # 手順書 4.1 と同じ文
-    assert "研究デザインが対象外" in H.SCREEN_REASONS and not any("総説・症例報告" in r for r in H.SCREEN_REASONS)                  # 除外理由の例に、適格基準に含まれる総説・症例報告を挙げない
+    assert "研究デザインが対象外(総説・症例報告など)" in H.SCREEN_REASONS                                                          # 委員は、この除外理由で、総説・症例報告を除外する
+    ok = title_filter.check_title_result("Acupuncture for chemotherapy-induced peripheral neuropathy: a case series", {"decision": "除外", "criterion": 5, "basis": "a case series"})
+    assert ok["decision"] == "除外" and ok["reason"] == T["除外基準"][4] and ok["reason"] in H.SCREEN_REASONS
+    man4 = open(os.path.join(HERE, "..", "..", "manuals", "build_manuals.js"), encoding="utf-8").read()
+    assert "記述研究(症例報告、ケースシリーズ)と英語の総説は、SR に使いません。解説(総論)でだけ紹介します。" in man4 and "介入試験を優先します。観察研究は、介入試験がない場合に採用します。" in man4 and "総説を、スクリーニングで除外するか" not in man4
     # D群(介入関連用語)は、全ての CQ・FRQ にある。語は、検索式(現在の式と、以前の式)にある語
     sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); qs = " ".join(x["query"] for x in sp["searches"] + sp["replaced"]).lower()
     assert set(R["D"]) == {c["id"] for c in call("GET", "/cq")[1]} and all(w.lower() in qs for ws in R["D"].values() for w in ws)
