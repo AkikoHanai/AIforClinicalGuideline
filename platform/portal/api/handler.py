@@ -322,7 +322,7 @@ def dashboard(user):
             if r and r["status"] == "受付中" and user["email"] in r["eligible"] and not get("VOTED", f"{c['id']}#{r['round']}#{user['email']}"):
                 my_votes.append({"cq": c["id"], "title": c["title"], "round": int(r["round"]), "deadline": r.get("deadline", "")})
     soron = sorted(query("SORON"), key=lambda s: s["key"]) if soron_view else []
-    is_author = lambda s: bool(name) and any(name.startswith(a) for a in re.split("[・]", s.get("author", "")) if a)
+    is_author = lambda s: is_named(name, re.split("[・]", s.get("author", "")))
     my_soron = [s for s in soron if is_author(s)]
     for s in soron:
         if s.get("status") == "査読中" and (g & ROLE_ADMIN or is_author(s)):
@@ -710,8 +710,22 @@ def vote(method, parts, body, user):
 
 
 # ---------- CQ ----------
+@functools.lru_cache(maxsize=512)
+def roster_member(notation):
+    """企画書の担当表・総論の執筆者の表記(姓、または氏名)が指す、名簿の 1人(照合用の氏名)。名簿の中に、その表記で始まる氏名が 1人だけのときに限る。
+    0人、または 2人以上のときは、空を返す(誰も、担当として扱わない)。同じ姓の別の人や、名簿にない人を、担当として扱わないため。"""
+    k = name_key(notation); hit = [n for n in roster() if n.startswith(k)] if k else []
+    return hit[0] if len(hit) == 1 else ""
+
+
+def is_named(name, notations):
+    """氏名(統括委員長が承認した記録の氏名)が、表記のどれかが指す、名簿の 1人と一致するか。"""
+    n = name_key(name); return bool(n) and any(roster_member(a) == n for a in notations if a)
+
+
 def is_assignee(user, c):
-    return bool(user["name"]) and any(user["name"].startswith(a) for a in c.get("assignees", []))
+    """この CQ の担当の委員か(企画書の担当表)。氏名の先頭が担当表の表記と同じだけの人(同じ姓の別の人、名簿にない人)は、担当として扱わない。"""
+    return is_named(user["name"], c.get("assignees", []))
 
 
 def cq(method, parts, body, user):
@@ -1395,7 +1409,7 @@ def soron(method, parts, body, user):
     s = get("SORON", parts[1])
     if not s: return resp(404, {"error": "ありません"})
     sub = parts[2] if len(parts) > 2 else ""
-    own = bool(user["name"]) and any(user["name"].startswith(a) for a in re.split("[・]", s.get("author", "")) if a)
+    own = is_named(user["name"], re.split("[・]", s.get("author", "")))
     admin = bool(set(user["groups"]) & ROLE_ADMIN)
     if not (own or admin): raise Forbidden("この総論の執筆者、統括委員会に限ります")
     if method == "GET" and sub == "gl2023":
@@ -1451,7 +1465,7 @@ def update_units(user, only=None):
     g = set(user["groups"]); admin = bool(g & ROLE_ADMIN); plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8")); out = []
     link = {x["sk"]: x.get("url", "") for x in query("DOCLINK")}; url = lambda key: s3().generate_presigned_url("get_object", Params={"Bucket": BUCKET, "Key": key}, ExpiresIn=900) if BUCKET else ""
     for s_ in (sorted(query("SORON"), key=lambda x: x["key"]) if (admin or "総説執筆者" in g) else []):
-        own = bool(user["name"]) and any(user["name"].startswith(a) for a in re.split("[・]", s_.get("author", "")) if a)
+        own = is_named(user["name"], re.split("[・]", s_.get("author", "")))
         unit = f"soron/{s_['key']}"
         if not (admin or own) or (only and unit != only): continue
         g23 = get("GL2023S", s_["key"]) or {}; name = "総論" + s_["label"] + "_" + fname(s_["title"]) + "_Update版.docx"
@@ -1836,7 +1850,7 @@ def pair_status(c, cands, recs):
     """担当委員ごとの、判定を記録した文献の件数(一次・二次)。判定の内容は含めない。"""
     out = []
     for a in c.get("assignees", []):
-        mine = [r for cd in cands for r in recs.get(cd["pmid"], []) if str(r.get("reviewer", "")).startswith(a)]
+        mine = [r for cd in cands for r in recs.get(cd["pmid"], []) if is_named(r.get("reviewer", ""), [a])]
         out.append({"name": a, "s1_done": sum(1 for r in mine if (r.get("s1") or {}).get("decision")), "s2_done": sum(1 for r in mine if (r.get("s2") or {}).get("decision"))})
     return out
 

@@ -347,18 +347,23 @@ def test_draft_normalize_keeps_only_existing_paragraph_ids():
 
 
 def test_sr5_draft_uses_llm_rob_instructions_with_chair_rules(monkeypatch):
-    """統括委員長の指示(2026-12-03):「学生のROBシステムプロンプトは取り込んでみてください」。SR-5 の AI下書きの指示文に、LLM_ROB のシステムプロンプト(バイアスリスク用、非直接性用)と、13項目の判定基準を、原文のまま入れる。
-    盲検化の 2項目の値は、統括委員長の規則(-2 は使わない)のままにする。判定例、プログラム、評価用のデータ、学生の個人の情報は、取り込まない。"""
+    """統括委員長の指示(2026-12-03):「学生のROBシステムプロンプトは取り込んでみてください」。SR-5 の AI下書きの指示文に、LLM_ROB のシステムプロンプト(バイアスリスク用、非直接性用)と、13項目の判定基準を入れる。
+    盲検化の 2項目の値は、統括委員長の規則(-2 は使わない)のままにする。判定例、プログラム、評価用のデータ、学生の個人の情報は、取り込まない。
+    統括委員長の指示(2026-12-03):「判定基準の中に、運動介入やがんサバイバーを例にした文は全てのぞいて」。指示文に、運動の介入・がんサバイバーの語を残さない。"""
     import draft45 as D, json as J
     R = J.load(open(os.path.join(HERE, "..", "api", "rob_criteria.json"), encoding="utf-8")); C = D.criteria_text(); body = lambda t, mark: t[t.index(mark):].strip()
-    assert set(R["items"]) == set(D.ITEM_KEYS) - {"bias_summary", "ind_summary"} and all(set(v) == {"d", "ja", "outcome_dependent", "definition", "steps", "absent_evidence", "scoring"} for v in R["items"].values())   # 判定例(few-shot)は、取り込んでいない
+    base = {"d", "ja", "outcome_dependent", "definition", "steps"}   # 判定例(few-shot)は、取り込んでいない。盲検化の 2項目は、値の基準(統括委員長の規則に置き換える)も、取り込んでいない
+    assert set(R["items"]) == set(D.ITEM_KEYS) - {"bias_summary", "ind_summary"} and all(set(v) == (base if k in D.BLINDING else base | {"absent_evidence", "scoring"}) for k, v in R["items"].items())
+    used = D.SYSTEM + C + J.dumps({k: v for k, v in R.items() if k != "source"}, ensure_ascii=False)
+    assert not [w for w in ("運動", "サバイバー", "身体活動", "リハビリ", "生活指導", "行動介入", "握力") if w in used]                       # 運動の介入・がんサバイバーを例にした文は、除いてある
+    assert "研究の対照がCQの対照と大きく異なる、または間接比較のみ" in C and [x[:2] for x in R["items"]["blinding_participants"]["steps"]] == ["Q1", "Q3"]   # 基準の文の中の例は、その部分だけを除く。例だけの文は、文を除く
     assert body(R["system_bias"], "【判定の基準】") in D.SYSTEM and "質評価用のチェックリストや尺度（Jadad スコア等）は用いない" in D.SYSTEM and "実施方法に問題があっても、CQのPICOと一致していれば非直接性は 0 です。" in D.SYSTEM
     assert "指定された1つ" not in D.SYSTEM and "指定された1項目のみ" not in D.SYSTEM and "人間の評価者2名が行います" in D.SYSTEM      # 1回に全項目を判定するため、1項目だけを判定する旨の文は使わない
     for k, x in R["items"].items():
         assert x["definition"] in C and all(q in C for q in x["steps"]) and x["ja"] in C, k
-        if k in D.BLINDING: assert x["absent_evidence"] not in C and not any(v in C for v in x["scoring"].values()), k      # 盲検化の値の基準は、統括委員長の規則に置き換える
+        if k in D.BLINDING: assert f"値: {D.BLINDING_RULE}" in C[C.index(x["ja"]):][:1200], k      # 盲検化の値の基準は、統括委員長の規則
         else: assert x["absent_evidence"] in C and all(f"{a}: {b}" in C for a, b in x["scoring"].items()), k
-    assert C.count(D.BLINDING_RULE) == 2 and "-2 は使わない" in D.BLINDING_RULE and "二重盲検=0、単盲検=-1、非盲検(オープンラベル)=-1、記載がない=-1" in D.BLINDING_RULE and "握力" not in C and "scenario" not in J.dumps(R)
+    assert C.count(D.BLINDING_RULE) == 2 and "-2 は使わない" in D.BLINDING_RULE and "二重盲検=0、単盲検=-1、非盲検(オープンラベル)=-1、記載がない=-1" in D.BLINDING_RULE and "scenario" not in J.dumps(R)
     sent = {}
     monkeypatch.setattr(D, "converse", lambda system, prompt, max_tokens, model_id=None: sent.update(system=system, prompt=prompt) or '{"items": {"blinding_participants": {"v": -2, "evidence": ["1-a001"], "quote": "open-label"}}}')
     out = D.draft("牛車腎気丸", "", "牛車腎気丸", "CIPN", [{"id": "1-a001", "section": "abstract", "page": 0, "text": "An open-label randomized trial."}]); pr = sent["prompt"]
@@ -389,10 +394,37 @@ def test_sr5_drafts_are_redone_when_the_criteria_change(env, monkeypatch):
         c, r = call("POST", "/admin/prepare", {"cq": "P1"}); assert c == 200
         if r["status"] != "途中": break
     a = lambda pm, o: H.get("F45", H.f45_key("P1", pm, o, "AI")); assert r["status"] == "完了"
-    assert a("41000001", o1)["criteria"] == draft45.CRITERIA == "LLM_ROB minds2017" and "mark" not in a("41000001", o1) and a("41000001", o1)["items"]["itt"]["v"] == -1 and a("41000002", o1)["criteria"] == draft45.CRITERIA   # 作り直した
+    assert a("41000001", o1)["criteria"] == draft45.CRITERIA == "LLM_ROB minds2017 r2" and "mark" not in a("41000001", o1) and a("41000001", o1)["items"]["itt"]["v"] == -1 and a("41000002", o1)["criteria"] == draft45.CRITERIA   # 作り直した
     assert a("41000001", o2)["mark"] == "以前" and ("41000001", o2) not in calls                                                    # 確定した記録があるアウトカムは、作り直さない
     bad = a("41000002", o2); assert (bad["status"], bad["mark"], bad["redo_tries"]) == ("下書き", "以前", H.PREP_TRIES) and "JSON" in bad["redo_error"] and bad["items"]["itt"]["v"] == 0   # 作り直せないときは、以前の下書きを残す
     n = len(calls); assert call("POST", "/admin/prepare", {"cq": "P1"})[1]["status"] == "完了" and len(calls) == n and calls.count(("41000002", o2)) == H.PREP_TRIES   # 済んだ後は、AI を呼ばない
+
+
+def test_only_the_assigned_roster_member_can_change_a_cq(env):
+    """統括委員長の指摘(2026-12-03):「誰でも自由に他のCQを変更できてします？？」。CQ の記録を変更できるのは、その CQ の担当の委員(企画書の担当表)、SR委員長、統括委員会に限る。
+    担当の照合は、氏名の先頭の一致ではなく、企画書の名簿の 1人との一致で行う(同じ姓の別の人、名簿にない人を、担当として扱わない)。氏名は、統括委員長が承認した記録の氏名であり、本人は変えられない。"""
+    H.put("PAPER", "N1#41000001", {"cq": "N1", "pmid": "41000001", "title": "T", "s3_key": "", "chars": {}})
+    H.put("CAND", "N1#41000001", {"cq": "N1", "pmid": "41000001", "title": "T", "source": "検索(PubMed)"})
+    writes = [("PUT", "/cq/N1", {"note": "x"}), ("POST", "/papers/N1/41000001/upload-url", {}), ("PUT", "/papers/N1/41000001", {"chars": {"design": "RCT"}}), ("POST", "/papers/N1/41000001/extract", {}),
+              ("PUT", "/f45/N1/41000001/CIPN", {"items": {}}), ("POST", "/f45/N1/41000001/CIPN/draft", {}), ("PUT", "/f45/N1/41000001/CIPN/final", {"items": {}}),
+              ("PUT", "/sr8/N1/CIPN", {"certainty": "C(弱)"}), ("POST", "/sr8/N1/CIPN/draft", {}), ("POST", "/search/N1", {"database": "PubMed", "date": "2026-12-01", "query": "x", "hits": 1}),
+              ("POST", "/screening/N1/candidates", {"items": [{"pmid": "41000002"}], "source": "ハンドサーチ"}), ("PUT", "/screening/N1/41000001", {"stage": "s1", "decision": "採用"}),
+              ("PUT", "/screening/N1/41000001/final", {"stage": "s1", "decision": "採用", "why": "x"}), ("POST", "/screening/N1/ai-confirm", {}), ("PUT", "/etd/N1", {"rec_draft": "x"}), ("POST", "/etd/N1/draft", {})]
+    for method, path, body in writes: assert call(method, path, body, R1)[0] == 403, path      # 元雄(P1 の担当の SR委員)は、N1 を変更できない
+    assert call("GET", "/cq/N1", who=R1)[1].get("note", "") == "" and len(H.query("SEARCH", "N1#")) == 0 and len(H.query("CAND", "N1#")) == 1 and not H.get("ETD", "N1")
+    assert call("PUT", "/cq/P1", {"note": "担当の記入"}, R1)[0] == 200 and call("PUT", "/cq/N1", {"note": "SR委員長"}, LEAD)[0] == 200 and call("PUT", "/cq/N1", {"note": "統括委員会"})[0] == 200   # 担当の委員、SR委員長、統括委員会
+    # 同じ姓の別の人(名簿にない)は、担当として扱わない。F3 の担当表の表記は「山田」「直井」
+    Y1 = dict(email="yamada-other@example.org", groups=("SR委員",)); Y2 = dict(email="yamada@example.org", groups=("SR委員",))
+    assert call("POST", "/users", {"email": Y1["email"], "name": "山田花子", "roles": ["SR委員"]})[0] == 200 and call("POST", "/users", {"email": Y2["email"], "name": "山田 恵子", "roles": ["SR委員"]})[0] == 200
+    assert call("PUT", "/cq/F3", {"note": "x"}, Y1)[0] == 403 and call("PUT", "/cq/F3", {"note": "担当"}, Y2)[0] == 200 and call("PUT", "/cq/F4", {"note": "x"}, Y2)[0] == 403
+    assert H.is_assignee({"name": "中川貴之"}, {"assignees": ["中川貴之"]}) and not H.is_assignee({"name": "中川貴之"}, {"assignees": ["中川"]}) and not H.is_assignee({"name": "中川夏樹"}, {"assignees": ["中川"]})   # 表記が 2人に当たるときは、誰も担当として扱わない
+    assert H.is_assignee({"name": "鈴木雅雄"}, {"assignees": ["田辺", "鈴木雅雄"]}) and not H.is_assignee({"name": "鈴木克喜"}, {"assignees": ["田辺", "鈴木雅雄"]}) and not H.is_assignee({"name": ""}, {"assignees": ["元雄"]})
+    # 本人が変えられるログインの属性の氏名(name)は、担当の判定に使わない
+    assert call("PUT", "/cq/N1", {"note": "x"}, dict(email="yamada-other@example.org", groups=("SR委員",), name="川口展子"))[0] == 403
+    # 企画書の担当表の表記は、全て、名簿の 1人を指す
+    import json as J
+    plan = J.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
+    assert all(H.roster_member(a) for it in plan["SR項目"] + plan["FRQ項目"] for a in it["担当"])
 
 
 def test_docs_are_listed_by_role(env):
@@ -553,7 +585,7 @@ def test_sync_to_shared_drive(env, tmp_path):
     import importlib, urllib.parse
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SD = importlib.import_module("sync_drive")
     s3c = boto3.client("s3"); s3c.put_bucket_versioning(Bucket=H.BUCKET, VersioningConfiguration={"Status": "Enabled"})
-    W = dict(email="w@example.org", groups=("総説執筆者",)); call("POST", "/users", {"email": "w@example.org", "name": "内藤太郎", "roles": ["総説執筆者"]})
+    W = dict(email="w@example.org", groups=("総説執筆者",)); call("POST", "/users", {"email": "w@example.org", "name": "内藤陽一", "roles": ["総説執筆者"]})
     for body in (b"first draft", b"second draft, longer"):
         c, r = call("POST", "/soron/A/upload-url", {"filename": "総論A_内藤.docx"}, W); assert c == 200; s3c.put_object(Bucket=H.BUCKET, Key=r["key"], Body=body)
     call("PUT", "/soron/A", {"review": "表1の出典を追記してください"})
@@ -581,7 +613,7 @@ def test_sync_drive_finds_folder_runs_from_any_directory(env, tmp_path, monkeypa
     import importlib, subprocess, stat, urllib.parse
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SD = importlib.import_module("sync_drive")
     s3c = boto3.client("s3"); s3c.put_bucket_versioning(Bucket=H.BUCKET, VersioningConfiguration={"Status": "Enabled"})
-    W = dict(email="w@example.org", groups=("総説執筆者",)); call("POST", "/users", {"email": "w@example.org", "name": "内藤太郎", "roles": ["総説執筆者"]})
+    W = dict(email="w@example.org", groups=("総説執筆者",)); call("POST", "/users", {"email": "w@example.org", "name": "内藤陽一", "roles": ["総説執筆者"]})
     c, r = call("POST", "/soron/A/upload-url", {"filename": "総論A_内藤.docx"}, W); s3c.put_object(Bucket=H.BUCKET, Key=r["key"], Body=b"draft")
     class Tok:
         def call(self, method, path, body=None): return call(method, path, body)[1]
@@ -1545,7 +1577,7 @@ def test_redo_sr_removes_earlier_imported_searches(env, monkeypatch):
     sid = call("POST", "/search/T1", {"database": "PubMed", "date": "2026-11-22", "searcher": "華井明子", "period": "2021/07/01〜2026/10/01", "query": full, "hits": 4, "note": "T1-1。成分名の式"})[1]["id"]
     assert call("POST", "/screening/T1/candidates", {"source": "検索(PubMed)", "search_id": sid, "items": [meta(i) for i in ("43000001", "43000002", "43000003", "43000004")]})[1]["added"] == 4
     assert call("POST", "/admin/ai-screen", {})[0] == 200                                                                      # 以前の文献に、AI の印が付いている状態
-    A = [m for m in call("GET", "/cq/T1")[1]["assignees"]]; W = dict(email="t1member@example.org", groups=("SR委員",)); H.put("USER", W["email"], {"email": W["email"], "name": A[0], "groups": ["SR委員"]})
+    A = [m for m in call("GET", "/cq/T1")[1]["assignees"]]; W = dict(email="t1member@example.org", groups=("SR委員",)); H.put("USER", W["email"], {"email": W["email"], "name": H.roster()[H.roster_member(A[0])], "groups": ["SR委員"]})   # 担当表の表記(姓)が指す、名簿の委員の氏名
     assert call("PUT", "/screening/T1/43000001", {"stage": "s1", "decision": "採用"}, W)[0] == 200                                # 委員の判定がある文献
     msid = call("POST", "/search/T1", {"database": "PubMed", "date": "2026-11-30", "searcher": A[0], "period": "2021〜2026", "query": "my own search", "hits": 1}, W)[1]["id"]   # 委員が記録した検索と、その検索に付けた文献
     assert call("POST", "/screening/T1/candidates", {"source": "検索(PubMed)", "search_id": msid, "items": [meta("43000007")]}, W)[1]["added"] == 1

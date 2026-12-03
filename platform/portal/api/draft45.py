@@ -42,7 +42,8 @@ ITEM_JA = dict(zip(ITEM_KEYS, ["ランダム化", "コンシールメント", "�
 CHEMO_CLASSES = ["白金製剤", "タキサン系", "ビンカアルカロイド", "ボルテゾミブ等", "混在", "不明"]
 
 # ---------- LLM_ROB の指示文(バイアスリスクと非直接性の判定) ----------
-# rob_criteria.json は、LLM_ROB の rob_assess_v2.py(minds2017 版)から、platform/minds/build_rob_criteria.py が取り出したもの(文は原文のまま)。
+# rob_criteria.json は、LLM_ROB の rob_assess_v2.py(minds2017 版)から、platform/minds/build_rob_criteria.py が取り出したもの。
+# 運動の介入・がんサバイバーを例にした文は、取り出しの時に除いてある(統括委員長の指示 2026-12-03:「判定基準の中に、運動介入やがんサバイバーを例にした文は全てのぞいて」)。ほかの文は、原文のまま。
 # ポータルでの読み替えは、次の 4点だけ:
 #  1. LLM_ROB は、1回の呼び出しで 1項目を判定する。ポータルは、1回の呼び出しで全項目を判定する(論文×アウトカムごとに 1回)。
 #     このため、システムプロンプトの冒頭の「指定された1つの…項目のみを判定します」の文と、非直接性の原則 3「判定するのは指定された1項目のみである。」は、使わない。
@@ -50,7 +51,7 @@ CHEMO_CLASSES = ["白金製剤", "タキサン系", "ビンカアルカロイド
 #  3. 判定例(few-shot)は、使わない(運動の介入の例であり、取り出していない)。
 #  4. 出力は、ポータルの形(JSON。根拠の段落 ID と原文の引用)のままにする。まとめの 2項目は、LLM_ROB ではプログラムが計算するが、ポータルでは、これまでどおり AI が下書きする。
 ROB = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rob_criteria.json"), encoding="utf-8"))
-CRITERIA = "LLM_ROB minds2017"   # SR-5 の下書きの判定基準の版。下書きの記録に付ける。版が変わったときは、以前の版で作った下書きを、書類の用意(setup_portal.sh)が作り直す
+CRITERIA = "LLM_ROB minds2017 r2"   # SR-5 の下書きの判定基準の版(r2: 運動の介入・がんサバイバーを例にした文を除いた版)。下書きの記録に付ける。版が変わったときは、以前の版で作った下書きを、書類の用意(setup_portal.sh)が作り直す
 BLINDING = ("blinding_participants", "blinding_assessors")
 BLINDING_RULE = "二重盲検=0、単盲検=-1、非盲検(オープンラベル)=-1、記載がない=-1 とし、-2 は使わない(統括委員長の決定)"
 
@@ -67,7 +68,7 @@ SYSTEM = ("あなたは診療ガイドライン(Minds診療ガイドライン作
 
 
 def criteria_text():
-    """項目ごとの判定基準(LLM_ROB の項目ごとの指示文。原文のまま)。盲検化の 2項目は、値の基準だけを、統括委員長の規則に置き換える。まとめの 2項目には、基準の文がない。"""
+    """項目ごとの判定基準(LLM_ROB の項目ごとの指示文)。盲検化の 2項目は、値の基準を、統括委員長の規則にする(LLM_ROB の値の基準は、取り出していない)。まとめの 2項目には、基準の文がない。"""
     out = []
     for k in ITEM_KEYS:
         s = ROB["items"].get(k)
