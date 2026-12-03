@@ -48,6 +48,8 @@ output/
 *.xlsx
 # 生成した Scope(Minds 公式テンプレートに記入した SC-1〜SC-4)は、リポジトリに入れる
 !platform/scope/out/minds/*.xlsx
+# Minds の様式の白紙(公式テンプレートから、様式ごとに取り出したもの。ポータルが記入して出力する)は、リポジトリに入れる
+!platform/portal/api/minds_forms/*.xlsx
 
 # Cache
 .cache/

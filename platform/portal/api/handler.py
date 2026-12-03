@@ -1231,18 +1231,96 @@ def minds_book(cqid, c):
 
 
 # Minds 様式ごとの出力(共有ドライブの 新規ガイドライン作成/Chap4_SR/SR_n、Chap6_推奨 に、CQ ごとのファイルとして置く)
-# (様式, 置き場のフォルダ名, ファイル名の接頭語, ブックに含めるシート)
-FORM_MAP = [("SR-1 DB検索結果", "SR_1", "chap4_SR_1", ["CQ", "検索の記録"]), ("SR-2 文献検索フローチャート", "SR_2", "chap4_SR_2", ["CQ", "文献選択の流れ図"]),
-            ("SR-3 二次スクリーニング後の一覧", "SR_3", "chap4_SR_3", ["CQ", "スクリーニング"]), ("SR-5 介入研究評価(0/-1/-2)", "SR_5", "chap4_SR_5", ["CQ", "研究特性", "SR-5"]),
-            ("SR-8 エビデンス総体", "SR_8", "chap4_SR_8", ["CQ", "SR-8"]), ("SR-12 SoF", "SR_12", "chap4_SR_12", ["CQ", "SoF表"]), ("EtD・推奨", "Chap6_推奨", "chap6_EtD", ["CQ", "EtD・推奨"])]
+# 書式は、Minds の公式テンプレート(minds_forms/ の白紙)。記入は minds_forms.py(統括委員長の指示 2026-12-02: 書類を、テンプレートに沿って先に用意し、委員が確認・修正する)
+ISSUES = {"予防": "CIPNの予防(薬物療法および非薬物療法)", "治療": "CIPNの治療(薬物療法および非薬物療法)"}   # 重要臨床課題(Scope SC-3 の (8))
+
+
+def form_data(cqid, c):
+    """公式テンプレートに記入する内容(minds_forms.build の入力)。ポータルの記録だけから作る。委員の確定・承認の前の欄は、AI下書き(state で区別する)。
+    記録がない欄は、空にする。統合値と絶対効果は、委員が記入した値だけ(ポータルは計算しない)。"""
+    import minds_forms as M
+    cands, recs = screen_data(cqid); L = classify(cands, recs); evid, view = evidence_rows(cqid); papers = {p["pmid"]: p for p in query("PAPER", f"{cqid}#")}
+    searches = sorted(query("SEARCH", f"{cqid}#"), key=lambda r: (r.get("date", ""), r.get("id", "")))
+    for cd in cands:   # 研究コード(筆頭著者 発行年)のため、論文の記録に書誌がないときは、スクリーニングの文献の書誌を使う
+        if cd["pmid"] in view: view[cd["pmid"]] = {**view[cd["pmid"]], **{k: cd[k] for k in ("authors", "authors_all", "title", "journal", "year") if cd.get(k) and not view[cd["pmid"]].get(k)}}
+    text = f"{c.get('category', '')}{c['title']}"; ctx = "予防" if "予防" in text else ("治療" if "治療" in text else "")
+    cq = {"id": cqid, "title": c["title"], "kind": c.get("kind", ""), "pico": pico_of(c), "outcomes": c.get("outcomes") or [], "context": ctx, "issue": ISSUES.get(ctx, "")}
+    # SR-2: 左の列は一次スクリーニングを経た文献、右の列は一次を経ずに加えた文献
+    via = [r for r in L["s2_target"] if not r[0].get("direct")]; direct = [r for r in L["s2_target"] if r[0].get("direct")]; done = lambda rows: sum(1 for r in rows if r[2]["decision"] in ("採用", "除外"))
+    def reasons(rows):
+        out = {}
+        for _, _, r2 in rows:
+            if r2["decision"] == "除外": out[r2.get("reason") or "理由の記録なし"] = out.get(r2.get("reason") or "理由の記録なし", 0) + 1
+        return out
+    src = {}
+    for cd, _, _ in L["other"]: src[cd.get("source") or "出典の記録なし"] = src.get(cd.get("source") or "出典の記録なし", 0) + 1
+    f = {**flow(cqid, cands, recs), "s2_from_s1": len(via), "s2_done_s1": done(via), "s2_done_direct": done(direct), "reasons_s1": reasons(via), "reasons_direct": reasons(direct), "other_sources": src}
+    # SR-3・SR-4: 二次スクリーニングの対象の文献と、AI 採用候補(委員の判定前)の文献
+    s2 = {cd["pmid"] for cd, _, _ in L["s2_target"]}; outs_of = {}
+    for r in evid: outs_of.setdefault(r["pmid"], []).append(r["outcome"])
+    ai_open = [(cd, r1, r2) for cd, r1, r2 in L["all"] if cd["pmid"] not in s2 and (cd.get("ai_s1") or {}).get("decision") == "採用候補" and r1["decision"] != "除外"]   # AI 採用候補で、委員の一次の結果の記録がない文献
+    def row3(cd, r1, r2, ai):
+        p = view.get(cd["pmid"]) or papers.get(cd["pmid"]) or {}; ch = p.get("chars") or {}; agreed = bool((papers.get(cd["pmid"]) or {}).get("chars_agreed_by"))
+        com = ["AI 採用候補(委員の判定前)"] if ai else [f"二次: {r2['decision']}({r2.get('by', '')})" if r2["decision"] else f"二次の結果の記録なし(判定 {r2['n']} 名)"]
+        if cd.get("direct"): com.append(f"一次を経ずに追加({cd.get('source', '')})")
+        if any(ch.values()) and not agreed: com.append("研究特性は、" + ("AI下書き" if not any(((papers.get(cd["pmid"]) or {}).get("chars") or {}).values()) else "委員の入力") + "(2名の承認前)")
+        n = ch.get("n_total"); o = "、".join(dict.fromkeys(outs_of.get(cd["pmid"], [])))
+        return {"cite": M.cite(cd), "design": ch.get("design", ""), "P": "、".join(str(x) for x in (ch.get("cancer"), ch.get("chemo_drugs") or ch.get("chemo_class"), f"{n}名" if n not in (None, "") else "") if x),
+                "I": ch.get("intervention_detail", ""), "C": ch.get("comparator_detail", ""), "O": o + (f"({ch['followup']})" if o and ch.get("followup") else ""),
+                "exclude": f"除外: {r2.get('reason') or '理由の記録なし'}" if r2["decision"] == "除外" else "", "comment": "。".join(com)}
+    sr3 = [row3(*r, False) for r in L["s2_target"]] + [row3(*r, True) for r in ai_open]
+    ref = lambda cd, mark="": {"label": M.code(cd) + mark, "cite": M.cite(cd)}
+    ai_wait = [r for r in L["all"] if (r[0].get("ai_s1") or {}).get("decision") == "採用候補" and r[1]["decision"] != "除外" and r[2]["decision"] not in ("採用", "除外")]   # AI 採用候補で、委員の採否の結果がまだない文献
+    sr4 = {"adopted": [ref(cd) for cd, _, _ in L["s2_include"]] + [ref(cd, "\nAI 採用候補(委員の判定前)") for cd, _, _ in ai_wait], "rejected": [ref(cd) for cd, _, _ in L["s2_exclude"]], "others": []}
+    # SR-8: 2名の承認が一致した内容。なければ AI下書き。どちらもなければ、SR-5 の記録の件数と人数だけ
+    ok = {r["outcome"]: r for r in query("SR8", f"{cqid}#")}; sr8 = []
+    for o in cq["outcomes"]:
+        fs = [r for r in evid if r["outcome"] == o]; a = get("SR8AI", f"{cqid}#{o}") or {}
+        r = {**ok[o], "state": "確定"} if ok.get(o) else ({**a, "state": "AI下書き"} if a.get("status") == "下書き" else {"outcome": o, "state": ""})
+        if not fs and not r["state"]: continue
+        dc = {}
+        for x in fs: k = ((view.get(x["pmid"]) or {}).get("chars") or {}).get("design") or "デザインの記録なし"; dc[k] = dc.get(k, 0) + 1
+        r["k"] = len(fs); r["design_n"] = r.get("design_n") or "、".join(f"{k}／{n}" for k, n in dc.items())
+        if all(r.get(k) in (None, "") for k in ("ctrl_den", "ctrl_num", "int_den", "int_num")) and fs:   # 人数の記入がないときは、SR-5 の記録の合計(画面の「記録の合計」と同じ。統計的な統合ではない)
+            def tot(k):
+                vals = [(x.get("counts") or {}).get(k) for x in fs]
+                try: return sum(int(float(v)) for v in vals) if all(v not in (None, "") for v in vals) else None
+                except (TypeError, ValueError): return None
+            sums = {k: tot(k) for k in ("ctrl_den", "ctrl_num", "int_den", "int_num")}
+            if all(v is not None for v in sums.values()): r.update(sums); r["sums_note"] = "SR-5 の記録の合計(統計的な統合ではない)"
+        sr8.append(r)
+    # 推奨(RC-1、RC-4)、FRQ(SR-15): 委員会の記入。なければ AI下書き
+    e = get("ETD", cqid) or {}; ad = e.get("ai_draft") or {}; ad = ad if ad.get("status") == "下書き" else {}; b = ad.get("based_on") or {}; cons = {}
+    for k, _ in ETD_CONSIDERATIONS:
+        t = ((e.get("considerations") or {}).get(k) or {}).get("text") or ""; a = ((ad.get("considerations") or {}).get(k) or {}).get("text") or ""
+        cons[k] = t or (f"{a}\n(AI下書き。委員会の確認前)" if a else "")
+    rec = e.get("rec_draft") or ""
+    etd = {"rec": rec or ad.get("rec_draft", ""), "rec_state": f"委員会の案。状態: {e.get('status') or '下書き'}" if rec else ("AI下書き。委員会の確認前" if ad.get("rec_draft") else ""), "cons": cons,
+           "narrative": e.get("narrative") or (ad.get("narrative", "") + "\n(AI下書き。委員会の確認前)" if ad.get("narrative") else ""),
+           "decided": "、".join(f"{ja}: {e[k]}" for k, ja in (("strength", "推奨の強さ"), ("certainty", "エビデンスの確実性")) if e.get(k)) + ("(委員会の記録)" if e.get("strength") or e.get("certainty") else "")}
+    # SR-11: 記録の件数と、SR-8 の内容
+    rep = [f"{cqid} {c['title']}"]
+    if searches: rep.append("検索: " + "、".join(f"{s_.get('database', '')} {s_.get('hits', '')}件({s_.get('date', '')})" for s_ in searches) + "。")
+    if f["cands"]: rep.append(f"文献選択(2名の判定の一致、または協議の結論): 一次スクリーニングの対象 {f['s1_target']}件、二次スクリーニングの対象 {f['s2_target']}件、採用 {f['s2_include']}件。" + (f"AI 採用候補で、委員の採否の結果がまだない文献 {len(ai_wait)}件。" if ai_wait else ""))
+    for r in sr8:
+        st = {"確定": "2名の承認が一致", "AI下書き": "AI下書き。委員の承認前"}.get(r["state"], "SR-8 の記録なし"); fs = [x for x in evid if x["outcome"] == r["outcome"]]
+        rep.append(f"アウトカム {r['outcome']}: 研究 {len(fs)}件(SR-5 確定 {sum(1 for x in fs if x['state'] == '確定')}件、AI下書き {sum(1 for x in fs if x['state'] == 'AI下書き')}件)。" + (f"エビデンスの強さ {r['certainty']}。" if r.get("certainty") else "") + f"({st})"
+                   + "".join(f"\n{ja}: {r[k]}" for k, ja in (("effect_summary", "効果の要約"), ("strata", "化学療法の分類ごとの結論")) if r.get(k)))
+    # RC-5: 推奨文案と投票の記録
+    proc = []
+    if ad: proc.append(f"推奨文案の AI下書き: {str(ad.get('at', ''))[:10]} 作成。根拠: SR-8 {b.get('sr8', 0)}件(うち AI下書き {b.get('sr8_drafts', 0)}件)、SR-5 確定 {b.get('f45_final', 0)}件・AI下書き {b.get('f45_drafts', 0)}件" + ("、2023年版の記述" if b.get("gl2023") else "") + "。")
+    proc.append(f"委員会の推奨文案: 記録あり(状態 {e.get('status') or '下書き'})。" if rec else "委員会の推奨文案: 記録なし。"); v = e.get("vote") or {}
+    proc.append(f"投票: 第{v.get('round', '')}回 {v.get('date', '')} 分布 {v.get('counts', '')} 分母 {v.get('denominator', '')} 合意率 {v.get('agreement', '')}% 投票除外 筆頭著者{v.get('coi_excluded', '')} SR{v.get('sr_excluded', '')}。" if v else "投票の記録: なし。")
+    plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8"))
+    return {"title": plan["タイトル"], "cq": cq, "searches": searches, "flow": f, "sr3": sr3, "sr4": sr4, "item_keys": ITEM_KEYS, "evid": evid, "papers": view, "sr8": sr8, "etd": etd, "report": "\n".join(rep), "process": "\n".join(proc)}
 
 
 def form_books(cqid, c):
-    """様式ごとのブック: [{form, folder, name, data}]"""
-    import export_minds
-    book = minds_book(cqid, c); nm = re.sub(r'[\\/:*?"<>|\n\r]', "_", c["title"])[:60]
-    olds = [re.sub(r'[\\/:*?"<>|\n\r]', "_", o)[:60] for o in c.get("old_titles") or []]   # 名称が変わった項目の、以前のファイル名
-    return [{"form": f, "folder": folder, "name": f"{pre}_{nm}.xlsx", "old_names": [f"{pre}_{o}.xlsx" for o in olds], "sheets": sh, "data": export_minds.split_book(book, sh)} for f, folder, pre, sh in FORM_MAP]
+    """様式ごとのブック: [{form, folder, name, old_names, sheets, data}]"""
+    import minds_forms
+    safe = lambda t: re.sub(r'[\\/:*?"<>|\n\r]', "_", t)[:60]; nm = safe(c["title"]); olds = [safe(o) for o in c.get("old_titles") or []]   # olds: 名称が変わった項目の、以前のファイル名
+    was = {"chap6_RC_1": "chap6_EtD"}   # 以前の出力(EtD・推奨)のファイルは、RC-1 に置き換える(共有ドライブに、以前の名前のファイルを残さない)
+    return [{**fb, "name": f"{fb['prefix']}_{nm}.xlsx", "old_names": [f"{fb['prefix']}_{o}.xlsx" for o in olds] + ([f"{was[fb['prefix']]}_{x}.xlsx" for x in [nm] + olds] if fb["prefix"] in was else [])} for fb in minds_forms.build(form_data(cqid, c))]
 
 
 def export(method, parts, body, user):
@@ -1282,7 +1360,7 @@ def export(method, parts, body, user):
             url = s3().generate_presigned_url("get_object", Params={"Bucket": BUCKET, "Key": key, "ResponseContentDisposition": f"attachment; filename*=UTF-8''Screening_{cqid}.xlsx"}, ExpiresIn=900)
         log(user, "文献選択の別添の出力", cqid, key); return resp(200, {"url": url, "key": key, "bytes": len(data), "counts": counts})
     if parts[2:3] == ["forms"]:
-        # GET /export/<cq>/forms : Minds 様式ごと(SR-1・2・3・5・8・12、EtD)のブック。共有ドライブの様式番号のフォルダへ置くため
+        # GET /export/<cq>/forms : Minds 様式ごと(SR-1・2・3・4・5・8・9・11・12、CQ は RC-1・4・5、FRQ は SR-15)のブック。書式は公式テンプレート。共有ドライブの様式番号のフォルダへ置くため
         out = []
         for fb in form_books(cqid, c):
             key = f"exports/{cqid}/forms/{fb['name']}"; url = ""

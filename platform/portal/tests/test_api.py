@@ -588,11 +588,12 @@ def test_forms_are_placed_in_minds_form_folders(env, tmp_path):
     class Tok:
         def call(self, method, path, body=None): return call(method, path, body)[1]
     fetch = lambda url: s3c.get_object(Bucket=H.BUCKET, Key=urllib.parse.unquote(urllib.parse.urlparse(url).path.lstrip("/")))["Body"].read()
-    c, r = call("GET", "/export/P1/forms"); assert c == 200 and [f["folder"] for f in r["forms"]] == ["SR_1", "SR_2", "SR_3", "SR_5", "SR_8", "SR_12", "Chap6_推奨"]
+    c, r = call("GET", "/export/P1/forms"); assert c == 200 and [f["folder"] for f in r["forms"]] == ["SR_1", "SR_2", "SR_3", "SR_4", "SR_5", "SR_8", "SR_9", "SR_11", "SR_12", "Chap6_推奨", "Chap6_推奨", "Chap6_推奨"]
     assert call("GET", "/export/P1/forms", who=R1)[0] == 200 and call("GET", "/export/ZZ/forms")[0] == 404
-    wb = openpyxl.load_workbook(io.BytesIO(fetch(r["forms"][0]["url"]))); assert wb.sheetnames == ["CQ", "検索の記録"] and r["forms"][0]["name"].startswith("chap4_SR_1_牛車腎気丸")
-    assert openpyxl.load_workbook(io.BytesIO(fetch(r["forms"][3]["url"]))).sheetnames == ["CQ", "研究特性", "SR-5"]
+    wb = openpyxl.load_workbook(io.BytesIO(fetch(r["forms"][0]["url"]))); assert wb.sheetnames == ["SR-1"] and r["forms"][0]["name"].startswith("chap4_SR_1_牛車腎気丸")   # 書式は、Minds の公式テンプレート
+    assert openpyxl.load_workbook(io.BytesIO(fetch(r["forms"][4]["url"]))).sheetnames == ["SR-5-1", "SR-5-1(2)"] and [f["name"] for f in r["forms"][-3:]] == ["chap6_RC_1_牛車腎気丸.xlsx", "chap6_RC_4_牛車腎気丸.xlsx", "chap6_RC_5_牛車腎気丸.xlsx"]
     drive = str(tmp_path / "d"); base = os.path.join(drive, "新規ガイドライン作成")
+    os.makedirs(os.path.join(base, "Chap6_推奨"), exist_ok=True); open(os.path.join(base, "Chap6_推奨", "chap6_EtD_牛車腎気丸.xlsx"), "wb").write(b"OLD")   # 以前の出力(EtD・推奨)
     tmpl = {}
     for d, f in (("Chap4_SR/SR_１", "chap4_SR_1_tmp_2020ver3_0_r.xlsx"), ("Chap4_SR/SR_2", "chap4_SR_2_tmp_2020ver3_0_r.xlsx"), ("Chap4_SR/SR_5", "chap4_SR_5_tmp_2020ver3_0_r2.xlsx"), ("Chap4_SR/SR_5_ROB2", "chap4_SR_5_ROB2_tmp_2020ver3_0.xlsx"),
                  ("Chap4_SR/SR_8", "chap4_SR_8_tmp_2020ver3_0_r.xlsx"), ("Chap6_推奨", "chap6_RC_7_tmp_2020ver3_0_r.xlsx")):
@@ -600,15 +601,83 @@ def test_forms_are_placed_in_minds_form_folders(env, tmp_path):
     SD.sync(Tok(), drive, fetch=fetch)
     walk = lambda: sorted(os.path.relpath(os.path.join(d, f), drive) for d, _, fs in os.walk(drive) for f in fs)
     got = [unicodedata.normalize("NFC", x) for x in walk()]
-    for want in ("新規ガイドライン作成/Chap4_SR/SR_１/chap4_SR_1_牛車腎気丸", "新規ガイドライン作成/Chap4_SR/SR_2/chap4_SR_2_牛車腎気丸", "新規ガイドライン作成/Chap4_SR/SR_5/chap4_SR_5_牛車腎気丸", "新規ガイドライン作成/Chap4_SR/SR_8/chap4_SR_8_牛車腎気丸", "新規ガイドライン作成/Chap6_推奨/chap6_EtD_牛車腎気丸"):
+    for want in ("新規ガイドライン作成/Chap4_SR/SR_１/chap4_SR_1_牛車腎気丸", "新規ガイドライン作成/Chap4_SR/SR_2/chap4_SR_2_牛車腎気丸", "新規ガイドライン作成/Chap4_SR/SR_5/chap4_SR_5_牛車腎気丸", "新規ガイドライン作成/Chap4_SR/SR_8/chap4_SR_8_牛車腎気丸", "新規ガイドライン作成/Chap6_推奨/chap6_RC_1_牛車腎気丸", "新規ガイドライン作成/Chap6_推奨/chap6_RC_4_牛車腎気丸", "新規ガイドライン作成/Chap6_推奨/chap6_RC_5_牛車腎気丸"):
         assert any(x.startswith(want) for x in got), want
+    assert not any("chap6_EtD" in x for x in got) and open(os.path.join(base, "Chap6_推奨", "chap6_RC_1_牛車腎気丸.xlsx"), "rb").read()[:2] == b"PK"   # 以前の出力のファイルは、RC-1 に置き換える(以前の名前のファイルを残さない)
     assert any("CQ1-牛車腎気丸/様式別/chap4_SR_3_牛車腎気丸" in x for x in got) and any(x.endswith("様式別/chap4_SR_12_牛車腎気丸.xlsx") for x in got)   # フォルダがなければ、CQ のフォルダの 様式別/
     assert not any("SR_5_ROB2" in x and "P1" in x for x in got) and all(open(k, "rb").read() == v for k, v in tmpl.items())                                  # ROB2 とテンプレートには触れない
     first = {x: os.path.getmtime(os.path.join(drive, x)) for x in walk() if "chap4_SR_8_牛車腎気丸" in x}; import time; time.sleep(1.1)
     cp, sk = SD.sync(Tok(), drive, fetch=fetch)
-    assert not [x for x in cp if "chap4_SR_" in x or "chap6_EtD" in x] and {x: os.path.getmtime(os.path.join(drive, x)) for x in walk() if "chap4_SR_8_牛車腎気丸" in x} == first   # 内容が同じなら置き換えない
+    assert not [x for x in cp if "chap4_SR_" in x or "chap6_" in x] and {x: os.path.getmtime(os.path.join(drive, x)) for x in walk() if "chap4_SR_8_牛車腎気丸" in x} == first   # 内容が同じなら置き換えない
     call("PUT", "/cq/P1", {"note": "変更"}); oc = call("GET", "/cq/P1")[1]["outcomes"][0]; H.put("SR8", f"P1#{oc}", {"outcome": oc, "rob": "-1", "certainty": "B(中)"})
     cp3, _ = SD.sync(Tok(), drive, fetch=fetch); assert any("chap4_SR_8_牛車腎気丸" in x for x in cp3) and not any("chap4_SR_2_P1" in x for x in cp3)             # 変わった様式だけを置き換える
+
+
+def test_minds_forms_follow_the_official_template(env):
+    """統括委員長の指示(2026-12-02。公式テンプレート all_template_2020ver3_0_r3.xlsx の提供): 様式ごとの出力は、Minds の公式テンプレートの書式にし、ポータルの記録を、テンプレートのセルに記入する。
+    委員の確定の前の欄は、AI下書きを記入し、その旨を様式の中に書く。選択の欄(推奨の強さ、エビデンスの強さ)は、記入しない。SR-2 の矢印と、RC-1・RC-4 の選択のボタンを、出力に残す。
+    研究が 6件を超えるときは、行を足す(入力規則と、コメントの行も)。FRQ は、RC-1・RC-4・RC-5 の代わりに SR-15 を出す。同じ記録からの出力は、同じ内容になる。"""
+    import openpyxl, zipfile, urllib.parse, importlib
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SD = importlib.import_module("sync_drive")
+    s3c = boto3.client("s3"); fetch = lambda url: s3c.get_object(Bucket=H.BUCKET, Key=urllib.parse.unquote(urllib.parse.urlparse(url).path.lstrip("/")))["Body"].read()
+    assert call("GET", "/export/P1/forms")[0] == 200                                                                                          # 記録がない項目でも、白紙の様式を出力できる
+    o1, o2 = call("GET", "/cq/P1")[1]["outcomes"]; pms = [str(41000001 + i) for i in range(8)]; Q = '("Neoplasms"[Mesh] OR cancer[tiab]) AND goshajinkigan[tiab]'
+    H.put("SEARCH", "P1#s1", {"cq": "P1", "id": "s1", "database": "PubMed", "date": "2026-11-30", "searcher": "プログラム(検索計画の式と期間)", "period": "2021/07/01〜2026/11/30", "query": Q, "hits": 12})
+    item = lambda v: {"v": v, "evidence": ["a002"] if v else [], "quote": "open-label" if v else ""}
+    def f45(pm, o, who, status):
+        H.put("F45", H.f45_key("P1", pm, o, who), {"cq": "P1", "pmid": pm, "outcome": o, "status": status, "basis": "抄録" if who == "AI" else "", "design": "RCT", "items": {k: item(-1 if k in ("blinding_participants", "bias_summary") else 0) for k in H.ITEM_KEYS},
+                                                   "counts": {"ctrl_num": 21, "ctrl_den": 58, "int_num": 12, "int_den": 60}, "effect": {"measure": "RR", "value": "0.55", "ci_low": "0.30", "ci_high": "1.02"},
+                                                   "study": {"cancer": "大腸癌", "chemo_class": "白金製剤", "chemo_drugs": "FOLFOX", "n_total": 118, "n_int": 60, "intervention_detail": "牛車腎気丸 7.5g/日", "comparator_detail": "プラセボ", "followup": "8週"}})
+    for pm in pms:
+        H.put("CAND", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": "Trial " + pm, "authors": "Kono T, Hata T", "journal": "J Clin", "year": "2024", "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}})
+        H.put("PAPER", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": "Trial " + pm, "prepared": True, "s3_key": "", "chars": {}}); f45(pm, o1, "AI", "下書き")
+    f45(pms[0], o1, "確定", "確定"); f45(pms[0], o2, "AI", "下書き")
+    H.put("CAND", "P1#41000099", {"cq": "P1", "pmid": "41000099", "title": "Hand", "authors": "Abe K", "journal": "J", "year": "2023", "source": "ハンドサーチ", "direct": True})
+    for who in ("菊池健", "元雄良治"):
+        H.put("SCR", f"P1#{pms[0]}#{who}", {"cq": "P1", "pmid": pms[0], "reviewer": who, "s1": {"decision": "採用", "at": "x"}, "s2": {"decision": "採用", "at": "x"}})
+        H.put("SCR", f"P1#{pms[1]}#{who}", {"cq": "P1", "pmid": pms[1], "reviewer": who, "s1": {"decision": "採用", "at": "x"}, "s2": {"decision": "除外", "reason": "がん患者でない", "at": "x"}})
+    H.put("SR8AI", f"P1#{o1}", {"cq": "P1", "outcome": o1, "status": "下書き", "rob": -1, "inconsistency": 0, "imprecision": -1, "indirectness": 0, "publication_bias": 0, "upgrade": 0, "certainty": "B(中)", "finals": 1, "drafts": 6,
+                                "reasons": {"rob": "盲検化の記載がない [F45-41000002]"}, "effect_summary": "発生が少ない方向", "strata": ""})
+    H.put("SR8", f"P1#{o2}", {"cq": "P1", "outcome": o2, "rob": 0, "inconsistency": 0, "imprecision": -2, "indirectness": 0, "publication_bias": 0, "upgrade": 1, "certainty": "C(弱)", "eff_type": "RR", "eff_val": "0.80", "eff_ci": "0.60〜1.10",
+                              "ctrl_den": 100, "ctrl_num": 40, "int_den": 100, "int_num": 30, "abs_val": "1000人あたり 100人少ない", "abs_ci": "", "importance": 8, "note": "委員のコメント", "by": "菊池健・元雄良治"})
+    H.put("ETD", "P1", {"cq": "P1", "considerations": {}, "vote": {}, "status": "下書き", "ai_draft": {"status": "下書き", "rec_draft": "投与しないことを提案する", "narrative": "解説", "at": "2026-12-03T01:02:03+00:00",
+                        "considerations": {k: {"text": "考慮 " + k, "evidence": []} for k, _ in H.ETD_CONSIDERATIONS}, "based_on": {"sr8": 2, "sr8_drafts": 1, "f45_final": 1, "f45_drafts": 8, "gl2023": False}}})
+    c, r = call("GET", "/export/P1/forms"); assert c == 200; F = {f["sheets"][0]: fetch(f["url"]) for f in r["forms"]}; W = {k: openpyxl.load_workbook(io.BytesIO(v)) for k, v in F.items()}
+    assert list(F) == ["SR-1", "SR-2", "SR-3", "SR-4", "SR-5-1", "SR-8", "SR-9", "SR-11", "SR-12", "RC-1", "RC-4", "RC-5"]
+    ws = W["SR-1"].active; assert ws["A2"].value.startswith("【SR-1") and (ws["C4"].value, ws["C5"].value, ws["C6"].value, ws["B10"].value, ws["H10"].value, ws["B11"].value) == ("P1 牛車腎気丸", "PubMed", "2026-11-30", Q, 12, "検索期間: 2021/07/01〜2026/11/30")
+    ws = W["SR-2"].active; z = zipfile.ZipFile(io.BytesIO(F["SR-2"])); sx = z.read("xl/worksheets/sheet1.xml").decode()
+    assert (ws["I4"].value, ws["N9"].value, ws["J16"].value, ws["I16"].value, ws["V16"].value, ws["J19"].value, ws["J22"].value, ws["AH19"].value, ws["J28"].value) == (12, 12, 8, "(n=", 0, 2, 2, 1, 1)   # 件数は、検索とスクリーニングの記録だけ
+    assert (ws["U22"].value, ws["Z22"].value, ws["AG12"].value) == ("がん患者でない", 1, "ハンドサーチ (n=1) など") and ws["J26"].value in (None, "") and ws["B10"].value in (None, "")              # 記録がない枠(研究の数、先行研究)は、空
+    assert "xl/drawings/drawing17.xml" in z.namelist() and '<drawing r:id="rIdT1"/>' in sx and z.read("xl/drawings/drawing17.xml").count(b"<xdr:cxnSp") == 18                                # SR-2 の矢印(テンプレートの図形)を残す
+    ws = W["SR-3"].active; rows = [[ws.cell(r_, c_).value for c_ in (1, 3, 5, 7, 9, 11, 13, 15)] for r_ in range(4, 13)]
+    assert rows[0][0] == "Kono T, Hata T. Trial 41000001. J Clin. 2024. PMID 41000001" and rows[0][1:5] == ["RCT", "大腸癌、FOLFOX、118名", "牛車腎気丸 7.5g/日", "プラセボ"] and "二次: 採用(2名の一致)" in rows[0][7] and "AI下書き" in rows[0][7]
+    assert rows[1][6] == "除外: がん患者でない" and "一次を経ずに追加(ハンドサーチ)" in rows[2][7] and rows[3][7].startswith("AI 採用候補(委員の判定前)") and sum(1 for x in rows if x[0]) == 9          # 二次の対象 3件と、AI 採用候補 6件
+    ws = W["SR-4"].active; ids = [ws.cell(r_, 3).value for r_ in range(4, 30)]
+    assert ids[0] == "Kono T 2024 (PMID 41000001)" and ids[1] == "Kono T 2024 (PMID 41000003)\nAI 採用候補(委員の判定前)" and sum(1 for x in ids if x and "AI 採用候補(委員の判定前)" in x) == 6   # 採用 1件と、委員の採否の結果がまだない AI 採用候補 6件
+    lab = {ws.cell(r_, 1).value: r_ for r_ in range(4, 40) if ws.cell(r_, 1).value}; assert lab == {"採用論文": 4, "不採用論文": 12, "その他の引用論文": 20} and ws.cell(12, 3).value == "Kono T 2024 (PMID 41000002)" and "PMID 41000002" in ws.cell(12, 7).value
+    wb = W["SR-5-1"]; ws = wb["SR-5-1"]; assert wb.sheetnames == ["SR-5-1", "SR-5-1(2)"] and (ws["C4"].value, ws["C6"].value, ws["C8"].value, wb["SR-5-1(2)"]["C8"].value) == ("P1 牛車腎気丸", "牛車腎気丸", o1, o2)   # アウトカムごとに 1枚
+    assert [ws.cell(11, c_).value for c_ in (3, 4, 12, 17)] == ["ランダム化", "コンシールメント", "まとめ", "まとめ"] and [ws.cell(12, c_).value for c_ in range(1, 27)] == ["Kono T 2024 (PMID 41000001)", "RCT", 0, 0, -1, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 58, 21, 36.2, 60, 12, 20.0, "RR", "0.55", "0.30〜1.02"]
+    assert ws["A18"].value == "Kono T 2024 (PMID 41000008)" and ws["B19"].value == "コメント（該当するセルに記入）" and ws["A20"].value == "Kono T 2024 (PMID 41000001)" and ws["B20"].value.startswith("確定\n盲検化(実行)(-1): open-label [a002]")   # 7件(委員が除外した文献の AI下書きは、入れない): 行を 1行足す
+    assert ws["B21"].value.startswith("AI下書き(委員の確定前。抄録から)") and ws["A26"].value == "Kono T 2024 (PMID 41000008)" and "B20:Z20" in [str(m) for m in ws.merged_cells.ranges]
+    dv = {d_.formula1: str(d_.sqref) for d_ in ws.data_validations.dataValidation}; assert dv['"0,-1,-2"'] == "C12:Q17 C18:Q18" and str(ws.print_area).endswith("$Z$26")                    # 足した行にも、入力規則(0/-1/-2)を付ける
+    w2 = wb["SR-5-1(2)"]; assert w2["A12"].value == "Kono T 2024 (PMID 41000001)" and w2["A13"].value in (None, "") and w2["B18"].value == "コメント（該当するセルに記入）" and {d_.formula1: str(d_.sqref) for d_ in w2.data_validations.dataValidation}['"0,-1,-2"'] == "C12:Q17"
+    ws = W["SR-8"].active; assert [ws.cell(10, c_).value for c_ in range(1, 20)] == [o1, "RCT／7", -1, 0, -1, 0, 0, 0, 406, 147, 36.2, 420, 84, 20.0, None, None, None, "中(B)", None]                    # 統合値は、委員の記入だけ。人数は、SR-5 の記録の合計
+    assert [ws.cell(11, c_).value for c_ in (1, 2, 5, 8, 9, 15, 16, 17, 18, 19, 20, 22)] == [o2, "RCT／1", -2, "+1", 100, "RR", "0.80", "0.60〜1.10", "弱(C)", 8, "委員のコメント", "1000人あたり 100人少ない"]
+    assert ws["A16"].value == "コメント（該当するセルに記入）" and ws["B17"].value.startswith("AI下書き(委員の承認前。SR-5 の AI下書き 6件を含む)\n人数: SR-5 の記録の合計(統計的な統合ではない)\nバイアスリスク: 盲検化の記載がない [F45-41000002]") and ws["B18"].value == "2名の承認が一致"
+    ws = W["SR-9"].active; assert (ws["D3"].value, ws["E3"].value, ws["D9"].value, ws["D15"].value, ws["D19"].value, ws["D25"].value) == ("P1", "牛車腎気丸", "牛車腎気丸", "予防", o1 + "(AI下書き。委員の承認前)", "盲検化の記載がない [F45-41000002]") and ws["D35"].value == o2
+    ws = W["SR-12"].active; assert (ws["C3"].value, ws["A11"].value, ws["L15"].value, ws["L18"].value, ws["F14"].value, ws["A20"].value, ws["L21"].value, ws["D20"].value, ws["J20"].value, ws["L24"].value) == \
+        ("CIPNの予防(薬物療法および非薬物療法)", f"アウトカム1：{o1}\n(AI下書き。委員の承認前)", "中", None, "36.2％", f"アウトカム2：{o2}", "低", "RR 0.80（0.60〜1.10）", "1000人あたり 100人少ない", None)                      # 使わない枠の、記入例の語(高・中・低)は消す
+    assert "SR-5 確定 1件、AI下書き 6件" in W["SR-11"].active["A3"].value and "AI 採用候補で、委員の採否の結果がまだない文献 6件" in W["SR-11"].active["A3"].value
+    ws = W["RC-1"].active; z = zipfile.ZipFile(io.BytesIO(F["RC-1"])); ctrl = [n for n in z.namelist() if n.startswith("xl/ctrlProps/")]
+    assert (ws["A4"].value, ws["A7"].value, ws["K17"].value, ws["A31"].value) == ("P1 牛車腎気丸", "投与しないことを提案する\n(AI下書き。委員会の確認前)", "考慮 certainty\n(AI下書き。委員会の確認前)", "患者の価値観・希望: 考慮 values\n(AI下書き。委員会の確認前)\nコスト・資源: 考慮 cost\n(AI下書き。委員会の確認前)")
+    assert len(ctrl) == 11 and not any(b"checked=" in z.read(n) for n in ctrl) and b"<controls>" in z.read("xl/worksheets/sheet1.xml") and ws["C14"].value == "A（強）"                         # 選択のボタンを残す。どれも選ばれていない
+    ws = W["RC-4"].active; assert ws["C6"].value == "投与しないことを提案する\n(AI下書き。委員会の確認前)" and ws["D9"].value.startswith("1（強い）") and len([n for n in zipfile.ZipFile(io.BytesIO(F["RC-4"])).namelist() if "ctrlProp" in n]) == 8
+    assert W["RC-5"].active["A3"].value == "推奨文案の AI下書き: 2026-12-03 作成。根拠: SR-8 2件(うち AI下書き 1件)、SR-5 確定 1件・AI下書き 8件。\n委員会の推奨文案: 記録なし。\n投票の記録: なし。"
+    H.put("ETD", "P1", {**H.get("ETD", "P1"), "rec_draft": "委員会の案", "strength": "4 行わないことを弱く推奨", "certainty": "C(弱)", "status": "協議中"}); r2 = call("GET", "/export/P1/forms")[1]["forms"]; G = {f["sheets"][0]: fetch(f["url"]) for f in r2}
+    assert openpyxl.load_workbook(io.BytesIO(G["RC-4"])).active["C6"].value == "委員会の案\n(委員会の案。状態: 協議中)\n推奨の強さ: 4 行わないことを弱く推奨、エビデンスの確実性: C(弱)(委員会の記録)"   # 委員会の記入があれば、AI下書きより優先する
+    assert all(SD.same_xlsx(F[k], G[k]) for k in F if k not in ("RC-1", "RC-4", "RC-5")) and not SD.same_xlsx(F["RC-4"], G["RC-4"])                                                             # 記録が変わらない様式は、同じ内容(共有ドライブで置き換えない)
+    r3 = call("GET", "/export/N3/forms")[1]["forms"]; assert [f["sheets"][0] for f in r3][-2:] == ["SR-12", "SR-15"] and not any(f["folder"] == "Chap6_推奨" for f in r3) and r3[-1]["name"] == "chap4_SR_15_鍼灸による予防.xlsx"   # FRQ は、推奨の様式を出さない
+    assert not os.path.exists(os.path.join(HERE, "..", "api", "minds_forms", "SR-7.xlsx")) and sorted(f for f in os.listdir(os.path.join(HERE, "..", "api", "minds_forms")) if f.endswith(".parts.json")) == ["RC-1.parts.json", "RC-4.parts.json", "SR-2.parts.json"]
 
 
 def test_admin_user_resolves_email_and_lists_pool_users(tmp_path, monkeypatch, capsys):
