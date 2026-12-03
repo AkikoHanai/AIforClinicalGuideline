@@ -1,6 +1,6 @@
-"""SR-5(評価シート 介入研究)の下書き。Bedrock(Claude)に、Method と Result の段落(ID付き)だけを渡し、15項目の 0/-1/-2 と、根拠の段落IDを返させる。
+"""SR-5(評価シート 介入研究)の下書き。Bedrock(Claude)に、Method と Result の段落(ID付き。PDF の登録の前は、抄録の段落)だけを渡し、15項目の 0/-1/-2 と、根拠の段落IDを返させる。
 下書きは委員2名の独立した判定の出発点であり、確定値ではない(Minds 2020、統括委員長の決定)。
-抄録のみの論文には使わない(呼び出し側で本文の有無を確認する)。"""
+バイアスリスクと非直接性の判定の指示文は、LLM_ROB(統括委員長が 2026-12-03 に提供)の指示文を使う(rob_criteria.json。統括委員長の指示 2026-12-03:「学生のROBシステムプロンプトは取り込んでみてください」)。"""
 import json, os, re
 import boto3
 
@@ -41,27 +41,60 @@ ITEM_JA = dict(zip(ITEM_KEYS, ["ランダム化", "コンシールメント", "�
                                "非直接性 対象", "非直接性 介入", "非直接性 対照", "非直接性 アウトカム", "非直接性 まとめ"]))
 CHEMO_CLASSES = ["白金製剤", "タキサン系", "ビンカアルカロイド", "ボルテゾミブ等", "混在", "不明"]
 
+# ---------- LLM_ROB の指示文(バイアスリスクと非直接性の判定) ----------
+# rob_criteria.json は、LLM_ROB の rob_assess_v2.py(minds2017 版)から、platform/minds/build_rob_criteria.py が取り出したもの(文は原文のまま)。
+# ポータルでの読み替えは、次の 4点だけ:
+#  1. LLM_ROB は、1回の呼び出しで 1項目を判定する。ポータルは、1回の呼び出しで全項目を判定する(論文×アウトカムごとに 1回)。
+#     このため、システムプロンプトの冒頭の「指定された1つの…項目のみを判定します」の文と、非直接性の原則 3「判定するのは指定された1項目のみである。」は、使わない。
+#  2. 盲検化の 2項目は、値の基準を、統括委員長の規則(二重盲検=0、単盲検=-1、非盲検=-1、記載なし=-1。-2 は使わない)に置き換える(LLM_ROB の基準は、非盲検で 0 や -2 になる場合がある)。定義と論点は、LLM_ROB のまま使う。
+#  3. 判定例(few-shot)は、使わない(運動の介入の例であり、取り出していない)。
+#  4. 出力は、ポータルの形(JSON。根拠の段落 ID と原文の引用)のままにする。まとめの 2項目は、LLM_ROB ではプログラムが計算するが、ポータルでは、これまでどおり AI が下書きする。
+ROB = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rob_criteria.json"), encoding="utf-8"))
+CRITERIA = "LLM_ROB minds2017"   # SR-5 の下書きの判定基準の版。下書きの記録に付ける。版が変わったときは、以前の版で作った下書きを、書類の用意(setup_portal.sh)が作り直す
+BLINDING = ("blinding_participants", "blinding_assessors")
+BLINDING_RULE = "二重盲検=0、単盲検=-1、非盲検(オープンラベル)=-1、記載がない=-1 とし、-2 は使わない(統括委員長の決定)"
+
+
+def _from(text, mark):
+    return text[text.index(mark):].strip()
+
+
+SYSTEM_ROB = ("【バイアスリスクの 9項目の判定】\n" + _from(ROB["system_bias"], "【判定の基準】") + "\n\n【非直接性の 4項目の判定】\n"
+              + _from(ROB["system_indirectness"], "非直接性とは").replace("\n3. 判定するのは指定された1項目のみである。", ""))
 SYSTEM = ("あなたは診療ガイドライン(Minds診療ガイドライン作成マニュアル2020)の系統的レビュー担当の補助です。"
           "渡された論文本文の段落(主にMethodとResult。各段落にIDがある)だけを根拠に、Minds様式『4-5 評価シート 介入研究』の各項目を 0(低リスク)/-1(中・疑い)/-2(高リスク)で評価し、指定のJSONのみを返してください。"
-          "本文に書かれていないことは推測しません。評価の最終判断は人間の評価者2名が行います。")
+          "本文に書かれていないことは推測しません。評価の最終判断は人間の評価者2名が行います。\n\n" + SYSTEM_ROB)
+
+
+def criteria_text():
+    """項目ごとの判定基準(LLM_ROB の項目ごとの指示文。原文のまま)。盲検化の 2項目は、値の基準だけを、統括委員長の規則に置き換える。まとめの 2項目には、基準の文がない。"""
+    out = []
+    for k in ITEM_KEYS:
+        s = ROB["items"].get(k)
+        if not s: continue
+        p = [f"■ {k}: {ITEM_JA[k]}" + (f"({s['d']})" if s["d"] else "") + f"\n{s['ja']}", f"定義: {s['definition']}", f"評価の単位: {ROB['unit']['outcome' if s['outcome_dependent'] else 'study']}",
+             ROB["steps_header"] + ":\n" + "\n".join("  " + x for x in s["steps"])]
+        if k in BLINDING: p.append(f"値: {BLINDING_RULE}。この項目は、上の定義と論点で記載を確かめ、値は、この規則で決める。")
+        else: p += [f"該当する記載が論文にない場合: {s['absent_evidence']}", "スコアと判定基準:\n" + "\n".join(f"  {a}: {b}" for a, b in s["scoring"].items())]
+        out.append("\n".join(p))
+    return "\n\n".join(out)
+
 
 PROMPT = """CQ: {cq_title}
 対象(P): {population}
 介入(I): {intervention}
-アウトカム: {outcome}
+評価対象アウトカム: {outcome}
 
 評価の基準(Minds 4-5):
-- 各項目は 0=低リスク(適切に行われている) / -1=中・疑い(不明・不十分) / -2=高リスク(行われていない)。
+- 各項目は 0=低リスク / -1=中・疑い / -2=高リスク。値は、下の「項目ごとの判定基準」で決める。
 - 盲検化の2項目(参加者・医療提供者、アウトカム評価者)は、二重盲検=0、単盲検=-1、非盲検(オープンラベル)=-1、記載がない=-1 とし、-2 は使わない(統括委員長の決定)。
-- 非直接性 対象/介入/対照/アウトカム = 本CQのPICOとのずれ(0=一致、-1=やや異なる、-2=大きく異なる)。対象では、化学療法の種類(白金製剤/タキサン系 等)とがん種が本CQの対象と一致するかを評価する。
+- 非直接性の対象では、化学療法の種類(白金製剤/タキサン系 等)とがん種が本CQの対象と一致するかを評価する。
 - 非RCTの場合、ランダム化・コンシールメントは null とし、デザインを書く。
 
 判定の手順(各項目で同じ):
 1. 段落から、その項目に該当する記載を探し、段落IDを evidence に入れ、原文を quote に短く写す。引用できない記載を根拠にしない。
-2. 記載があり適切なら 0。記載があり不適切なら -2(盲検化の2項目は -1)。記載がなければ -1 とし、quote に「記載なし」と書く。推測で 0 にしない。
-3. 項目ごとに確認する記載: ランダム化=乱数の生成方法。コンシールメント=中央割付・封筒・ウェブ等の割付の隠蔽方法。盲検化=誰が盲検化されたか。ITT=解析集団の定義。
-   アウトカム不完全報告=群ごとの脱落・欠測の数と割合、その扱い。選択的アウトカム報告=試験登録番号・プロトコールと報告アウトカムの対応。早期試験中止=予定症例数と中止の有無・理由。その他=資金源・COI・単施設・ベースラインの不均衡。
-4. 非直接性は、本CQのP(がん種・化学療法の種類)・I・C・Oと、本文の記載を1つずつ比べる。
+2. 値は、「項目ごとの判定基準」の「スコアと判定基準」と「該当する記載が論文にない場合」で決める。該当する記載がないときは、quote に「記載なし」と書く。
+3. 非直接性は、本CQのP(がん種・化学療法の種類)・I・C・Oと、本文の記載を1つずつ比べる。
 
 測定尺度・人数・効果(本文から写す。計算や推測で作らない):
 - study.instrument = このアウトカムを測った尺度の名称と、判定の基準(例: CTCAE の Grade 2 以上、FACT-NTX の得点)。
@@ -82,6 +115,9 @@ JSONを1つだけ返す:
 }}
 items の各値は {{"v": 0|-1|-2|null, "evidence": ["段落ID"], "quote": "原文の短い引用または「記載なし」"}}
 
+--- 項目ごとの判定基準 ---
+{criteria}
+
 --- 論文本文の段落 ---
 {paras}
 """
@@ -91,7 +127,7 @@ def draft(cq_title, population, intervention, outcome, paras, model_id=None):
     item_fields = ", ".join(f'"{k}": {{"v": null, "evidence": [], "quote": ""}}' for k in ITEM_KEYS)
     body = "\n".join(f"[{p['id']}] ({p['section']}, p.{p['page']}) {p['text']}" for p in paras)
     prompt = PROMPT.format(cq_title=cq_title, population=population or "がん薬物療法に伴う末梢神経障害のあるがん患者、またはそのリスクのあるがん患者", intervention=intervention, outcome=outcome,
-                           chemo_classes="/".join(CHEMO_CLASSES), item_fields=item_fields, paras=body)
+                           chemo_classes="/".join(CHEMO_CLASSES), item_fields=item_fields, criteria=criteria_text(), paras=body)
     return normalize(_json(converse(SYSTEM, prompt, 4000, model_id)), paras)
 
 

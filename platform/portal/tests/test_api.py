@@ -26,8 +26,12 @@ def ev(method, path, body=None, email="chair@example.org", groups=("統括委員
             "rawPath": path, "body": json.dumps(body, ensure_ascii=False) if body is not None else None}
 
 
+_ONE = __import__("threading").RLock()   # 本番では、ポータルの関数は、呼び出しごとに別の実行環境で動く。テストは 1つのプロセスで動かすため、スクリプトが並行して呼んでも、1回ずつ処理する(データベースへの接続(boto3 の resource)は、スレッドの間で共有できない)
+
+
 def call(method, path, body=None, who=CHAIR):
-    r = H.handler(ev(method, path, body, **who)); return r["statusCode"], json.loads(r["body"])
+    with _ONE: r = H.handler(ev(method, path, body, **who))
+    return r["statusCode"], json.loads(r["body"])
 
 
 def make_pdf():
@@ -340,6 +344,55 @@ def test_draft_normalize_keeps_only_existing_paragraph_ids():
     assert out["items"]["randomization"]["evidence"] == ["1-p001"] and out["items"]["blinding_assessors"]["v"] == -1 and out["items"]["itt"]["v"] is None
     assert out["numbers"] == {"evidence": ["1-p002"], "quote": "20 of 60 versus 35 of 60"} and out["counts"]["int_num"] == 20
     assert "症状の有無" in D.PROMPT and "計算や推測で作らない" in D.PROMPT
+
+
+def test_sr5_draft_uses_llm_rob_instructions_with_chair_rules(monkeypatch):
+    """統括委員長の指示(2026-12-03):「学生のROBシステムプロンプトは取り込んでみてください」。SR-5 の AI下書きの指示文に、LLM_ROB のシステムプロンプト(バイアスリスク用、非直接性用)と、13項目の判定基準を、原文のまま入れる。
+    盲検化の 2項目の値は、統括委員長の規則(-2 は使わない)のままにする。判定例、プログラム、評価用のデータ、学生の個人の情報は、取り込まない。"""
+    import draft45 as D, json as J
+    R = J.load(open(os.path.join(HERE, "..", "api", "rob_criteria.json"), encoding="utf-8")); C = D.criteria_text(); body = lambda t, mark: t[t.index(mark):].strip()
+    assert set(R["items"]) == set(D.ITEM_KEYS) - {"bias_summary", "ind_summary"} and all(set(v) == {"d", "ja", "outcome_dependent", "definition", "steps", "absent_evidence", "scoring"} for v in R["items"].values())   # 判定例(few-shot)は、取り込んでいない
+    assert body(R["system_bias"], "【判定の基準】") in D.SYSTEM and "質評価用のチェックリストや尺度（Jadad スコア等）は用いない" in D.SYSTEM and "実施方法に問題があっても、CQのPICOと一致していれば非直接性は 0 です。" in D.SYSTEM
+    assert "指定された1つ" not in D.SYSTEM and "指定された1項目のみ" not in D.SYSTEM and "人間の評価者2名が行います" in D.SYSTEM      # 1回に全項目を判定するため、1項目だけを判定する旨の文は使わない
+    for k, x in R["items"].items():
+        assert x["definition"] in C and all(q in C for q in x["steps"]) and x["ja"] in C, k
+        if k in D.BLINDING: assert x["absent_evidence"] not in C and not any(v in C for v in x["scoring"].values()), k      # 盲検化の値の基準は、統括委員長の規則に置き換える
+        else: assert x["absent_evidence"] in C and all(f"{a}: {b}" in C for a, b in x["scoring"].items()), k
+    assert C.count(D.BLINDING_RULE) == 2 and "-2 は使わない" in D.BLINDING_RULE and "二重盲検=0、単盲検=-1、非盲検(オープンラベル)=-1、記載がない=-1" in D.BLINDING_RULE and "握力" not in C and "scenario" not in J.dumps(R)
+    sent = {}
+    monkeypatch.setattr(D, "converse", lambda system, prompt, max_tokens, model_id=None: sent.update(system=system, prompt=prompt) or '{"items": {"blinding_participants": {"v": -2, "evidence": ["1-a001"], "quote": "open-label"}}}')
+    out = D.draft("牛車腎気丸", "", "牛車腎気丸", "CIPN", [{"id": "1-a001", "section": "abstract", "page": 0, "text": "An open-label randomized trial."}]); pr = sent["prompt"]
+    assert sent["system"] == D.SYSTEM and C in pr and "評価対象アウトカム: CIPN" in pr and "[1-a001] (abstract, p.0) An open-label randomized trial." in pr and pr.index("項目ごとの判定基準 ---") < pr.index("論文本文の段落 ---")
+    assert out["items"]["blinding_participants"]["v"] == -1 and "記載があり不適切なら -2" not in pr and "症状の有無" in pr and len(pr) < 16000      # AI が -2 を返しても、盲検化は -1 にする。指示文の長さ(本文を除く)
+    src = "".join(open(os.path.join(HERE, "..", "api", f), encoding="utf-8").read() for f in ("rob_criteria.json", "draft45.py")); assert not any(w in src for w in ("学籍", "卒業論文", "take-bikes", "@"))
+
+
+def test_sr5_drafts_are_redone_when_the_criteria_change(env, monkeypatch):
+    """判定基準の版が変わったとき(LLM_ROB の指示文の取り込み)は、以前の版で作った SR-5 の AI下書きを、書類の用意(setup_portal.sh)が作り直す。
+    確定した記録がある文献・アウトカムは、作り直さない。作り直しを試みて作れないときは、以前の下書きを残す。"""
+    import draft45
+    o1, o2 = call("GET", "/cq/P1")[1]["outcomes"]; AB = "METHODS: Randomized trial of 120 patients. RESULTS: Neuropathy occurred in 12/60 and 21/58."; its = lambda v: {k: {"v": v, "evidence": [], "quote": ""} for k in H.ITEM_KEYS}
+    for pm in ("41000001", "41000002"):
+        H.put("CAND", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": "T" + pm, "authors": "Kono T", "journal": "J", "year": "2024", "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}}); H.put("ABS", f"P1#{pm}", {"abstract": AB})
+        for o in (o1, o2): H.put("F45", H.f45_key("P1", pm, o, "AI"), {"cq": "P1", "pmid": pm, "outcome": o, "reviewer": "AI", "status": "下書き", "items": its(0), "basis": "抄録", "mark": "以前"})   # 版の記録がない下書き(以前の版)
+    H.put("F45", H.f45_key("P1", "41000001", o2, "確定"), {"cq": "P1", "pmid": "41000001", "outcome": o2, "reviewer": "確定", "status": "確定", "items": its(0)})
+    calls = []
+    def fake(cq_title, population, intervention, outcome, paras, model_id=None):
+        calls.append((paras[0]["id"][:8], outcome))
+        if paras[0]["id"].startswith("41000002") and outcome == o2: raise ValueError("応答が JSON でない")
+        return {"items": its(-1), "design": "RCT", "counts": {}, "effect": {}, "numbers": {}, "study": {}}
+    monkeypatch.setattr(draft45, "draft", fake)
+    monkeypatch.setattr(draft45, "draft_sr8", lambda c_, o_, rows, papers, cert, model_id=None: draft45.normalize_sr8({"rob": -1, "certainty": "C"}, cert))
+    monkeypatch.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None: {"rec_draft": "案", "considerations": {}, "narrative": "", "changes_from_2023": ""})
+    assert call("GET", "/admin/sr-status")[1]["P1"]["prep_left"] == 2
+    for _ in range(12):
+        c, r = call("POST", "/admin/prepare", {"cq": "P1"}); assert c == 200
+        if r["status"] != "途中": break
+    a = lambda pm, o: H.get("F45", H.f45_key("P1", pm, o, "AI")); assert r["status"] == "完了"
+    assert a("41000001", o1)["criteria"] == draft45.CRITERIA == "LLM_ROB minds2017" and "mark" not in a("41000001", o1) and a("41000001", o1)["items"]["itt"]["v"] == -1 and a("41000002", o1)["criteria"] == draft45.CRITERIA   # 作り直した
+    assert a("41000001", o2)["mark"] == "以前" and ("41000001", o2) not in calls                                                    # 確定した記録があるアウトカムは、作り直さない
+    bad = a("41000002", o2); assert (bad["status"], bad["mark"], bad["redo_tries"]) == ("下書き", "以前", H.PREP_TRIES) and "JSON" in bad["redo_error"] and bad["items"]["itt"]["v"] == 0   # 作り直せないときは、以前の下書きを残す
+    n = len(calls); assert call("POST", "/admin/prepare", {"cq": "P1"})[1]["status"] == "完了" and len(calls) == n and calls.count(("41000002", o2)) == H.PREP_TRIES   # 済んだ後は、AI を呼ばない
 
 
 def test_docs_are_listed_by_role(env):

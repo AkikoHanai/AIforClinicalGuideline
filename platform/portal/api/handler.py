@@ -1617,7 +1617,8 @@ def member_papers(papers):
 def draft_record(cqid, pmid, outcome, out, paras, model, from_abs):
     """SR-5 の AI下書きの記録。basis: 下書きの根拠(抄録から作ったときだけ「抄録」。PDF の本文から作ったときは付けない)。"""
     rec = {"cq": cqid, "pmid": pmid, "outcome": outcome, "reviewer": "AI", "status": "下書き", "items": out["items"], "study": out.get("study") or {}, "design": out.get("design"),
-           "counts": out.get("counts") or {}, "effect": out.get("effect") or {}, "numbers": out.get("numbers") or {}, "model": model, "paragraphs_used": [x["id"] for x in paras], "at": now()}
+           "counts": out.get("counts") or {}, "effect": out.get("effect") or {}, "numbers": out.get("numbers") or {}, "model": model, "paragraphs_used": [x["id"] for x in paras], "at": now(),
+           "criteria": __import__("draft45").CRITERIA}   # criteria: 判定基準の版(LLM_ROB の指示文を取り込んだ版など)
     if from_abs: rec["basis"] = "抄録"
     return rec
 
@@ -1657,10 +1658,11 @@ def prep_state(cqid, c=None):
     """先に用意する文献ごとの、残りの作業。戻り値: (対象の文献, 残り [(文献, 論文の記録, 下書きがないアウトカム)], 下書きを作れなかった文献の数, 抄録がない文献の数, 全てのアウトカムの下書きがある文献の数)"""
     c = c or get("CQ", cqid) or {}; outs = c.get("outcomes") or []; targets = prep_targets(cqid)
     papers = {p["pmid"]: p for p in query("PAPER", f"{cqid}#")}; absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}
-    ai = {}
+    ai = {}; fin = set(); crit = __import__("draft45").CRITERIA
     for r in query("F45", f"{cqid}#"):
         base, reviewer = r["sk"].rsplit("#", 1)
         if reviewer == "AI": _, pm, o = base.split("#", 2); ai[(pm, o)] = r
+        elif reviewer == "確定": _, pm, o = base.split("#", 2); fin.add((pm, o))
     todo = []; failed = 0; noabs = 0; ready = 0
     for cd in targets:
         p = papers.get(cd["pmid"]); has_text = bool(p and p.get("text_key"))
@@ -1671,7 +1673,9 @@ def prep_state(cqid, c=None):
         need = []; gave_up = False
         for o in outs:
             a = ai.get((cd["pmid"], o))
-            if a and a.get("status") in ("下書き", "作成中"): continue
+            if a and a.get("status") == "作成中": continue
+            # 判定基準の版が変わったときは、以前の版で作った下書きを作り直す。確定した記録がある文献・アウトカムは、作り直さない。作り直しを PREP_TRIES 回試みて作れないときは、以前の下書きを残す
+            if a and a.get("status") == "下書き" and (a.get("criteria") == crit or (cd["pmid"], o) in fin or int(a.get("redo_tries") or 0) >= PREP_TRIES): continue
             if a and a.get("status") == "失敗" and int(a.get("prep_tries") or 0) >= PREP_TRIES: gave_up = True; continue
             need.append(o)
         if need or not p or not has_text: todo.append((cd, p, need))
@@ -1748,7 +1752,8 @@ def prepare_round(cqid, user):
                 errs.append(err)
                 if not transient(err):   # 混雑以外の理由(応答が規定の形でない など)。回数を記録し、上限を超えたら、この文献の下書きは作らない
                     old = get("F45", key) or {}
-                    put("F45", key, {"cq": cqid, "pmid": pmid, "outcome": o, "reviewer": "AI", "status": "失敗", "error": f"{type(err).__name__}: {err}"[:500], "prep_tries": int(old.get("prep_tries") or 0) + 1, "at": now()})
+                    if old.get("status") == "下書き": put("F45", key, {**{k_: v_ for k_, v_ in old.items() if k_ not in ("pk", "sk", "updated_at")}, "redo_tries": int(old.get("redo_tries") or 0) + 1, "redo_error": f"{type(err).__name__}: {err}"[:500]})   # 以前の版の下書きの作り直しに失敗: 以前の下書きを残す
+                    else: put("F45", key, {"cq": cqid, "pmid": pmid, "outcome": o, "reviewer": "AI", "status": "失敗", "error": f"{type(err).__name__}: {err}"[:500], "prep_tries": int(old.get("prep_tries") or 0) + 1, "at": now()})
         else:
             chain = chain_todo(cqid, c)
             if chain and chain[0][0] == "sr8":
