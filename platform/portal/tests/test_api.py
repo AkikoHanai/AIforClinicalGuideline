@@ -748,7 +748,18 @@ def test_docs_missing_list_and_setup_verify(env):
     H.put("GL2023S", "K", {"key": "K", "title": "新規", "paragraphs": [], "docx_key": "soron2023/K/a.docx"})                       # 2023年版にない総論は、本文がなくてよい
     for c in call("GET", "/cq")[1]: H.put("GL2023", c["id"], {"cq": c["id"], "rec": "推奨文", "paragraphs": []})
     call("PUT", "/cq/P1", {"outcomes": ["CIPN"]}); [call("PUT", f"/cq/{c['id']}", {"outcomes": ["CIPN"]}) for c in call("GET", "/cq")[1]]
+    res = SP.verify(Tok()); bad = [m for o, m in res if not o]
+    assert len(bad) == 2 and bad[0].startswith("採用候補の書類の用意: 残り 15件") and bad[1].startswith("SR-8 と推奨文案の AI下書き") and all(o is None for o, m in res if m in bad)   # 書類の用意(推奨文案の下書き)がまだ: 未完了
+    # 設定のスクリプトは、書類の用意まで行う。新しい研究がない項目も、2023年版の記述から、推奨文案の下書きを作る(統括委員長の指示 2026-12-03: 自動で最後まで提案を)
+    import draft45; RS = importlib.import_module("run_search"); kinds = []
+    from _pytest.monkeypatch import MonkeyPatch
+    mp = MonkeyPatch()
+    mp.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None: kinds.append(cq["kind"]) or {"rec_draft": "2023年版の記述を踏襲する", "considerations": {}, "narrative": "", "changes_from_2023": "新しい研究なし"})
+    try: assert RS.prepare_in_portal(Tok(), sleep=lambda s_: None) == []
+    finally: mp.undo()
+    assert sorted(kinds) == ["FRQ"] * 5 + ["SR"] * 10 and H.get("ETD", "F1")["ai_draft"]["based_on"] == {"sr8": 0, "sr8_drafts": 0, "f45_final": 0, "f45_drafts": 0, "gl2023": True}
     res = SP.verify(Tok()); assert all(o for o, _ in res), [m for o, m in res if not o]
+    assert any(m.startswith("SR-8 と推奨文案の AI下書き: SR-8 0/15項目、推奨文案 15/15項目") for _, m in res)
 
 
 def test_scope_is_shared_with_all_members(env):
@@ -1737,7 +1748,7 @@ def test_soron_2023_text_keeps_headings_tables_and_paragraph_ids(env, tmp_path, 
 
 
 def test_sr8_screen_gets_every_sr5_item_of_each_study(env):
-    """SR-8 の画面の「各研究の評価(確定した SR-5)」の表: 研究ごとに、SR-5 の全項目(バイアスリスク 10、非直接性 5)、研究デザイン、人数、効果指標を返す。
+    """SR-8 の画面の「各研究の評価(SR-5)」の表(確定した記録。確定の前は AI下書き。状態の列で区別する): 研究ごとに、SR-5 の全項目(バイアスリスク 10、非直接性 5)、研究デザイン、人数、効果指標を返す。
     画面は、Minds の様式と同じ列の表で表示する(統括委員長の指摘 2026-12-02: SR-8 の画面が崩れている)。"""
     register_paper("11111111"); o = "CIPN Grade2以上の発生"
     call("PUT", "/papers/P1/11111111", {"chars": {"chemo_class": "白金製剤", "design": "RCT"}}, R1); call("PUT", "/papers/P1/11111111", {"chars": {"chemo_class": "白金製剤", "design": "RCT"}}, R2)
@@ -1745,9 +1756,9 @@ def test_sr8_screen_gets_every_sr5_item_of_each_study(env):
     assert call("PUT", f"/f45/P1/11111111/{o}/final", {"items": items, "counts": {"ctrl_num": 30, "ctrl_den": 60, "int_num": 20, "int_den": 60}, "effect": {"measure": "RR", "value": 0.67, "ci_low": 0.43, "ci_high": 1.03}}, LEAD)[0] == 200
     x = next(z for z in call("GET", "/sr8/P1", who=R1)[1]["outcomes"] if z["outcome"] == o); row = x["by_chemo_class"]["白金製剤"][0]
     assert list(row["items"]) == H.ITEM_KEYS and row["items"]["blinding_participants"] == -1 and row["items"]["randomization"] == 0 and row["design"] == "RCT"
-    assert row["counts"]["ctrl_den"] == 60 and row["effect"]["ci_high"] == 1.03 and row["bias_summary"] == -1
+    assert row["counts"]["ctrl_den"] == 60 and row["effect"]["ci_high"] == 1.03 and row["bias_summary"] == -1 and row["state"] == "確定" and (x["n_studies"], x["n_drafts"]) == (1, 0)
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); css = open(os.path.join(HERE, "..", "web", "style.css"), encoding="utf-8").read()
-    for h in ("各研究の評価(確定した SR-5)", "エビデンス総体(SR-8)", '<th colspan="3">対照群</th><th colspan="3">介入群</th><th colspan="3">効果指標</th>', "研究デザイン／研究数", "エビデンスの確実性"): assert h in js
+    for h in ("各研究の評価(SR-5)", '<th rowspan="2">状態</th>', "エビデンス総体(SR-8)", '<th colspan="3">対照群</th><th colspan="3">介入群</th><th colspan="3">効果指標</th>', "研究デザイン／研究数", "エビデンスの確実性"): assert h in js
     assert "writing-mode" not in re.sub(r"/\*.*?\*/", "", css, flags=re.S) and "table.sheet { table-layout:fixed;" in css                   # 縦書きは、字体によって崩れるため、使わない。列の幅を決めて、画面に収める
 
 
@@ -1829,25 +1840,45 @@ def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, c
     assert [x["text"] for x in H.abstract_paragraphs("1", "We studied 10 patients. Pain fell by 2 points. No harm was seen.")] == ["We studied 10 patients.", "Pain fell by 2 points.", "No harm was seen."] and H.abstract_paragraphs("1", " ") == []
     calls = []
     def fake(cq_title, population, intervention, outcome, paras, model_id=None):
-        calls.append((outcome, paras[0]["id"]))
+        calls.append((outcome, paras[0]["id"])); assert draft45._CFG.get("read_timeout") == H.PREP_READ_TIMEOUT == 135   # 書類の用意の間は、AI の応答を待つ時間を短くする(再試行を含めて、関数の上限 300秒より短い)
         if paras[0]["id"].startswith("41000002") and outcome == "QOL": raise ValueError("応答が JSON でない")
         return {"items": {k: {"v": 0, "evidence": [paras[1]["id"]], "quote": "Randomized"} for k in H.ITEM_KEYS}, "design": "RCT", "counts": {"ctrl_num": 21, "ctrl_den": 58, "int_num": 12, "int_den": 60}, "effect": {"measure": "RR", "value": 0.55}, "numbers": {},
                 "study": {"cancer": "大腸癌", "chemo_class": "白金製剤", "chemo_drugs": "FOLFOX", "n_total": 120, "n_int": 60, "intervention_detail": "牛車腎気丸 7.5g/日", "comparator_detail": "プラセボ", "followup": "8週"}}
     monkeypatch.setattr(draft45, "draft", fake)
+    # SR-8 と推奨文案は、SR-5 の確定を待たずに、AI下書きから作る(統括委員長の指示 2026-12-03:「SR5関係なく自動で最後まで提案を」)
+    def fake8(c_, o_, rows, papers, cert, model_id=None):
+        calls.append(("SR-8 " + o_, ",".join(f"{r['pmid']}:{r['state']}" for r in rows)))
+        chars = {p["pmid"]: p.get("chars") or {} for p in papers}; assert all(chars[r["pmid"]].get("design") == "RCT" and chars[r["pmid"]].get("chemo_class") == "白金製剤" for r in rows)   # 研究特性は、AI下書きの内容を渡す
+        return draft45.normalize_sr8({"rob": 0, "inconsistency": 0, "imprecision": -1, "indirectness": 0, "publication_bias": 0, "upgrade": 0, "certainty": "B", "effect_summary": "発生が少ない", "reasons": {"imprecision": "症例数が少ない [F45-41000001]"}}, cert)
+    def fake_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None):
+        calls.append(("推奨文案", ",".join(f"{r['outcome']}:{r['state']}" for r in sr8_rows) + f" / SR-5 {len(finals)}"))
+        return {"rec_draft": "白金製剤を受ける大腸癌患者に対する予防として、提案する(委員の確認前の評価に基づく)", "considerations": {k: {"text": "x", "evidence": []} for k in ("benefit_harm", "certainty", "values", "cost")}, "narrative": "解説", "changes_from_2023": "新しい研究 2件"}
+    monkeypatch.setattr(draft45, "draft_sr8", fake8); monkeypatch.setattr(draft45, "draft_etd", fake_etd)
     st = call("GET", "/admin/sr-status")[1]["P1"]; assert (st["prep_targets"], st["prep_left"], st["prep_ready"]) == (3, 3, 0)                 # 採用候補 4件のうち、委員が除外した 1件を除く
     assert call("POST", "/admin/prepare", {"cq": "P1"}, R1)[0] == 403 and call("POST", "/admin/prepare", {"cq": "XX"})[0] == 404
-    for _ in range(6):
-        c, r = call("POST", "/admin/prepare", {"cq": "P1"}); assert c == 200
+    phases = []
+    for _ in range(12):
+        c, r = call("POST", "/admin/prepare", {"cq": "P1"}); assert c == 200; phases.append(r.get("phase"))
         if r["status"] != "途中": break
     assert r["status"] == "完了" and (r["targets"], r["failed"], r["no_abstract"], r["left"]) == (3, 1, 1, 0)                                   # 1件は、1つのアウトカムの下書きを 2回試みて作れず、1件は、抄録がない
+    assert [x for i, x in enumerate(phases) if x and (i == 0 or phases[i - 1] != x)] == ["SR-5", "SR-8"] and (r["sr8_drafts"], r["etd_draft"]) == (2, "下書き")   # SR-5 → SR-8 → 推奨文案の順(最後の回は、状態が「完了」)
+    assert ("SR-8 CIPN Grade2以上の発生", "41000001:AI下書き,41000002:AI下書き") in calls and ("SR-8 QOL", "41000001:AI下書き") in calls           # SR-8 の根拠は、SR-5 の AI下書き(下書きを作れなかった文献は入らない)
+    assert calls[-1] == ("推奨文案", "CIPN Grade2以上の発生:AI下書き,QOL:AI下書き / SR-5 3")                                                    # 推奨文案の根拠は、SR-8 の AI下書き
+    a8 = H.get("SR8AI", "P1#QOL"); assert (a8["status"], a8["certainty"], a8["finals"], a8["drafts"], a8["based_on"]) == ("下書き", "B(中)", 0, 1, ["41000001"])
+    ad = H.get("ETD", "P1")["ai_draft"]; assert ad["status"] == "下書き" and ad["based_on"] == {"sr8": 2, "sr8_drafts": 2, "f45_final": 0, "f45_drafts": 3, "gl2023": False} and "委員の確認前" in ad["rec_draft"]
     assert sum(1 for o, i in calls if o == "QOL" and i.startswith("41000002")) == H.PREP_TRIES                                                # 作れない下書きを、繰り返し試み続けない
     st = call("GET", "/admin/sr-status")[1]["P1"]; assert (st["prep_targets"], st["prep_left"], st["prep_ready"], st["prep_failed"], st["prep_no_abstract"], st["prep_status"]) == (3, 0, 1, 1, 1, "完了")
     pp = {p["pmid"]: p for p in H.query("PAPER", "P1#")}; assert set(pp) == {"41000001", "41000002", "41000003"} and all(p["prepared"] is True and p["s3_key"] == "" for p in pp.values())
     assert pp["41000001"]["text_source"] == "抄録(PubMed)" and "text_key" not in pp["41000003"]
     a = H.get("F45", H.f45_key("P1", "41000001", "QOL", "AI")); assert a["status"] == "下書き" and a["basis"] == "抄録" and a["paragraphs_used"] == ["41000001-a001", "41000001-a002", "41000001-a003", "41000001-a004"] and a["design"] == "RCT"
     bad = H.get("F45", H.f45_key("P1", "41000002", "QOL", "AI")); assert bad["status"] == "失敗" and bad["prep_tries"] == 2 and H.get("F45", H.f45_key("P1", "41000002", "CIPN Grade2以上の発生", "AI"))["status"] == "下書き"
-    assert any(x["action"] == "AI 採用候補の書類の用意" and "対象 3件" in x["detail"] for x in H.query("AUDIT"))
-    n = len(calls); assert call("POST", "/admin/prepare", {"cq": "P1"})[1]["status"] == "完了" and len(calls) == n                              # 用意が済んだ後は、AI を呼ばない
+    assert any(x["action"] == "書類の用意(AI下書き)" and "文献 3件" in x["detail"] and "SR-8 の下書き 2/2 アウトカム" in x["detail"] and "推奨文案の下書き: 下書き" in x["detail"] for x in H.query("AUDIT"))
+    assert "read_timeout" not in draft45._CFG                                                                                                 # 用意の後は、待ち時間の設定を戻す
+    n = len(calls); assert call("POST", "/admin/prepare", {"cq": "P1"})[1]["status"] == "完了" and len(calls) == n                              # 用意が済んだ後は、AI を呼ばない(根拠の記録が変わっていない)
+    st = call("GET", "/admin/sr-status")[1]["P1"]; assert (st["sr8_drafts"], st["outcomes"], st["etd_draft"], st["prep_left"]) == (2, 2, "下書き", 0)
+    x8 = next(z for z in call("GET", "/sr8/P1", who=R1)[1]["outcomes"] if z["outcome"] == "QOL"); row8 = x8["by_chemo_class"]["白金製剤"][0]     # SR-8 の画面: 根拠の研究(AI下書き)と、SR-8 の AI下書き
+    assert (x8["n_studies"], x8["n_drafts"], row8["state"], row8["design"], x8["ai"]["drafts"], x8["sums"]["int_den"]) == (0, 1, "AI下書き", "RCT", 1, 60)
+    assert call("POST", "/sr8/P1/QOL/draft", {}, R1)[0] == 202 and call("POST", "/etd/P1/draft", {}, LEAD)[0] == 202                           # 画面からの依頼も、確定の前に作れる
     # 「論文」の表: 先に用意した文献が、AI下書きの研究特性と、スクリーニングの記録を付けて出る。SR-5 の対象の件数には数えない
     rows = {p["pmid"]: p for p in call("GET", "/papers/P1", who=R1)[1]}; r1 = rows["41000001"]
     assert set(rows) == {"41000001", "41000002", "41000003"} and r1["prepared"] is True and r1["screen"] == {"ai": "採用候補", "s1": "", "s2": ""} and r1["has_pdf"] is False
@@ -1859,6 +1890,9 @@ def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, c
     # 出力(Minds書類): 確定の前の文献の AI下書きを、状態の列を付けて載せる
     import openpyxl
     r = call("GET", "/export/P1", who=R1)[1]; wb = openpyxl.load_workbook(io.BytesIO(boto3.client("s3").get_object(Bucket=H.BUCKET, Key=r["key"])["Body"].read()))
+    s8 = [row for row in wb["SR-8"].iter_rows(values_only=True)]; h8 = list(s8[0]); q8 = next(r_ for r_ in s8[1:] if r_[0] == "QOL")
+    assert q8[h8.index("エビデンスの強さ")] == "B(中)" and q8[h8.index("記入者")] == "AI下書き(委員の承認前。SR-5 の AI下書き 1件を含む)" and q8[h8.index("研究デザイン／研究数")] == "SR-5 確定 0件、AI下書き 1件"
+    ee = {row[0]: row for row in wb["EtD・推奨"].iter_rows(values_only=True)}; assert ee["項目"][3] == "AI下書き(委員会の確認前)" and "提案する" in ee["推奨文"][3] and ee["推奨文"][2] in ("", None) and "SR-8 2件(うち AI下書き 2件)" in ee["状態"][3]
     sr5 = [row for row in wb["SR-5"].iter_rows(values_only=True)]; assert sr5[0][-1] == "状態" and {(x[1], x[-1]) for x in sr5[1:]} == {("41000001", "AI下書き(委員の確定前。抄録から)"), ("41000002", "AI下書き(委員の確定前。抄録から)")}
     ch = {row[0]: row for row in wb["研究特性"].iter_rows(values_only=True)}; assert ch["PMID"][-1] == "研究特性の状態" and ch["41000001"][2] == "RCT" and ch["41000001"][6] == 120 and ch["41000001"][-1] == "AI下書き(委員の確定前。抄録から)" and ch["41000003"][-1] in ("", None)
     # 委員が登録すると、登録した論文になる。PDF の本文を抽出したら、抄録から作った下書きを、本文から作り直す
@@ -1871,9 +1905,20 @@ def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, c
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); RS = importlib.import_module("run_search"); SP = importlib.import_module("setup_portal")
     class Tok:
         def call(self, m, p_, b=None): return call(m, p_, b)[1]
-    cand("41000007", "採用候補"); assert RS.prepare_in_portal(Tok(), sleep=lambda s: None) == []
-    out = capsys.readouterr().out; assert "採用候補の書類の用意: 1項目、1件の文献" in out and "書類の用意 牛車腎気丸: 残り 0件" in out
+    n = len(calls); cand("41000007", "採用候補"); assert RS.prepare_in_portal(Tok(), sleep=lambda s: None) == []
+    out = capsys.readouterr().out; assert "書類の用意(SR-5・SR-8・推奨文案の AI下書き): 1項目、残り 1件" in out and "書類の用意 牛車腎気丸: SR-5 の下書き。残り" in out and "書類の用意 牛車腎気丸: SR-8 の下書き。残り" in out
+    assert [k for k, _ in calls[n:]] == ["CIPN Grade2以上の発生", "QOL", "SR-8 CIPN Grade2以上の発生", "SR-8 QOL", "推奨文案"] and "41000007:AI下書き" in calls[n + 2][1]   # 根拠の文献が増えたら、SR-8 と推奨文案を作り直す
     assert RS.prepare_in_portal(Tok(), sleep=lambda s: None) == [] and "残りはありません" in capsys.readouterr().out
-    line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("採用候補の書類の用意")); assert line[0] is True and "対象 4件" in line[1] and "残り 0件" in line[1]
+    res = SP.verify(Tok()); line = next((o, m) for o, m in res if m.startswith("採用候補の書類の用意")); assert line[0] is True and "対象 4件" in line[1] and "残り 0件" in line[1]
+    line = next((o, m) for o, m in res if m.startswith("SR-8 と推奨文案の AI下書き")); assert line[0] is True and "SR-8 1/15項目、推奨文案 1/15項目" in line[1] and "推奨文案の下書きがない項目" in line[1]
+    e = H.get("ETD", "P1"); e["status"] = "確定"; H.put("ETD", "P1", e); cand("41000008", "採用候補"); n = len(calls)                              # 統括委員会が確定した推奨は、作り直さない
+    for _ in range(8):
+        if call("POST", "/admin/prepare", {"cq": "P1"})[1]["status"] != "途中": break
+    assert "推奨文案" not in [k for k, _ in calls[n:]] and "SR-8 QOL" in [k for k, _ in calls[n:]]
+    # 推奨文案の AI への指示: FRQ は推奨を作らない。AI下書きの記録には、その旨を付ける
+    seen = {}; monkeypatch.undo(); monkeypatch.setattr(draft45, "converse", lambda system, prompt, max_tokens, model_id=None, **k: seen.update(p=prompt, s=system) or '{"rec_draft": "要約と課題", "considerations": {}, "narrative": "", "changes_from_2023": ""}')
+    out = draft45.draft_etd({"title": "鍼灸による予防", "kind": "FRQ", "pico": {"P": "p", "I": "i", "C": "c", "O": "CIPN"}}, [{"outcome": "CIPN", "state": "AI下書き", "rob": 0}], [{"pmid": "1", "outcome": "CIPN", "state": "AI下書き", "items": {"bias_summary": {"v": 0}, "ind_summary": {"v": 0}}}], [], None)
+    assert out["rec_draft"] == "要約と課題" and "FRQ(Future Research Question)である。推奨は作らない" in seen["p"] and "[SR8-CIPN](AI下書き)" in seen["p"] and "[F45-1-CIPN](AI下書き)" in seen["p"] and "委員の確認前" in seen["s"]
+    draft45.draft_etd({"title": "牛車腎気丸", "kind": "SR", "pico": {"P": "p", "I": "i", "C": "c", "O": "CIPN"}}, [], [], [], None); assert "FRQ(Future Research Question)" not in seen["p"] and "(記入なし)" in seen["p"] and "(確定なし)" in seen["p"]
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
     assert 'p.chars_mine || p.chars_ai || {}' in js and "AI ${sc.ai}(委員の判定前)" in js and "下の本文は、抄録(PubMed)です" in js

@@ -28,7 +28,7 @@ def v(x):
     return "" if x is None else x
 
 
-def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, screening=None, drafts=None):
+def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, screening=None, drafts=None, sr8_drafts=None):
     """cq: CQ item。papers: PAPER items。finals: SR-5の確定レコード。sr8_rows: SR8 items。etd: ETD item。gl2023: GL2023 item。audit: 作成経過"""
     wb = openpyxl.Workbook()
     ws = wb.active; ws.title = "CQ"
@@ -108,7 +108,10 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
         try: return round(100 * float(n) / float(d), 1) if n is not None and d else ""     # DynamoDB の数値は Decimal
         except (TypeError, ValueError, ZeroDivisionError): return ""
     for o in cq.get("outcomes") or []:
-        fs = [x for x in finals if x["outcome"] == o]; r = next((x for x in sr8_rows if x.get("outcome") == o), {})
+        fs = [x for x in finals if x["outcome"] == o]; r = next((x for x in sr8_rows if x.get("outcome") == o), None)
+        if r is None:   # 2名の承認の前: SR-8 の AI下書き(SR-5 の確定の前は、SR-5 の AI下書きから作ったもの)
+            a = next((x for x in sr8_drafts or [] if x.get("outcome") == o), None)
+            r = {**a, "by": "AI下書き(委員の承認前" + (f"。SR-5 の AI下書き {a.get('drafts')}件を含む" if a.get("drafts") else "") + ")", "design_n": f"SR-5 確定 {a.get('finals', 0)}件、AI下書き {a.get('drafts', 0)}件"} if a else {}
         dc = {}
         for f in fs: d_ = ((pmap.get(f["pmid"], {}).get("chars") or {}).get("design") or "デザイン不明"); dc[d_] = dc.get(d_, 0) + 1
         ws.append([o, r.get("design_n") or "、".join(f"{k} {n}件" for k, n in dc.items()), v(r.get("rob")), v(r.get("inconsistency")), v(r.get("imprecision")), v(r.get("indirectness")), v(r.get("publication_bias")), v(r.get("upgrade")),
@@ -135,20 +138,21 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
 
     ws = wb.create_sheet("EtD・推奨")
     e = etd or {}; g = gl2023 or {}
-    ws.append(["項目", "2023年版", "2028年版(案)"])
-    ws.append(["推奨文", g.get("rec", ""), e.get("rec_draft", "")])
-    ws.append(["推奨の強さ", g.get("strength", ""), e.get("strength", "")])
-    ws.append(["エビデンスの確実性", g.get("certainty", ""), e.get("certainty", "")])
-    ws.append(["適用範囲・変更点", "", e.get("scope_note", "")])
+    ad = e.get("ai_draft") or {}; ad = ad if ad.get("status") == "下書き" else {}; b_ = ad.get("based_on") or {}   # 推奨文案の AI下書き(委員会の確認前)。2028年版(案)の欄とは別の列に載せる
+    ws.append(["項目", "2023年版", "2028年版(案)", "AI下書き(委員会の確認前)"])
+    ws.append(["推奨文", g.get("rec", ""), e.get("rec_draft", ""), ad.get("rec_draft", "")])
+    ws.append(["推奨の強さ", g.get("strength", ""), e.get("strength", ""), ""])
+    ws.append(["エビデンスの確実性", g.get("certainty", ""), e.get("certainty", ""), ""])
+    ws.append(["適用範囲・変更点", "", e.get("scope_note", ""), ad.get("changes_from_2023", "")])
     for k, ja in (("benefit_harm", "益と害のバランス"), ("certainty", "エビデンスの確実性(考慮事項)"), ("values", "患者の価値観・希望"), ("cost", "コスト・資源")):
-        c = (e.get("considerations") or {}).get(k) or {}
-        ws.append([ja, "", (c.get("text") or "") + ("\n根拠: " + ", ".join(c.get("evidence") or []) if c.get("evidence") else "")])
+        c = (e.get("considerations") or {}).get(k) or {}; ca = (ad.get("considerations") or {}).get(k) or {}; txt = lambda x: (x.get("text") or "") + ("\n根拠: " + ", ".join(x.get("evidence") or []) if x.get("evidence") else "")
+        ws.append([ja, "", txt(c), txt(ca)])
     gv = g.get("votes") or {}; ev_ = e.get("vote") or {}
     ws.append(["投票", f"分母 {gv.get('denominator', '')} 分布 {gv.get('counts', '')} 投票除外 筆頭著者{gv.get('coi', '')} SR{gv.get('sr', '')}" if gv else "",
                f"第{ev_.get('round', '')}回 {ev_.get('date', '')} 分布 {ev_.get('counts', '')} 分母 {ev_.get('denominator', '')} 合意率 {ev_.get('agreement', '')}% 投票除外 筆頭著者{ev_.get('coi_excluded', '')} SR{ev_.get('sr_excluded', '')}" if ev_ else ""])
-    ws.append(["解説", "\n".join(p["text"] for p in g.get("paragraphs", [])), e.get("narrative", "")])
-    ws.append(["状態", "", e.get("status", "")])
-    style(ws, widths=[22, 60, 60])
+    ws.append(["解説", "\n".join(p["text"] for p in g.get("paragraphs", [])), e.get("narrative", ""), ad.get("narrative", "")])
+    ws.append(["状態", "", e.get("status", ""), (f"根拠: SR-8 {b_.get('sr8', 0)}件(うち AI下書き {b_.get('sr8_drafts', 0)}件)、SR-5 確定 {b_.get('f45_final', 0)}件・AI下書き {b_.get('f45_drafts', 0)}件" if ad else "")])
+    style(ws, widths=[22, 50, 50, 60])
 
     ws = wb.create_sheet("作成経過")
     ws.append(["日時", "操作者", "操作", "対象", "内容"])

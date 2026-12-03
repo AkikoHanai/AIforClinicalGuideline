@@ -265,21 +265,21 @@
       const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const c = S.cqs.find((x) => x.id === cqid); const d = await api("/sr8/" + cqid); const ed = own(c) || isLead();
       const K = S.meta.item_keys, JA = S.meta.item_ja, NB = K.indexOf("bias_summary") + 1;   // SR-5 の項目(バイアスリスク NB 項目、非直接性)
       const short = (ja) => ja.replace(/^(バイアスリスク|非直接性) /, "");   // 項目名(上の段の見出しと重なる語を省く)
-      const W1 = [9, 9.5, 6.5, ...K.map(() => 75 / K.length)];   // 各研究の表の列の幅(%)
+      const W1 = [8, 9, 6, 7, ...K.map(() => 70 / K.length)];   // 各研究の表の列の幅(%)
       const pct = (n, d) => { const a = parseFloat(n), b = parseFloat(d); return isFinite(a) && isFinite(b) && b > 0 ? (Math.round(1000 * a / b) / 10).toFixed(1) : ""; };
       const inp = (k, v, ph = "") => `<input data-k="${k}" value="${esc(v ?? "")}" ${ph ? `placeholder="${esc(ph)}"` : ""} ${ed ? "" : "readonly"}>`;
       m.innerHTML = `<h2>SR-8 エビデンス総体評価シート</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")}</div>
         <div class="row">${manual("エビデンス総体の評価(SR-8)")}</div>
         ${d.outcomes.map((o) => { const ai = o.ai && o.ai.status === "下書き" ? o.ai : null, r = ed ? (o.mine || ai || o.sr8 || {}) : (o.sr8 || {}); /* 担当の委員には、自分の承認(なければ AI下書き)。それ以外には、2名の承認が一致した内容 */ const SL = { rob: "バイアスリスク", inconsistency: "非一貫性", imprecision: "不精確性", indirectness: "非直接性", publication_bias: "その他", upgrade: "上昇要因", certainty: "確実性", eff_val: "統合値", eff_ci: "95%信頼区間", abs_val: "絶対効果" };
           const studies = Object.entries(o.by_chemo_class);
-          return `<div class="card" style="margin-bottom:12px" data-o="${esc(o.outcome)}"><h3>${esc(o.outcome)} <span class="small">確定した SR-5: ${o.n_studies} 研究。${okLine(o.approved_by, o.state, c)}</span></h3>
-          <p class="small">${o.mine ? "自分が承認した内容" : ai ? "AI下書き(確定した SR-5 から)。確かめ、違う欄を直して承認する" : o.ai?.status === "作成中" ? "AI下書きを作成中(再読み込みで表示)" : o.ai?.status === "失敗" ? "AI下書きに失敗: " + esc(o.ai.error || "") : "AI下書きなし"}${ed && !ai && o.n_studies && o.ai?.status !== "作成中" ? ' <button data-act="draft">AI下書きを作る</button>' : ""}</p>
+          return `<div class="card" style="margin-bottom:12px" data-o="${esc(o.outcome)}"><h3>${esc(o.outcome)} <span class="small">確定した SR-5: ${o.n_studies} 研究${o.n_drafts ? `、SR-5 の AI下書き(委員の確定前): ${o.n_drafts} 研究` : ""}。${okLine(o.approved_by, o.state, c)}</span></h3>
+          <p class="small">${o.mine ? "自分が承認した内容" : ai ? `AI下書き(${ai.drafts ? `SR-5 の AI下書き ${esc(ai.drafts)} 研究${ai.finals ? `と、確定した SR-5 ${esc(ai.finals)} 研究` : ""}から。委員の確定前` : "確定した SR-5 から"})。確かめ、違う欄を直して承認する` : o.ai?.status === "作成中" ? "AI下書きを作成中(再読み込みで表示)" : o.ai?.status === "失敗" ? "AI下書きに失敗: " + esc(o.ai.error || "") : "AI下書きなし"}${ed && !ai && (o.n_studies || o.n_drafts) && o.ai?.status !== "作成中" ? ' <button data-act="draft">AI下書きを作る</button>' : ""}</p>
           ${ai && !o.mine ? `<details><summary>AI下書きの理由</summary>${Object.entries(ai.reasons || {}).filter(([, v]) => v).map(([k, v]) => `<div class="small"><b>${esc(SL[k] || k)}</b> ${esc(v)}</div>`).join("")}</details>` : ""}
           ${o.state === "不一致" ? `<div class="note need">${diffs(o.mine, o.others, SL, c)}</div>` : ""}
-          <h4>各研究の評価(確定した SR-5)</h4>
-          <table class="sheet"><colgroup>${W1.map((w) => `<col style="width:${w}%">`).join("")}</colgroup><tr><th rowspan="2">化学療法の分類</th><th rowspan="2">研究(PMID)</th><th rowspan="2">研究デザイン</th><th colspan="${NB}">バイアスリスク</th><th colspan="${K.length - NB}">非直接性</th></tr>
+          <h4>各研究の評価(SR-5)</h4>
+          <table class="sheet"><colgroup>${W1.map((w) => `<col style="width:${w}%">`).join("")}</colgroup><tr><th rowspan="2">化学療法の分類</th><th rowspan="2">研究(PMID)</th><th rowspan="2">研究デザイン</th><th rowspan="2">状態</th><th colspan="${NB}">バイアスリスク</th><th colspan="${K.length - NB}">非直接性</th></tr>
             <tr>${JA.map((ja) => `<th>${esc(short(ja))}</th>`).join("")}</tr>
-            ${studies.map(([cls, rows]) => rows.map((x, i) => `<tr>${i ? "" : `<td rowspan="${rows.length}">${esc(cls)}</td>`}<td>${esc(x.pmid)}</td><td>${esc(x.design || "")}</td>${K.map((k) => `<td class="c">${esc((x.items || {})[k] ?? "")}</td>`).join("")}</tr>`).join("")).join("") || `<tr><td colspan="${K.length + 3}" class="muted">確定した SR-5 はありません</td></tr>`}</table>
+            ${studies.map(([cls, rows]) => rows.map((x, i) => `<tr>${i ? "" : `<td rowspan="${rows.length}">${esc(cls)}</td>`}<td><a href="#f45?cq=${esc(cqid)}&pmid=${esc(x.pmid)}">${esc(x.pmid)}</a></td><td>${esc(x.design || "")}</td><td>${esc(x.state || "")}</td>${K.map((k) => `<td class="c">${esc((x.items || {})[k] ?? "")}</td>`).join("")}</tr>`).join("")).join("") || `<tr><td colspan="${K.length + 4}" class="muted">SR-5 の記録はありません</td></tr>`}</table>
           ${studies.length ? `<table class="sheet" style="margin-top:6px"><colgroup>${[16, 9, 9, 8, 9, 9, 8, 9, 9, 14].map((w) => `<col style="width:${w}%">`).join("")}</colgroup><tr><th rowspan="2">研究(PMID)</th><th colspan="3">対照群</th><th colspan="3">介入群</th><th colspan="3">効果指標</th></tr>
             <tr><th>分母</th><th>分子</th><th>(%)</th><th>分母</th><th>分子</th><th>(%)</th><th>種類</th><th>値</th><th>95%信頼区間</th></tr>
             ${studies.map(([, rows]) => rows.map((x) => { const n = x.counts || {}, e = x.effect || {};
@@ -329,7 +329,8 @@
             <div class="row">${ed ? `<button id="etdSave" class="primary">保存</button> 状態 ${sel(["下書き", "協議中"].concat(e.status === "確定" ? ["確定"] : []), e.status, 'id="etdStatus"')} ${can("統括委員会") && e.status !== "確定" ? '<button id="etdFix" class="approve">確定する(統括委員会)</button>' : ""} <button id="etdDraft">AI下書きを作る</button>` : ""} <button id="exportBtn">Minds書類(xlsx)を出力</button></div>
             ${e.ai_draft ? `<div class="card" style="margin-top:10px"><h3>AI下書き <span class="small">${esc(e.ai_draft.status || "")} ${esc((e.ai_draft.at || "").slice(0, 16))} ${e.ai_draft.error ? esc(e.ai_draft.error) : ""}</span></h3>
               ${e.ai_draft.rec_draft ? `<p><b>推奨文案</b> ${esc(e.ai_draft.rec_draft)}</p>${cons.map(([k, ja]) => `<p><b>${esc(ja)}</b> ${esc(e.ai_draft.considerations?.[k]?.text || "")} <span class="small">${esc((e.ai_draft.considerations?.[k]?.evidence || []).join(", "))}</span></p>`).join("")}<p><b>解説文案</b><br>${esc(e.ai_draft.narrative || "").replace(/\n/g, "<br>")}</p><p class="small">2023年版からの変更点: ${esc(e.ai_draft.changes_from_2023 || "")}</p>
-              ${ed ? '<button id="etdCopy">入力欄に写す</button>' : ""}<p class="small">根拠の ID: SR8=SR-8、F45=SR-5、GL2023=2023年版の段落。推奨の強さと確実性は、下書きに含まない。</p>` : ""}</div>` : ""}</div></div>`;
+              ${ed ? '<button id="etdCopy">入力欄に写す</button>' : ""}<p class="small">根拠の ID: SR8=SR-8、F45=SR-5、GL2023=2023年版の段落。推奨の強さと確実性は、下書きに含まない。</p>
+              ${e.ai_draft.based_on ? `<p class="small">下書きの根拠: SR-8 ${esc(e.ai_draft.based_on.sr8)} 件(うち AI下書き ${esc(e.ai_draft.based_on.sr8_drafts ?? 0)} 件)、SR-5 確定 ${esc(e.ai_draft.based_on.f45_final)} 件、SR-5 の AI下書き ${esc(e.ai_draft.based_on.f45_drafts ?? 0)} 件${e.ai_draft.based_on.gl2023 ? "、2023年版の記述" : ""}。AI下書きを根拠にした部分は、委員の確認の前です。</p>` : ""}` : ""}</div>` : ""}</div></div>`;
       $("#cqSel").addEventListener("change", () => go("etd", { cq: $("#cqSel").value }));
       $("#etdDraft")?.addEventListener("click", async () => { try { await api("/etd/" + cqid + "/draft", "POST", {}); toast("AI下書きを作成中です(再読み込みで表示)"); setTimeout(render, 60000); } catch (e2) { toast(e2.message, true); } });
       $("#exportBtn")?.addEventListener("click", async () => { try { const r = await api("/export/" + cqid); toast(`出力しました(${r.sheets.join("・")})`); if (r.url) window.open(r.url, "_blank"); } catch (e2) { toast(e2.message, true); } });

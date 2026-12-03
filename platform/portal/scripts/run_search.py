@@ -141,23 +141,24 @@ def run_in_portal(tok, wait=1200, sleep=None, ai_wait=None, workers=4):
 
 
 def prepare_in_portal(tok, sleep=None, workers=4):
-    """AI 採用候補の書類を、先に用意する(統括委員長の指示 2026-12-02: 採用候補を含め、Minds の書類を先に用意し、委員が確認・修正する)。
-    項目ごとに、採用候補の文献を「論文」に入れ、抄録から、研究特性と SR-5 の AI下書きを作る。このスクリプトが、項目ごとに、1回分ずつ、残りがなくなるまで呼ぶ(1回で 4件まで)。
+    """書類を、先に用意する(統括委員長の指示 2026-12-02: 採用候補を含め、Minds の書類を先に用意し、委員が確認・修正する。2026-12-03: SR-5 の確定を待たずに、推奨文案まで下書きする)。
+    項目ごとに、採用候補の文献を「論文」に入れ、抄録から、研究特性と SR-5 の AI下書きを作る。続けて、SR-8 の AI下書き、推奨文案の AI下書きを作る。
+    このスクリプトが、項目ごとに、1回分ずつ、残りがなくなるまで呼ぶ(SR-5 の下書きは、1回で 4件まで)。
     途中で止めても、次の実行で、残りを続ける。戻り値: 失敗の一覧"""
     import time
     sleep = sleep or time.sleep
     sr = tok.call("GET", "/admin/sr-status")
     if not isinstance(sr, dict) or "error" in sr: return [f"採用候補の書類の用意: {sr}"]
     pend = [(cq, v["title"], int(v.get("prep_left") or 0)) for cq, v in sr.items() if v.get("prep_left")]
-    if not pend: print("  採用候補の書類の用意: 残りはありません"); return []
-    print(f"  採用候補の書類の用意: {len(pend)}項目、{sum(p[2] for p in pend)}件の文献(同時に {min(workers, len(pend))}項目ずつ。1件に 1分前後かかります。途中で止めても、次の実行で続けます)")
+    if not pend: print("  書類の用意(SR-5・SR-8・推奨文案の AI下書き): 残りはありません"); return []
+    print(f"  書類の用意(SR-5・SR-8・推奨文案の AI下書き): {len(pend)}項目、残り {sum(p[2] for p in pend)}件(同時に {min(workers, len(pend))}項目ずつ。SR-5 の下書きの後に、SR-8、推奨文案の順に作ります。途中で止めても、次の実行で続けます)")
     def work(item):
         cq, title, n0 = item
-        for _ in range(n0 + 10):   # 回数の上限(1回で 1件以上進む。混雑のときの繰り返しの分を足す)
+        for _ in range(n0 + 20):   # 回数の上限(1回で 1件以上進む。SR-8・推奨文案の分と、混雑のときの繰り返しの分を足す)
             try: r = tok.call("POST", "/admin/prepare", {"cq": cq})
             except Exception as ex: return f"採用候補の書類の用意 {title}: 失敗 {type(ex).__name__}: {ex}"[:400]
             if not isinstance(r, dict) or not r.get("status"): return f"採用候補の書類の用意 {title}: 失敗 {r}"[:400]
-            print(f"  書類の用意 {title}: 残り {r.get('left', 0)}件(この回 {r.get('sec', 0)}秒)" + (f"。混雑のため、間を置いて続けます({r.get('error')})" if r["status"] == "途中" and r.get("error") else ""))
+            print(f"  書類の用意 {title}: {r.get('phase') or '確認'} の下書き。残り {r.get('left', 0)}件(この回 {r.get('sec', 0)}秒)" + (f"。混雑のため、間を置いて続けます({r.get('error')})" if r["status"] == "途中" and r.get("error") else ""))
             if r["status"] == "完了": return None
             if r["status"] == "失敗": return f"採用候補の書類の用意 {title}: 失敗 {r.get('error', '')}(残り {r.get('left', 0)}件)"
             if r.get("error"): sleep(20)

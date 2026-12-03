@@ -970,16 +970,15 @@ def sr8(method, parts, body, user):
     cqid = parts[1]; c = get("CQ", cqid)
     if not c: return resp(404, {"error": "ありません"})
     if method == "GET":
-        papers = {p["pmid"]: p for p in query("PAPER", f"{cqid}#")}
-        finals = [r for r in query("F45", f"{cqid}#") if r["sk"].endswith("#確定")]
+        evid, papers = evidence_rows(cqid)   # 確定した SR-5。確定の前の文献は、AI下書き(state で区別する)
         rows = {r["sk"]: r for r in query("SR8", f"{cqid}#")}   # キーは「CQ#アウトカム」
         out = []
         for o in c.get("outcomes") or []:
-            fs = [f for f in finals if f["outcome"] == o]
+            fs = [f for f in evid if f["outcome"] == o]
             by_class = {}
             for f in fs:
                 cls = (papers.get(f["pmid"], {}).get("chars") or {}).get("chemo_class") or "不明"
-                by_class.setdefault(cls, []).append({"pmid": f["pmid"], "bias_summary": f["items"]["bias_summary"]["v"], "ind_summary": f["items"]["ind_summary"]["v"], "effect": f.get("effect"), "counts": f.get("counts"),
+                by_class.setdefault(cls, []).append({"pmid": f["pmid"], "bias_summary": f["items"]["bias_summary"]["v"], "ind_summary": f["items"]["ind_summary"]["v"], "effect": f.get("effect"), "counts": f.get("counts"), "state": f["state"],
                                                      "items": {k: (f["items"].get(k) or {}).get("v") for k in ITEM_KEYS}, "design": (papers.get(f["pmid"], {}).get("chars") or {}).get("design") or ""})   # 画面の「各研究の評価」の表(SR-5 の全項目)
             def tot(k):
                 t = 0
@@ -990,14 +989,14 @@ def sr8(method, parts, body, user):
             dc = {}
             for f in fs: d_ = ((papers.get(f["pmid"], {}).get("chars") or {}).get("design") or "デザイン不明"); dc[d_] = dc.get(d_, 0) + 1
             oks = {r["by"]: r for r in query("SR8OK", f"{cqid}#{o}#")}; me = user["name"]; show = bool(set(user["groups"]) & ROLE_LEAD) or me in oks
-            out.append({"outcome": o, "n_studies": len(fs), "by_chemo_class": by_class, "sr8": rows.get(f"{cqid}#{o}"), "ai": get("SR8AI", f"{cqid}#{o}"), "mine": oks.get(me), "approved_by": sorted(oks),
+            out.append({"outcome": o, "n_studies": sum(1 for f in fs if f["state"] == "確定"), "n_drafts": sum(1 for f in fs if f["state"] == "AI下書き"), "by_chemo_class": by_class, "sr8": rows.get(f"{cqid}#{o}"), "ai": get("SR8AI", f"{cqid}#{o}"), "mine": oks.get(me), "approved_by": sorted(oks),
                         "others": {n: r for n, r in oks.items() if n != me} if show else {}, "state": "一致" if rows.get(f"{cqid}#{o}") else ("不一致" if len(oks) >= 2 else ""),
                         "sums": {k: tot(k) for k in ("ctrl_den", "ctrl_num", "int_den", "int_num")}, "design_n": "、".join(f"{k} {v}件" for k, v in dc.items())})   # 記録の合計(統計的な統合ではない)
         return resp(200, {"cq": cqid, "outcomes": out, "sr8_keys": SR8_KEYS, "sr8_ja": SR8_JA})
     if method == "POST" and parts[3:4] == ["draft"]:
         # POST /sr8/<cq>/<outcome>/draft  AI下書きの作成(確定した SR-5 を根拠にする。非同期)
         if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("SRチーム(担当委員・SR委員長)に限ります")
-        if not [r for r in query("F45", f"{cqid}#") if r["sk"].endswith("#確定") and r["outcome"] == parts[2]]: return resp(409, {"error": "確定した SR-5 がありません"})
+        if not evidence_rows(cqid, parts[2])[0]: return resp(409, {"error": "根拠にする SR-5(確定した記録、または AI下書き)がありません"})
         request_sr8_draft(user, cqid, parts[2], force=True); return resp(202, {"status": "作成中"})
     if method == "PUT" and len(parts) > 2:
         # AI が下書きし、担当の委員が、相手の内容を見ずに、それぞれ承認する。2名の承認(判定と数値)が一致した内容が、SR-8 になる
@@ -1039,7 +1038,7 @@ def etd(method, parts, body, user):
         return resp(200, {"etd": e, "gl2023": get("GL2023", cqid), "sr8": sr, "considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT})
     if method == "POST" and parts[2:3] == ["draft"]:
         require(user, ROLE_GROUP | ROLE_LEAD)
-        if not query("SR8", f"{cqid}#"): return resp(409, {"error": "SR-8 が未記入です。SR-8 の記入後に下書きを作ります"})
+        if not any(etd_basis(cqid, c)[:2]) and not get("GL2023", cqid): return resp(409, {"error": "根拠にする記録(SR-8、SR-5、2023年版の記述)がありません"})
         e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}, "status": "下書き"}
         e["ai_draft"] = {"status": "作成中", "requested_by": user["name"], "at": now()}; put("ETD", cqid, e)
         ev = {"task": "draft_etd", "cq": cqid, "user": user}
@@ -1128,14 +1127,68 @@ def request_sr8_draft(user, cqid, outcome, force=False):
     else: run_draft_sr8(ev)
 
 
+def evidence_rows(cqid, outcome=None):
+    """SR-8 と推奨文案の根拠にする、個別研究の評価(SR-5)。文献・アウトカムごとに、確定した記録があれば確定、なければ AI下書き(state: 確定 / AI下書き)。
+    委員の結果が除外の文献の AI下書きは、入れない。戻り値: (評価の一覧, PMID → 論文の記録(研究特性は、2名の承認が一致した内容。なければ AI下書きの内容))
+    (統括委員長の指示 2026-12-03:「SR5関係なく自動で最後まで提案を」。SR-5 の確定を待たずに、SR-8 と推奨文案を下書きする)"""
+    cands, recs = screen_data(cqid); res = lambda cd, st_: stage_result(cd, recs.get(cd["pmid"], []), st_)["decision"]
+    excluded = {cd["pmid"] for cd in cands if "除外" in (res(cd, "s1"), res(cd, "s2"))}
+    papers = {p["pmid"]: p for p in query("PAPER", f"{cqid}#")}; fin = {}; ai = {}
+    for r in query("F45", f"{cqid}#"):
+        base, reviewer = r["sk"].rsplit("#", 1); _, pm, o = base.split("#", 2)
+        if outcome and o != outcome: continue
+        if reviewer == "確定": fin[(pm, o)] = r
+        elif reviewer == "AI" and r.get("status") == "下書き" and r.get("items"): ai[(pm, o)] = r
+    rows = [{**(fin.get(k) or ai[k]), "state": "確定" if k in fin else "AI下書き"} for k in sorted(set(fin) | set(ai)) if k in fin or (k[0] in papers and k[0] not in excluded)]
+    view = {}
+    for r in rows:
+        p = dict(papers.get(r["pmid"]) or {"pmid": r["pmid"]}); a = ai.get((r["pmid"], r["outcome"])) or next((v for k, v in ai.items() if k[0] == r["pmid"]), None)
+        if not any((p.get("chars") or {}).values()) and a: p["chars"] = {"design": a.get("design") or "", **{k: ("" if v is None else str(v)) for k, v in (a.get("study") or {}).items()}}
+        view[r["pmid"]] = p
+    return rows, view
+
+
+def ev_sig(rows):
+    """根拠の記録の印(どの記録を根拠にしたか)。根拠が変わったときだけ、下書きを作り直すために使う。"""
+    import hashlib
+    return hashlib.sha1("|".join(f"{r.get('pmid', '')}:{r.get('outcome', '')}:{r.get('state', '')}:{r.get('updated_at', '')}" for r in rows).encode()).hexdigest()[:16]
+
+
+def make_sr8_draft(cqid, c, o, draft45, rows=None, view=None):
+    """SR-8 の AI下書きの記録を作る(保存はしない)。根拠は、確定した SR-5。確定の前の文献は、SR-5 の AI下書き。"""
+    if rows is None: rows, view = evidence_rows(cqid, o)
+    rows = [r for r in rows if r["outcome"] == o]
+    if not rows: raise ValueError("根拠にする SR-5(確定した記録、または AI下書き)がありません")
+    out = draft45.draft_sr8(c, o, rows, list(view.values()), CERT)
+    return {"cq": cqid, "outcome": o, "status": "下書き", **out, "model": draft45.model_id(), "at": now(), "based_on": sorted(r["pmid"] for r in rows),
+            "finals": sum(1 for r in rows if r["state"] == "確定"), "drafts": sum(1 for r in rows if r["state"] == "AI下書き"), "sig": ev_sig(rows)}
+
+
+def etd_basis(cqid, c):
+    """推奨文案の下書きの根拠: SR-8(2名の承認が一致した内容。なければ AI下書き)、SR-5(evidence_rows)、2023年版の記述。戻り値: (SR-8 の一覧, SR-5 の一覧, 論文, 2023年版, 根拠の印)"""
+    rows, view = evidence_rows(cqid); ok = {r["outcome"]: r for r in query("SR8", f"{cqid}#")}; sr8 = []
+    for o in c.get("outcomes") or []:
+        a = get("SR8AI", f"{cqid}#{o}") or {}
+        if ok.get(o): sr8.append({**ok[o], "state": "確定"})
+        elif a.get("status") == "下書き": sr8.append({**a, "state": "AI下書き"})
+    gl = get("GL2023", cqid)
+    return sr8, rows, view, gl, ev_sig(sr8 + rows) + (f"-g{len((gl or {}).get('paragraphs') or [])}" if gl else "")
+
+
+def make_etd_draft(cqid, c, draft45, basis=None):
+    """EtD(推奨文案、考慮事項、解説文案)の AI下書きを作る(保存はしない)。SR-8・SR-5 が委員の確定の前でも、AI下書きを根拠にして作る。"""
+    sr8, rows, view, gl, sig = basis or etd_basis(cqid, c)
+    if not (sr8 or rows or gl): raise ValueError("根拠にする記録(SR-8、SR-5、2023年版の記述)がありません")
+    out = draft45.draft_etd({**c, "pico": pico_of(c)}, sr8, rows, list(view.values()), gl)
+    return {**out, "status": "下書き", "model": draft45.model_id(), "at": now(), "sig": sig,
+            "based_on": {"sr8": len(sr8), "sr8_drafts": sum(1 for r in sr8 if r["state"] == "AI下書き"), "f45_final": sum(1 for r in rows if r["state"] == "確定"), "f45_drafts": sum(1 for r in rows if r["state"] == "AI下書き"), "gl2023": bool(gl)}}
+
+
 def run_draft_sr8(ev):
     cqid, o, user = ev["cq"], ev["outcome"], ev.get("user") or {"name": "system", "email": ""}
     try:
-        draft45 = ai_module()
-        c = get("CQ", cqid); finals = [r for r in query("F45", f"{cqid}#") if r["sk"].endswith("#確定") and r["outcome"] == o]
-        out = draft45.draft_sr8(c, o, finals, query("PAPER", f"{cqid}#"), CERT)
-        put("SR8AI", f"{cqid}#{o}", {"cq": cqid, "outcome": o, "status": "下書き", **out, "model": draft45.model_id(), "at": now(), "based_on": sorted(f["pmid"] for f in finals)})
-        audit(user, "SR-8下書きを作成", f"{cqid} / {o}", f"確定した SR-5 {len(finals)}件を根拠に"); return {"ok": True}
+        rec = make_sr8_draft(cqid, get("CQ", cqid), o, ai_module()); put("SR8AI", f"{cqid}#{o}", rec)
+        audit(user, "SR-8下書きを作成", f"{cqid} / {o}", f"確定した SR-5 {rec['finals']}件、SR-5 の AI下書き {rec['drafts']}件を根拠に"); return {"ok": True}
     except Exception as ex:
         put("SR8AI", f"{cqid}#{o}", {"cq": cqid, "outcome": o, "status": "失敗", "error": str(ex)[:500], "at": now()}); return {"ok": False}
 
@@ -1144,12 +1197,8 @@ def run_draft_etd(ev):
     cqid, user = ev["cq"], ev.get("user") or {"name": "system", "email": ""}
     e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}, "status": "下書き"}
     try:
-        draft45 = ai_module()
-        c = get("CQ", cqid); c = {**c, "pico": pico_of(c)}; papers = query("PAPER", f"{cqid}#")
-        finals = [r for r in query("F45", f"{cqid}#") if r["sk"].endswith("#確定")]
-        out = draft45.draft_etd(c, query("SR8", f"{cqid}#"), finals, papers, get("GL2023", cqid))
-        e["ai_draft"] = {**out, "status": "下書き", "model": draft45.model_id(), "at": now(), "based_on": {"sr8": len(query("SR8", f"{cqid}#")), "f45_final": len(finals)}}
-        put("ETD", cqid, e); audit(user, "EtD下書きを作成", cqid, f"SR-8 {e['ai_draft']['based_on']['sr8']}件、SR-5確定 {len(finals)}件を根拠に"); return {"ok": True}
+        e["ai_draft"] = make_etd_draft(cqid, get("CQ", cqid), ai_module()); b = e["ai_draft"]["based_on"]
+        put("ETD", cqid, e); audit(user, "EtD下書きを作成", cqid, f"SR-8 {b['sr8']}件(うち AI下書き {b['sr8_drafts']}件)、SR-5 確定 {b['f45_final']}件・AI下書き {b['f45_drafts']}件を根拠に"); return {"ok": True}
     except Exception as ex:
         e["ai_draft"] = {"status": "失敗", "error": str(ex)[:500], "at": now()}; put("ETD", cqid, e)
         audit(user, "EtD下書きに失敗", cqid, str(ex)[:300]); return {"ok": False}
@@ -1176,7 +1225,9 @@ def minds_book(cqid, c):
                      "s1": {"decision": "一次を経ない"} if cd.get("direct") else stage_result(cd, rs, "s1"), "s2": stage_result(cd, rs, "s2"), "s1_reviewers": who("s1"), "s2_reviewers": who("s2"),
                      "why": " / ".join(f"{STAGE_JA[st]}: {fin[st].get('why', '')}({fin[st].get('by', '')})。第三者の意見({fin[st].get('opinion_by', '')}): {fin[st].get('opinion', '')}" for st in ("s1", "s2") if fin.get(st))})
     scr = {"searches": sorted(query("SEARCH", f"{cqid}#"), key=lambda r: r.get("date", "")), "flow": flow(cqid, cands, recs), "rows": rows}
-    return export_minds.build(c, papers, finals, query("SR8", f"{cqid}#"), get("ETD", cqid), get("GL2023", cqid), aud, screening=scr, drafts=drafts)
+    sr8_ok = query("SR8", f"{cqid}#"); have = {r.get("outcome") for r in sr8_ok}
+    sr8_ai = [r for r in query("SR8AI", f"{cqid}#") if r.get("status") == "下書き" and r.get("outcome") not in have]   # 2名の承認の前のアウトカムは、SR-8 の AI下書きを載せる
+    return export_minds.build(c, papers, finals, sr8_ok, get("ETD", cqid), get("GL2023", cqid), aud, screening=scr, drafts=drafts, sr8_drafts=sr8_ai)
 
 
 # Minds 様式ごとの出力(共有ドライブの 新規ガイドライン作成/Chap4_SR/SR_n、Chap6_推奨 に、CQ ごとのファイルとして置く)
@@ -1510,6 +1561,7 @@ def abstract_paragraphs(pmid, abstract):
 
 PREP_PARALLEL = 4   # 1回の呼び出しで、同時に下書きを作る文献の数
 PREP_TRIES = 2      # 1つの文献の下書きを試みる回数の上限(混雑以外の理由で作れないとき)
+PREP_READ_TIMEOUT = 135   # 書類の用意の間の、AI の応答を待つ時間(秒)。再試行を含めて 270秒(関数の実行時間の上限 300秒より短い)
 
 
 def prep_targets(cqid):
@@ -1550,24 +1602,48 @@ def prep_state(cqid, c=None):
     return targets, todo, failed, noabs, ready
 
 
+def chain_todo(cqid, c=None):
+    """SR-5 の下書きの後に作る下書きの、残り。SR-8(アウトカムごと)が先。SR-8 の残りがなくなってから、推奨文案(EtD)。
+    根拠の記録が前回と同じなら、作り直さない(根拠の印 sig)。統括委員会が確定した推奨は、作り直さない。戻り値: [("sr8", アウトカム, 根拠の印)] または [("etd", "", 根拠の印)]"""
+    c = c or get("CQ", cqid) or {}; rows, _ = evidence_rows(cqid); todo = []
+    gave_up = lambda a, sig: a.get("status") == "失敗" and a.get("sig") == sig and int(a.get("prep_tries") or 0) >= PREP_TRIES
+    for o in c.get("outcomes") or []:
+        ev = [r for r in rows if r["outcome"] == o]; sig = ev_sig(ev); a = get("SR8AI", f"{cqid}#{o}") or {}
+        if ev and not (a.get("status") == "下書き" and a.get("sig") == sig) and not gave_up(a, sig): todo.append(("sr8", o, sig))
+    if todo: return todo
+    e = get("ETD", cqid) or {}; a = e.get("ai_draft") or {}; sr8, rows, _, gl, sig = etd_basis(cqid, c)
+    if (sr8 or rows or gl) and e.get("status") != "確定" and not (a.get("status") == "下書き" and a.get("sig") == sig) and not gave_up(a, sig): todo.append(("etd", "", sig))
+    return todo
+
+
 def prep_counts(cqid, c=None):
-    """先に用意する書類の、記録の件数。prep_targets: 対象の文献、prep_ready: SR-5 の下書きがある文献、prep_left: 残り、prep_failed: 下書きを作れなかった件数、prep_no_abstract: 抄録がない文献。"""
-    targets, todo, failed, noabs, ready = prep_state(cqid, c); st = get("PREP", cqid) or {}
-    return {"prep_targets": len(targets), "prep_left": len(todo), "prep_failed": failed, "prep_no_abstract": noabs, "prep_ready": ready, "prep_status": st.get("status", ""), "prep_error": st.get("error", "")}
+    """先に用意する書類の、記録の件数。prep_targets: 対象の文献、prep_ready: SR-5 の下書きがある文献、prep_left: 残り(SR-5 の下書きの残り。なければ、SR-8 と推奨文案の下書きの残り)、
+    prep_failed: 下書きを作れなかった文献、prep_no_abstract: 抄録がない文献、sr8_drafts: SR-8 の AI下書きがあるアウトカムの数、etd_draft: 推奨文案の AI下書きの状態。"""
+    c = c or get("CQ", cqid) or {}; targets, todo, failed, noabs, ready = prep_state(cqid, c); st = get("PREP", cqid) or {}
+    a = (get("ETD", cqid) or {}).get("ai_draft") or {}
+    return {"prep_targets": len(targets), "prep_left": len(todo) or len(chain_todo(cqid, c)), "prep_failed": failed, "prep_no_abstract": noabs, "prep_ready": ready, "prep_status": st.get("status", ""), "prep_error": st.get("error", ""),
+            "sr8_drafts": sum(1 for o in c.get("outcomes") or [] if (get("SR8AI", f"{cqid}#{o}") or {}).get("status") == "下書き"), "outcomes": len(c.get("outcomes") or []), "etd_draft": a.get("status", "")}
 
 
 def prepare_round(cqid, user):
-    """AI 採用候補の書類の用意を、1回分だけ進める(最大 PREP_PARALLEL 件)。文献を「論文」に入れ(書誌)、抄録を段落にして保存し、抄録から SR-5 の AI下書き(研究特性を含む)を作る。
+    """書類の用意を、1回分だけ進める。順に、(1) AI 採用候補を「論文」に入れ(書誌)、抄録を段落にして保存し、抄録から SR-5 の AI下書き(研究特性を含む)を作る(1回に PREP_PARALLEL 件まで)。
+    (2) SR-5(確定した記録。確定の前は AI下書き)から、SR-8 の AI下書きを作る。(3) SR-8 と SR-5 と 2023年版の記述から、推奨文案(EtD)の AI下書きを作る。
     戻り値: 状態の記録(PREP。status: 途中 / 完了 / 失敗)。自分自身を呼んで続けない(続きは、setup_portal.sh が、残りがなくなるまで繰り返し呼ぶ)。
-    下書きは、委員が確認・修正する出発点であり、判定ではない。委員が PDF を登録したときは、本文から作り直す(auto_drafts)。"""
+    下書きは、委員が確認・修正する出発点であり、判定ではない。委員が PDF を登録したときは、SR-5 の下書きを、本文から作り直す(auto_drafts)。"""
     import time, concurrent.futures as cf
-    c = get("CQ", cqid); st = get("PREP", cqid) or {}; prev = int(st.get("done", 0)) if st.get("status") == "途中" else 0
+    c = get("CQ", cqid); st = get("PREP", cqid) or {}; going = st.get("status") == "途中"; prev = int(st.get("done", 0)) if going else 0
+    single = bool(st.get("single")) and going; busy = int(st.get("busy", 0)) if going else 0
+    def run(jobs, fn):   # 同時に行うのは、AI の呼び出しだけ(記録の読み書きは、この流れの中で行う)
+        if len(jobs) <= 1: return [fn(j) for j in jobs]
+        with cf.ThreadPoolExecutor(len(jobs)) as pool: return list(pool.map(fn, jobs))
+    transient = lambda e: type(e).__name__ in TRANSIENT
+    draft45 = None
     try:
-        draft45 = ai_module(); targets, todo, failed, noabs, ready = prep_state(cqid, c)
+        draft45 = ai_module(); draft45._CFG["read_timeout"] = PREP_READ_TIMEOUT   # AI の応答を待つ時間と再試行(2回まで)の合計を、関数の実行時間の上限(300秒)より短くする
+        t0 = time.time(); targets, todo, failed, noabs, ready = prep_state(cqid, c); made = 0; errs = []; phase = ""; par = 1
         if todo:
-            single = bool(st.get("single")) and st.get("status") == "途中"; busy = int(st.get("busy", 0)) if st.get("status") == "途中" else 0
-            batch = todo[:1 if single else PREP_PARALLEL]; t0 = time.time(); jobs = []; P_ = pico_of(c)
-            for cd, p, need in batch:   # 記録の読み書きは、この流れの中で行う(同時に行うのは、AI の呼び出しだけ)
+            phase = "SR-5"; batch = todo[:1 if single else PREP_PARALLEL]; par = len(batch); jobs = []; P_ = pico_of(c)
+            for cd, p, need in batch:
                 pmid = cd["pmid"]
                 if not p:
                     p = put("PAPER", paper_key(cqid, pmid), {"cq": cqid, "pmid": pmid, "title": cd.get("title", ""), "s3_key": "", "status": "先に用意(AI 採用候補)", "prepared": True, "registered_by": "", "chars": {}})
@@ -1586,33 +1662,52 @@ def prepare_round(cqid, user):
                 else: from_abs = True
                 for o in need: jobs.append((pmid, o, paras, from_abs))
             def one(job):
-                pmid, o, paras, from_abs = job
-                try: return job, draft45.draft(c["title"], P_["P"], P_["I"], o, paras), None
+                try: return job, draft45.draft(c["title"], P_["P"], P_["I"], job[1], job[2]), None
                 except Exception as ex: return job, None, ex
-            if len(jobs) <= 1: results = [one(j) for j in jobs]
-            else:
-                with cf.ThreadPoolExecutor(len(jobs)) as pool: results = list(pool.map(one, jobs))
-            made = 0; errs = []
-            for (pmid, o, paras, from_abs), out, err in results:
+            for (pmid, o, paras, from_abs), out, err in run(jobs, one):
                 key = f45_key(cqid, pmid, o, "AI")
                 if err is None: put("F45", key, draft_record(cqid, pmid, o, out, paras, draft45.model_id(), from_abs)); made += 1; continue
                 errs.append(err)
-                if type(err).__name__ not in TRANSIENT:   # 混雑以外の理由(応答が規定の形でない など)。回数を記録し、上限を超えたら、この文献の下書きは作らない
+                if not transient(err):   # 混雑以外の理由(応答が規定の形でない など)。回数を記録し、上限を超えたら、この文献の下書きは作らない
                     old = get("F45", key) or {}
                     put("F45", key, {"cq": cqid, "pmid": pmid, "outcome": o, "reviewer": "AI", "status": "失敗", "error": f"{type(err).__name__}: {err}"[:500], "prep_tries": int(old.get("prep_tries") or 0) + 1, "at": now()})
-            bump(cqid); targets, todo2, failed, noabs, ready = prep_state(cqid, c)
-            hard = [e for e in errs if type(e).__name__ not in TRANSIENT]; soft = [e for e in errs if type(e).__name__ in TRANSIENT]
-            rec = {"cq": cqid, "status": "途中", "done": prev + made, "left": len(todo2), "targets": len(targets), "failed": failed, "no_abstract": noabs, "at": now(), "sec": int(time.time() - t0), "parallel": len(batch),
+        else:
+            chain = chain_todo(cqid, c)
+            if chain and chain[0][0] == "sr8":
+                phase = "SR-8"; jobs = chain[:1 if single else PREP_PARALLEL]; par = len(jobs); rows, view = evidence_rows(cqid)
+                def one8(job):
+                    try: return job, make_sr8_draft(cqid, c, job[1], draft45, rows, view), None
+                    except Exception as ex: return job, None, ex
+                for (_, o, sig), rec8, err in run(jobs, one8):
+                    if err is None: put("SR8AI", f"{cqid}#{o}", rec8); made += 1; continue
+                    errs.append(err)
+                    if not transient(err):
+                        old = get("SR8AI", f"{cqid}#{o}") or {}
+                        put("SR8AI", f"{cqid}#{o}", {"cq": cqid, "outcome": o, "status": "失敗", "error": f"{type(err).__name__}: {err}"[:500], "sig": sig, "prep_tries": (int(old.get("prep_tries") or 0) if old.get("sig") == sig else 0) + 1, "at": now()})
+            elif chain:
+                phase = "推奨文案"; sig = chain[0][2]; e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}, "status": "下書き"}; old = e.get("ai_draft") or {}
+                try: e["ai_draft"] = make_etd_draft(cqid, c, draft45); put("ETD", cqid, e); made += 1
+                except Exception as err:
+                    errs.append(err)
+                    if not transient(err):
+                        e["ai_draft"] = {"status": "失敗", "error": f"{type(err).__name__}: {err}"[:500], "sig": sig, "prep_tries": (int(old.get("prep_tries") or 0) if old.get("sig") == sig else 0) + 1, "at": now()}; put("ETD", cqid, e)
+        if phase:
+            bump(cqid); targets, todo2, failed, noabs, ready = prep_state(cqid, c); left = len(todo2) or len(chain_todo(cqid, c)); soft = [e_ for e_ in errs if transient(e_)]
+            rec = {"cq": cqid, "status": "途中", "phase": phase, "done": prev + made, "left": left, "targets": len(targets), "failed": failed, "no_abstract": noabs, "at": now(), "sec": int(time.time() - t0), "parallel": par,
                    "single": single or bool(soft), "busy": (busy + 1) if soft and not made else 0, "error": f"{type(errs[0]).__name__}: {errs[0]}"[:300] if errs else ""}
-            if soft and len(batch) == 1 and rec["busy"] >= 3: rec["status"] = "失敗"
-            if rec["left"] and rec["status"] != "失敗" or rec["status"] == "失敗": return put("PREP", cqid, rec)
+            if soft and par == 1 and rec["busy"] >= 3: rec["status"] = "失敗"
+            if left or rec["status"] == "失敗": return put("PREP", cqid, rec)
             st = rec
+        n = prep_counts(cqid, c)
         if st.get("done") and st.get("status") != "完了":
-            audit(user, "AI 採用候補の書類の用意", cqid, f"対象 {len(targets)}件。SR-5 の下書きがある文献 {ready}件(今回作成した下書き {st.get('done')}件)、下書きを作れなかった文献 {failed}件、抄録がない文献 {noabs}件(下書き。確認・修正は委員が行う)。モデル {draft45.model_id()}")
-        return put("PREP", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "targets": len(targets), "failed": failed, "no_abstract": noabs, "at": now(), "sec": int(st.get("sec") or 0)})
+            audit(user, "書類の用意(AI下書き)", cqid, f"AI 採用候補などの文献 {len(targets)}件。SR-5 の下書きがある文献 {ready}件、下書きを作れなかった文献 {failed}件、抄録がない文献 {noabs}件。SR-8 の下書き {n['sr8_drafts']}/{n['outcomes']} アウトカム、推奨文案の下書き: {n['etd_draft'] or 'なし'}"
+                  f"(今回作成した下書き {st.get('done')}件。下書きであり、確認・修正は委員が行う)。モデル {draft45.model_id()}")
+        return put("PREP", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "targets": len(targets), "failed": failed, "no_abstract": noabs, "sr8_drafts": n["sr8_drafts"], "etd_draft": n["etd_draft"], "at": now(), "sec": int(st.get("sec") or 0)})
     except Exception as ex:
         import traceback; traceback.print_exc()
-        return put("PREP", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": prev, "left": len(prep_state(cqid)[1]), "at": now()})
+        return put("PREP", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": prev, "left": len(prep_state(cqid)[1]) or 1, "at": now()})
+    finally:
+        if draft45 is not None: draft45._CFG.pop("read_timeout", None)   # ほかの下書き(PDF の本文からの SR-5 など)の待ち時間は、変えない
 
 
 def fill_biblio(papers, cands, save=True, limit=30):

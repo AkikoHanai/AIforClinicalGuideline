@@ -60,6 +60,11 @@ def verify(tok):
     if pf: out.append((False, f"採用候補の書類の用意: 失敗した項目 {'、'.join(pf)}。もう一度 ./setup_portal.sh を実行すると、残りを続けます。上の「失敗」の行を、そのまま貼ってください"))
     elif pl: out.append((None, f"採用候補の書類の用意: 残り {pl}件(" + "、".join(f"{v['title']} {v['prep_left']}件" for v in sr.values() if v.get("prep_left")) + ")。もう一度 ./setup_portal.sh を実行すると、続きから用意します"))
     else: out.append((bool(sr), f"採用候補の書類の用意: 対象 {tot('prep_targets')}件。SR-5 の下書きあり {tot('prep_ready')}件、抄録がない文献 {tot('prep_no_abstract')}件、下書きを作れなかった文献 {tot('prep_failed')}件、残り 0件"))
+    # SR-8 と推奨文案の AI下書き(SR-5 の確定を待たずに作る)。下書きがない項目は、名前を出す(根拠にする記録がない項目、または、作成に失敗した項目)
+    no8 = [v["title"] for v in sr.values() if v.get("sr8_drafts", 0) < v.get("outcomes", 0)]; noe = [f"{v['title']}({v.get('etd_draft') or 'なし'})" for v in sr.values() if v.get("etd_draft") != "下書き"]
+    msg = (f"SR-8 と推奨文案の AI下書き: SR-8 {sum(1 for v in sr.values() if v.get('outcomes') and v.get('sr8_drafts', 0) >= v.get('outcomes', 0))}/{len(sr)}項目、推奨文案 {sum(1 for v in sr.values() if v.get('etd_draft') == '下書き')}/{len(sr)}項目"
+           + (f"。SR-8 の下書きがない項目(根拠にする SR-5 がない、または失敗): {'、'.join(no8)}" if no8 else "") + (f"。推奨文案の下書きがない項目: {'、'.join(noe)}" if noe else ""))
+    out.append((None if (pl and not pf) else not any(v.get("etd_draft") == "失敗" for v in sr.values()) and bool(sr), msg))
     return out
 
 
@@ -71,7 +76,7 @@ def search_step(email):
 
 
 def prepare_step(email):
-    """AI 採用候補の書類(「論文」への登録、抄録からの研究特性と SR-5 の AI下書き)を、先に用意する。委員は、用意された書類を確認・修正する。"""
+    """書類(採用候補の「論文」への登録、抄録からの研究特性と SR-5 の AI下書き、SR-8 の AI下書き、推奨文案の AI下書き)を、先に用意する。委員は、用意された書類を確認・修正する。"""
     import admin_user, run_search
     bad = run_search.prepare_in_portal(admin_user.token(email))
     if bad: raise SystemExit("; ".join(bad))
@@ -84,7 +89,7 @@ def main(email=None):
              ("検索の参考資料", lambda: import_search_reference.main(email)), ("アウトカム CIPN", lambda: admin_user.outcomes(email)),
              ("AI のモデルの確認(AWS の一覧にあるモデルを、実際に呼んで確かめ、ポータルに記録する)", lambda: ai_model.main(email)),
              ("文献の検索と、AI の一次スクリーニング(タイトル・抄録の規則)", lambda: search_step(email)),
-             ("採用候補の書類の用意(「論文」への登録、抄録からの研究特性と SR-5 の AI下書き)", lambda: prepare_step(email))]
+             ("書類の用意(採用候補の「論文」への登録、抄録からの研究特性と SR-5 の AI下書き、SR-8 の AI下書き、推奨文案の AI下書き)", lambda: prepare_step(email))]
     failed = []
     for name, fn in steps:
         print(f"\n===== {name} =====")
