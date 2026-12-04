@@ -158,7 +158,7 @@ def prepare_in_portal(tok, sleep=None, workers=4):
             try: r = tok.call("POST", "/admin/prepare", {"cq": cq})
             except Exception as ex: return f"採用候補の書類の用意 {title}: 失敗 {type(ex).__name__}: {ex}"[:400]
             if not isinstance(r, dict) or not r.get("status"): return f"採用候補の書類の用意 {title}: 失敗 {r}"[:400]
-            print(f"  書類の用意 {title}: {r.get('phase') or '確認'} の下書き。残り {r.get('left', 0)}件(この回 {r.get('sec', 0)}秒)" + (f"。混雑のため、間を置いて続けます({r.get('error')})" if r["status"] == "途中" and r.get("error") else ""))
+            print(f"  書類の用意 {title}: {(r['phase'] + ' の下書き') if r.get('phase') else '残りがないことを確認'}。残り {r.get('left', 0)}件(この回 {r.get('sec', 0)}秒)" + (f"。混雑のため、間を置いて続けます({r.get('error')})" if r["status"] == "途中" and r.get("error") else ""))
             if r["status"] == "完了": return None
             if r["status"] == "失敗": return f"採用候補の書類の用意 {title}: 失敗 {r.get('error', '')}(残り {r.get('left', 0)}件)"
             if r.get("error"): sleep(20)

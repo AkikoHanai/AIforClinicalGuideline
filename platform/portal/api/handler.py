@@ -1942,7 +1942,7 @@ def prepare_round(cqid, user):
         if st.get("done") and st.get("status") != "完了":
             audit(user, "書類の用意(AI下書き)", cqid, f"AI 採用候補などの文献 {len(targets)}件。SR-5 の下書きがある文献 {ready}件、下書きを作れなかった文献 {failed}件、抄録がない文献 {noabs}件。SR-8 の下書き {n['sr8_drafts']}/{n['outcomes']} アウトカム、推奨文案の下書き: {n['etd_draft'] or 'なし'}"
                   f"(今回作成した下書き {st.get('done')}件。下書きであり、確認・修正は委員が行う)。モデル {draft45.model_id()}")
-        return put("PREP", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "targets": len(targets), "failed": failed, "no_abstract": noabs, "sr8_drafts": n["sr8_drafts"], "etd_draft": n["etd_draft"], "at": now(), "sec": int(st.get("sec") or 0)})
+        return put("PREP", cqid, {"cq": cqid, "status": "完了", "phase": phase, "done": int(st.get("done", 0)), "left": 0, "targets": len(targets), "failed": failed, "no_abstract": noabs, "sr8_drafts": n["sr8_drafts"], "etd_draft": n["etd_draft"], "at": now(), "sec": int(st.get("sec") or 0)})
     except Exception as ex:
         import traceback; traceback.print_exc()
         return put("PREP", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": prev, "left": len(prep_state(cqid)[1]) or 1, "at": now()})

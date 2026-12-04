@@ -2111,7 +2111,7 @@ def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, c
         c, r = call("POST", "/admin/prepare", {"cq": "P1"}); assert c == 200; phases.append(r.get("phase"))
         if r["status"] != "途中": break
     assert r["status"] == "完了" and (r["targets"], r["failed"], r["no_abstract"], r["left"]) == (3, 1, 1, 0)                                   # 1件は、1つのアウトカムの下書きを 2回試みて作れず、1件は、抄録がない
-    assert [x for i, x in enumerate(phases) if x and (i == 0 or phases[i - 1] != x)] == ["SR-5", "SR-8"] and (r["sr8_drafts"], r["etd_draft"]) == (2, "下書き")   # SR-5 → SR-8 → 推奨文案の順(最後の回は、状態が「完了」)
+    assert [x for i, x in enumerate(phases) if x and (i == 0 or phases[i - 1] != x)] == ["SR-5", "SR-8", "推奨文案"] and (r["sr8_drafts"], r["etd_draft"]) == (2, "下書き")   # SR-5 → SR-8 → 推奨文案の順(最後の回は、状態が「完了」。その回に作った下書きの種類を返す)
     assert ("SR-8 CIPN Grade2以上の発生", "41000001:AI下書き,41000002:AI下書き") in calls and ("SR-8 QOL", "41000001:AI下書き") in calls           # SR-8 の根拠は、SR-5 の AI下書き(下書きを作れなかった文献は入らない)
     assert calls[-1] == ("推奨文案", "CIPN Grade2以上の発生:AI下書き,QOL:AI下書き / SR-5 3")                                                    # 推奨文案の根拠は、SR-8 の AI下書き
     a8 = H.get("SR8AI", "P1#QOL"); assert (a8["status"], a8["certainty"], a8["finals"], a8["drafts"], a8["based_on"]) == ("下書き", "B(中)", 0, 1, ["41000001"])
@@ -2156,7 +2156,7 @@ def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, c
     class Tok:
         def call(self, m, p_, b=None): return call(m, p_, b)[1]
     n = len(calls); cand("41000007", "採用候補"); assert RS.prepare_in_portal(Tok(), sleep=lambda s: None) == []
-    out = capsys.readouterr().out; assert "書類の用意(SR-5・SR-8・推奨文案の AI下書き): 1項目、残り 1件" in out and "書類の用意 牛車腎気丸: SR-5 の下書き。残り" in out and "書類の用意 牛車腎気丸: SR-8 の下書き。残り" in out
+    out = capsys.readouterr().out; assert "書類の用意(SR-5・SR-8・推奨文案の AI下書き): 1項目、残り 1件" in out and "書類の用意 牛車腎気丸: SR-5 の下書き。残り" in out and "書類の用意 牛車腎気丸: SR-8 の下書き。残り" in out and "書類の用意 牛車腎気丸: 推奨文案 の下書き。残り 0件" in out and "確認 の下書き" not in out
     assert [k for k, _ in calls[n:]] == ["CIPN Grade2以上の発生", "QOL", "SR-8 CIPN Grade2以上の発生", "SR-8 QOL", "推奨文案"] and "41000007:AI下書き" in calls[n + 2][1]   # 根拠の文献が増えたら、SR-8 と推奨文案を作り直す
     assert RS.prepare_in_portal(Tok(), sleep=lambda s: None) == [] and "残りはありません" in capsys.readouterr().out
     res = SP.verify(Tok()); line = next((o, m) for o, m in res if m.startswith("採用候補の書類の用意")); assert line[0] is True and "対象 4件" in line[1] and "残り 0件" in line[1]
