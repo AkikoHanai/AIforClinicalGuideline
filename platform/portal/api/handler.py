@@ -110,8 +110,10 @@ class Forbidden(Exception):
 # ---------- 利用者 ----------
 # 人の識別は、アカウントの UID(Cognito が、アカウントごとに発行する、変わらない識別子。ログインの証明書の sub)で行う。
 # 氏名は、表示のためのデータであり、人の識別にも、権限の判定にも使わない。メールアドレスは、連絡と招待のためのデータであり、権限の判定に使わない。
-# 権限は、利用者の記録(USER。キーは UID)で決まる: roles(役割)、cqs(記録を変更できる CQ・FRQ の ID)、soron(原稿を変更できる総論のキー)。
-# 利用者の記録は、統括委員会の承認(または登録)の操作だけが作る。企画書の担当表の表記(姓)は、表示と、承認のときの候補に使うだけで、権限ではない。
+# 権限は、委員の記録(MEMBER。キーは委員の記録の番号)で決まる: roles(役割)、cqs(記録を変更できる CQ・FRQ の ID)、soron(原稿を変更できる総論のキー)。
+# 委員の記録は、アカウントより先に作る(企画書の名簿の委員ごとに 1件。内容は、統括委員会が「利用者」の画面で変える)。
+# 委員は、申請のときに、自分の委員の記録を選ぶ。統括委員会が確認して、その記録に、アカウントの UID を登録する(uid)。UID の登録がある記録だけが、ログインした人の権限になる。
+# 1件の記録に登録できるアカウントは 1つ。1つのアカウントを登録できる記録は 1件。企画書の担当表の表記(姓)は、表示用であり、権限ではない。
 def caller(event):
     claims = (((event.get("requestContext") or {}).get("authorizer") or {}).get("jwt") or {}).get("claims") or {}
     groups = claims.get("cognito:groups") or []
@@ -122,7 +124,7 @@ def caller(event):
     if not uid: return none                                                                   # UID のないログインは、認めない
     # メールアドレスが本人のものと確認されていないログインは、認めない(他人のメールアドレスを名乗れないようにする)
     if str(claims.get("email_verified", "")).lower() != "true": return {**none, "unverified": bool(email)}
-    u = get("USER", uid)                                                                      # 利用者の記録は、UID で引く(メールアドレス・氏名では引かない)
+    u = people().get(uid)                                                                     # 委員の記録は、登録された UID で引く(メールアドレス・氏名では引かない)
     if get("REVOKED", uid): groups = []                                                       # 削除された利用者は、ログインの有効期限の内でも、役割を持たない
     # 氏名は、表示用。統括委員長が承認した記録の氏名を使う。本人が変えられるログインの属性の氏名は、記録がない統括委員会の利用者(最初の設定)に限って、表示に使う
     name = roster_name((u or {}).get("name") or (claims.get("name") if set(groups) & ROLE_ADMIN else "") or "")
@@ -130,12 +132,12 @@ def caller(event):
 
 
 def people():
-    """UID → 利用者の記録"""
-    return {u["sk"]: u for u in query("USER")}
+    """UID → 委員の記録(アカウントの UID を登録済みの記録)"""
+    return {m["uid"]: m for m in query("MEMBER") if m.get("uid")}
 
 
 def labels(keys, snap=None, pp=None):
-    """記録の中の人のキー(UID)を、表示用の氏名にする: キー → 氏名。氏名は、利用者の記録の氏名。利用者の記録がないとき(削除された利用者)は、記録に残した氏名(snap)。
+    """記録の中の人のキー(UID)を、表示用の氏名にする: キー → 氏名。氏名は、委員の記録の氏名。UID の登録がないとき(登録を除いた利用者)は、記録に残した氏名(snap)。
     同じ氏名の人が 2人いるときは、2人目から番号を付けて区別する(表示が 1人に見えないように)。UID でないキー(以前の版が、氏名をキーにして保存した記録)は、そのまま表示する。"""
     pp = people() if pp is None else pp; snap = snap or {}; out = {}; used = {}
     for k in sorted(keys):
@@ -238,7 +240,8 @@ def seed(user):
     if not get("PHASE", "current"):
         put("PHASE", "current", {"phase": PHASES[2]}); n += 1  # CQ・FRQは承認済み。SRの実施中
     if n: audit(user, "初期データの作成", PLAN_VERSION, f"{n}件")
-    return {"created": n, "updated": changed}
+    made = seed_members(user)   # 委員の記録(企画書の名簿の委員ごとに 1件。まだない委員だけ)
+    return {"created": n, "updated": changed, "members": made}
 
 
 # ---------- 集計 ----------
@@ -391,7 +394,7 @@ def handler(event, context=None):
         return resp(500, {"error": "処理できませんでした。入力した内容を確認してください。続くときは、行った操作を、統括委員長に連絡してください"})
 
 
-AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
+AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "委員の記録の作成", "委員の記録の変更", "アカウントの登録", "アカウントの登録と招待", "アカウントの登録を除いた", "アカウントの登録の移行", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
 SORON_ONLY = {"me", "meta", "dashboard", "soron", "audit", "docs", "access", "update"}  # 総説執筆者だけの利用者が使える範囲(SRの流れとは分離)
 SR_ONLY = {"me", "meta", "dashboard", "cq", "papers", "f45", "sr8", "etd", "gl2023", "screening", "search", "audit", "export", "docs", "access", "update"}
 
@@ -415,7 +418,7 @@ def route(method, parts, body, user):
     if head == "admin" and parts[1:2] == ["seed"] and method == "POST":
         require(user, ROLE_ADMIN); return resp(200, seed(user))
     if head == "admin" and parts[1:2] == ["migrate-users"] and method == "POST":
-        # POST /admin/migrate-users  以前の版の利用者の記録(キーがメールアドレス)を、UID をキーにした記録に移す(setup_portal.sh が呼ぶ。何度実行してもよい)
+        # POST /admin/migrate-users  委員の記録を、企画書の名簿から作り、以前の版の利用者の記録を、委員の記録へのアカウントの登録に移す(setup_portal.sh が呼ぶ。何度実行してもよい)
         require(user, ROLE_ADMIN); return resp(200, migrate_users(user))
     if head == "admin" and parts[1:2] == ["redo-sr"]:
         # POST /admin/redo-sr {"version": "...", "old_queries": [検索計画の式]}  SR のやり直し(版ごとに 1回)  GET: 現在の版
@@ -495,7 +498,7 @@ def route(method, parts, body, user):
     return resp(404, {"error": "ありません"})
 
 
-# ---------- 利用者の記録(権限の設定) ----------
+# ---------- 委員の記録(権限の設定)と、アカウントの登録 ----------
 def account_uid(email):
     """このメールアドレスのアカウントの UID(Cognito の sub)。アカウントがなければ、空。"""
     if not USER_POOL or not email: return ""
@@ -519,36 +522,67 @@ def grant_text(roles, cqs, soron):
     return "役割: " + ("・".join(roles) or "なし") + "。変更できる CQ・FRQ: " + ("、".join(cq_name(x) for x in cqs) or "なし") + "。変更できる総論: " + ("、".join(soron) or "なし")
 
 
+def member(mid):
+    """委員の記録(番号で引く)。番号が空のとき、記録がないときは、None。"""
+    mid = str(mid or ""); return get("MEMBER", mid) if mid else None
+
+
+def member_view(m):
+    return {"id": m["sk"], "name": m.get("name", ""), "roles": list(m.get("roles") or []), "cqs": list(m.get("cqs") or []), "soron": list(m.get("soron") or []), "uid": m.get("uid", ""), "email": m.get("email", ""),
+            "registered_at": m.get("registered_at", "")}
+
+
+def register(m, uid, email, user):
+    """委員の記録に、アカウントの UID を登録する。戻り値: 登録できない理由(登録したときは、空)。1件の記録に 1つのアカウント、1つのアカウントに 1件の記録。"""
+    if m.get("uid") and m["uid"] != uid: return f"{m.get('name', '')} の記録には、別のアカウント({m.get('email', '')})が登録済みです。先に、その登録を除いてください"
+    other = people().get(uid)
+    if other and other["sk"] != m["sk"]: return f"このアカウントは、{other.get('name', '')} の記録に登録済みです。先に、その登録を除いてください"
+    if not m.get("roles"): return f"{m.get('name', '')} の記録に、役割が設定されていません。「利用者」の画面で、役割を設定してください"
+    m.update({"uid": uid, "email": email, "registered_at": now(), "registered_by": user.get("name") or user.get("email", "")}); put("MEMBER", m["sk"], m)
+    table().delete_item(Key={"pk": "REVOKED", "sk": uid}); return ""
+
+
 def users(method, parts, body, user):
-    # GET    /users          利用者の記録の一覧(統括委員会)
-    # POST   /users          利用者の記録を作る・変える {email または uid, name, roles, cqs, soron, invite}。権限は、ここに設定した内容だけで決まる
-    # DELETE /users/<uid>    利用者の記録を消し、役割を止める
-    require(user, ROLE_ADMIN)   # 利用者の一覧(氏名・メールアドレス・役割)は、統括委員会だけが見る
+    # GET    /users          委員の記録の一覧(統括委員会)
+    # POST   /users          委員の記録を変える {id, name, roles, cqs, soron}。権限は、ここに設定した内容だけで決まる
+    #                        {id, email, invite} を付けたときは、そのメールアドレスのアカウントの UID を、この記録に登録する(invite のときは、アカウントを作って招待メールを送る)
+    # DELETE /users/<id>     この記録から、アカウントの登録を除き、役割を止める(委員の記録は残る)
+    require(user, ROLE_ADMIN)   # 委員の記録の一覧(氏名・メールアドレス・役割)は、統括委員会だけが見る
     if method == "GET":
-        return resp(200, sorted(query("USER"), key=lambda u: u.get("name", "")))
+        return resp(200, [member_view(m) for m in sorted(query("MEMBER"), key=lambda m: m["sk"])])
     if method in ("POST", "PUT"):
-        uid = str(body.get("uid") or "").strip(); email = str(body.get("email") or "").strip().lower(); old = get("USER", uid) if uid else None
-        if uid and not old and not email: return resp(404, {"error": "利用者の記録がありません"})
-        email = email or (old or {}).get("email", "")
-        if not uid:   # メールアドレスで指定したとき: そのメールアドレスのアカウントの UID を、Cognito から得る(招待のときは、アカウントを作る)
-            if not email: return resp(400, {"error": "メールアドレスが必要です"})
-            if body.get("invite") and USER_POOL: invite(email, roster_name(body.get("name", "")), [g for g in body.get("roles", []) if g in GROUPS])
-            uid = account_uid(email); old = get("USER", uid) if uid else None
-            if not uid: return resp(400, {"error": "このメールアドレスのアカウントがありません。本人が、ポータルの Sign up でアカウントを作った後に登録するか、「招待する」を選んでください"})
-        name = roster_name(body["name"]) if "name" in body else (old or {}).get("name", ""); roles, cqs, soron, bad = grants(body, old)
+        m = member(body.get("id"))
+        if not m: return resp(404, {"error": "委員の記録がありません"})
+        if "name" in body:
+            if not roster_name(body["name"]): return resp(400, {"error": "氏名が必要です"})
+            m["name"] = roster_name(body["name"])
+        roles, cqs, soron, bad = grants(body, m)
         if bad: return resp(400, {"error": "存在しない CQ・FRQ または総論です: " + "、".join(bad)})
-        put("USER", uid, {"uid": uid, "email": email, "name": name, "roles": roles, "cqs": cqs, "soron": soron}); table().delete_item(Key={"pk": "REVOKED", "sk": uid})
-        try: synced = grant(email, roles)                                                           # Cognito のグループ(役割)を、記録に合わせる
-        except Exception as e: synced = f"{type(e).__name__}"
-        audit(user, "利用者の登録" + ("と招待" if body.get("invite") and USER_POOL else ""), name, grant_text(roles, cqs, soron)); return resp(200, {"uid": uid, "email": email, "name": name, "roles": roles, "cqs": cqs, "soron": soron, "invited": bool(body.get("invite") and USER_POOL), "synced": synced})
+        m.update({"roles": roles, "cqs": cqs, "soron": soron}); email = str(body.get("email") or "").strip().lower(); invited = bool(email and body.get("invite") and USER_POOL)
+        if email:   # アカウントの登録: そのメールアドレスのアカウントの UID を、Cognito から得る(招待のときは、アカウントを作る)
+            if m.get("uid") and m.get("email") != email: return resp(409, {"error": f"{m['name']} の記録には、別のアカウント({m.get('email', '')})が登録済みです。先に、その登録を除いてください"})
+            if invited: invite(email, m["name"], roles)
+            uid = account_uid(email)
+            if not uid: return resp(400, {"error": "このメールアドレスのアカウントがありません。本人が、ポータルの Sign up でアカウントを作った後に登録するか、「招待メールを送る」を選んでください"})
+            err = register(m, uid, email, user)
+            if err: return resp(409, {"error": err})
+        else: put("MEMBER", m["sk"], m)
+        synced = False
+        if m.get("uid"):
+            try: synced = grant(m.get("email", ""), roles)                                         # Cognito のグループ(役割)を、記録に合わせる
+            except Exception as e: synced = f"{type(e).__name__}"
+        audit(user, ("アカウントの登録" + ("と招待" if invited else "")) if email else "委員の記録の変更", m["name"], grant_text(roles, cqs, soron)); return resp(200, {**member_view(m), "invited": invited, "synced": synced})
     if method == "DELETE" and len(parts) > 1:
-        uid = parts[1]; u = get("USER", uid)
-        if not u: return resp(404, {"error": "利用者の記録がありません"})
-        table().delete_item(Key={"pk": "USER", "sk": uid})
-        put("REVOKED", uid, {"uid": uid, "email": u.get("email", ""), "name": u.get("name", ""), "at": now(), "by": user["name"] or user["email"]})   # 役割を、直ちに止める(ログインの有効期限を待たない)
-        try: revoked = grant(u.get("email", ""), [])                                                # Cognito のグループからも外す
+        m = member(parts[1])
+        if not m or not m.get("uid"): return resp(404, {"error": "アカウントが登録された委員の記録がありません"})
+        uid, email = m["uid"], m.get("email", "")
+        m.update({"uid": "", "email": "", "registered_at": "", "registered_by": ""}); put("MEMBER", m["sk"], m)
+        put("REVOKED", uid, {"uid": uid, "email": email, "name": m.get("name", ""), "at": now(), "by": user["name"] or user["email"]})   # 役割を、直ちに止める(ログインの有効期限を待たない)
+        a = get("ACCESS", uid)
+        if a: a.update({"status": "登録を除いた"}); put("ACCESS", uid, a)                           # このアカウントは、もう一度、申請できる
+        try: revoked = grant(email, [])                                                             # Cognito のグループからも外す
         except Exception as e: revoked = f"{type(e).__name__}"
-        audit(user, "利用者の削除", u.get("name") or u.get("email", ""), f"役割の停止: {revoked}"); return resp(200, {"ok": True, "revoked": revoked})
+        audit(user, "アカウントの登録を除いた", m.get("name") or email, f"{email}。役割の停止: {revoked}"); return resp(200, {"ok": True, "revoked": revoked})
     return resp(405, {"error": "方法が不正です"})
 
 
@@ -566,9 +600,10 @@ def invite(email, name, roles):
 
 
 # ---------- 利用申請(自己登録 → 統括委員長の承認) ----------
-# 委員は、ポータルの「Sign up」で自分のアカウントを作り(メールの確認コード)、氏名を申請する。統括委員長が承認するまで、ポータルの内容は何も見えない。
-# 承認は、申請したアカウント(UID)に、表示用の氏名、役割、記録を変更できる CQ・FRQ、原稿を変更できる総論を設定する操作(利用者の記録 USER を、UID をキーにして作る)。
-# 申請の氏名から、企画書の名簿に基づく候補(役割、CQ・FRQ、総論)を示す。候補は、承認の画面の初めの選択であり、権限ではない(承認する人が設定した内容だけが、権限になる)。
+# 委員は、ポータルの「Sign up」で自分のアカウントを作り(メールの確認コード)、委員の一覧(アカウントの登録がない委員の記録の氏名)から、自分の氏名を選んで申請する。
+# 統括委員長が承認するまで、ポータルの内容は何も見えない(申請の画面に出るのは、委員の氏名だけ。役割・担当は出さない)。
+# 承認は、申請者が選んだ委員の記録に、申請したアカウントの UID を登録する操作。権限の内容(役割、変更できる CQ・FRQ、変更できる総論)は、委員の記録に、先に設定してある。
+# 承認する人は、申請のメールアドレスが、選ばれた委員の本人のものかを確かめる。
 # 氏名の表記。企画書の名簿と、空白の有無・字体(例: 邊 と 辺、惠 と 恵)だけが違う氏名は、企画書の表記にそろえる(表示と、候補のため)。
 VARIANT = str.maketrans({"邊": "辺", "邉": "辺", "惠": "恵", "髙": "高", "﨑": "崎", "嵜": "崎", "濵": "浜", "濱": "浜", "齋": "斉", "齊": "斉", "斎": "斉", "澤": "沢", "廣": "広", "國": "国", "德": "徳", "眞": "真",
                          "瀨": "瀬", "櫻": "桜", "嶋": "島", "嶌": "島", "冨": "富", "𠮷": "吉", "繩": "縄", "聰": "聡", "繪": "絵", "采": "釆", "靜": "静", "榮": "栄", "條": "条", "彌": "弥", "曾": "曽", "增": "増", "藏": "蔵",
@@ -608,32 +643,59 @@ def roster_roles(name):
     return roles
 
 
+def member_plan(name):
+    """企画書の体制・担当表・総論の執筆者の表から、この氏名の委員の記録の内容(役割、変更できる CQ・FRQ、変更できる総論)を作る。"""
+    g = roster_grants(name); order = plan_order()
+    return {"roles": roster_roles(name), "cqs": sorted(g["cqs"], key=lambda x: (order.get(x, len(order)), x)), "soron": sorted(g["soron"])}
+
+
+def seed_members(user):
+    """企画書の名簿の委員ごとに、委員の記録を 1件作る(まだない委員だけ)。内容は、企画書から作る(member_plan)。すでにある記録は、変えない(統括委員会が「利用者」の画面で変えた内容を残す)。
+    origin は、作る元にした名簿の氏名(照合用)。同じ委員の記録を 2件作らないために使う。戻り値: 作った記録の氏名。"""
+    ms = query("MEMBER"); have = {m.get("origin") for m in ms}; n = max([int(m["sk"][1:]) for m in ms if m["sk"][1:].isdigit()] or [0]); made = []
+    for key, name in roster().items():
+        if key in have: continue
+        n += 1; put("MEMBER", f"M{n:03d}", {"id": f"M{n:03d}", "origin": key, "name": name, "uid": "", "email": "", **member_plan(name)}); made.append(name)
+    if made: audit(user, "委員の記録の作成", PLAN_VERSION, f"{len(made)}名(企画書の名簿から)")
+    return made
+
+
 def migrate_users(user):
-    """以前の版の記録(利用者の記録・利用申請・役割の停止。キーがメールアドレス)を、アカウントの UID をキーにした記録に移す。UID は、Cognito のアカウントから得る。
-    アカウントがないメールアドレスの記録は、移さずに残す(戻り値の missing)。権限のうち、変更できる CQ・FRQ と総論(cqs、soron)は、設定しない
-    (以前は、氏名と担当表の表記から判定していた。統括委員会が、「利用者」の画面で設定する)。何度実行してもよい。"""
-    moved, missing = [], []
+    """委員の記録を作り(seed_members)、以前の版の利用者の記録(USER。キーは、メールアドレス、または UID)を、委員の記録へのアカウントの登録に移す。何度実行してもよい。
+    以前の記録の氏名(統括委員長が承認した氏名)が、企画書の名簿の 1人と同じとき、その委員の記録に、アカウントの UID を登録する。以前の記録に設定があった役割・CQ・FRQ・総論は、その設定を残す。
+    アカウントがない、名簿に氏名がない、その委員の記録に別のアカウントが登録済み、のどれかの記録は、移さずに残す(戻り値の left。権限にはならない)。
+    戻り値の differs は、内容が企画書と異なる委員の記録の氏名、unlisted は、企画書の名簿にない委員の記録の氏名(変更はしない。確認のために返す)。"""
+    made = seed_members(user); ms = query("MEMBER"); by_origin = {m.get("origin"): m for m in ms}; bound = {m["uid"]: m["sk"] for m in ms if m.get("uid")}; moved, left = [], []
     for u in query("USER"):
-        if "@" not in u["sk"]: continue
-        uid = account_uid(u["sk"])
-        if not uid: missing.append(u["sk"]); continue
-        if not get("USER", uid): put("USER", uid, {"uid": uid, "email": u["sk"], "name": u.get("name", ""), "roles": list(u.get("roles") or []), "cqs": [], "soron": []})
-        table().delete_item(Key={"pk": "USER", "sk": u["sk"]}); moved.append(u["sk"])
-    for pk in ("ACCESS", "REVOKED"):
+        email = u.get("email") or (u["sk"] if "@" in u["sk"] else ""); uid = account_uid(u["sk"]) if "@" in u["sk"] else u["sk"]; m = by_origin.get(name_key(u.get("name", "")))
+        why = "アカウントがない" if not uid else "企画書の名簿に氏名がない" if not m else "別のアカウントが登録済み" if (m.get("uid") or uid) != uid or bound.get(uid, m["sk"]) != m["sk"] else ""
+        if why: left.append(f"{u.get('name') or '氏名なし'}({email or u['sk']}。{why})"); continue
+        if not m.get("uid"):
+            for k in ("roles", "cqs", "soron"):
+                if u.get(k): m[k] = list(u[k])
+            m.update({"uid": uid, "email": email, "registered_at": now(), "registered_by": "以前の版の利用者の記録"}); put("MEMBER", m["sk"], m); bound[uid] = m["sk"]; moved.append(m["name"])
+            try: grant(email, m["roles"])                                                           # Cognito のグループ(役割)を、記録に合わせる
+            except Exception: pass
+        table().delete_item(Key={"pk": "USER", "sk": u["sk"]})
+    for pk in ("ACCESS", "REVOKED"):   # キーがメールアドレスの記録を、UID をキーにした記録にする
         for a in query(pk):
             if "@" not in a["sk"]: continue
             uid = a.get("sub") or account_uid(a["sk"])
             if not uid: continue
             if not get(pk, uid): put(pk, uid, {**{k: v for k, v in a.items() if k not in ("pk", "sk", "updated_at", "sub")}, "uid": uid, "email": a.get("email") or a["sk"]})
             table().delete_item(Key={"pk": pk, "sk": a["sk"]})
-    us = query("USER"); unset = sorted(u.get("name") or u.get("email", "") for u in us if "@" not in u["sk"] and "SR委員" in (u.get("roles") or []) and not u.get("cqs"))
-    if moved: audit(user, "利用者の記録の移行", "利用者", f"UID をキーにした記録に移した {len(moved)}名。アカウントがなく、移していない {len(missing)}名")
-    return {"moved": len(moved), "missing": missing, "users": sum(1 for u in us if "@" not in u["sk"]), "sr_without_cqs": unset}
+    for a in query("ACCESS"):          # 以前の版の、承認待ちの申請(氏名の入力): 氏名が名簿の 1人と同じとき、その委員の記録を選んだ申請にする
+        m = by_origin.get(name_key(a.get("name", "")))
+        if a.get("status") == "承認待ち" and not a.get("member") and m: a["member"] = m["sk"]; put("ACCESS", a["sk"], a)
+    if moved: audit(user, "アカウントの登録の移行", "委員の記録", f"以前の版の利用者の記録から、アカウントを登録した {len(moved)}名。移していない記録 {len(left)}件")
+    ms = sorted(query("MEMBER"), key=lambda m: m["sk"]); ros = roster(); same = lambda m: all(list(m.get(k) or []) == v for k, v in member_plan(ros[m["origin"]]).items())
+    return {"made": made, "members": len(ms), "registered": sum(1 for m in ms if m.get("uid")), "moved": moved, "left": left,
+            "differs": [m.get("name", "") for m in ms if m.get("origin") in ros and not same(m)], "unlisted": [m.get("name", "") for m in ms if m.get("origin") not in ros]}
 
 
 def roster_grants(name):
-    """企画書の担当表・総論の執筆者の表から、この氏名の委員の、担当の候補(CQ・FRQ の ID、総論のキー)を返す。
-    候補であり、権限ではない。承認の画面に、初めの選択として出すだけで、権限は、承認する人が設定した内容で決まる。表記が名簿の 1人だけを指すときに限り、候補にする。"""
+    """企画書の担当表・総論の執筆者の表から、この氏名の委員の担当(CQ・FRQ の ID、総論のキー)を返す。委員の記録を作るとき(seed_members)の内容に使う。
+    権限は、委員の記録の内容で決まる(この関数の結果では決まらない)。表記が名簿の 1人だけを指すときに限り、その委員の担当にする。"""
     n = name_key(name); plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8"))
     if not n: return {"cqs": [], "soron": []}
     return {"cqs": [it["id"] for it in plan_items(plan) if any(roster_member(x) == n for x in it["担当"])],
@@ -651,39 +713,41 @@ def grant(email, roles):
 
 
 def access(method, parts, body, user):
-    # GET  /access/me                 自分の申請の状態
-    # POST /access/request            申請(氏名・所属)。承認の前は、これだけが使える
+    # GET  /access/me                 自分の申請の状態。承認の前は、選べる委員の一覧(アカウントの登録がない委員の記録の、番号と氏名)も返す
+    # POST /access/request            申請 {member: 自分の委員の記録の番号}。承認の前は、これだけが使える
     # GET  /access                    申請の一覧(統括委員会)
-    # POST /access/<uid>/approve      承認: このアカウント(UID)に、表示用の氏名、役割、変更できる CQ・FRQ、変更できる総論を設定する(利用者の記録を作る)
+    # POST /access/<uid>/approve      承認: 申請者が選んだ委員の記録に、このアカウント(UID)を登録する
     # POST /access/<uid>/reject       却下
     me = user["uid"]; sub = parts[1] if len(parts) > 1 else ""
-    if method == "GET" and sub == "me": return resp(200, {"email": user["email"], "groups": user["groups"], "request": get("ACCESS", me)})
+    if method == "GET" and sub == "me":
+        out = {"email": user["email"], "groups": user["groups"], "request": get("ACCESS", me)}; ms = query("MEMBER"); mine = next((m for m in ms if m.get("uid") == me), None)
+        if mine: out["request"] = {**(out["request"] or {}), "status": "承認済み", "name": mine.get("name", "")}   # 統括委員会が「利用者」の画面で登録した場合も、登録済みと表示する(ログインし直すと、使える)
+        elif not user["groups"]: out["members"] = sorted(({"id": m["sk"], "name": m.get("name", "")} for m in ms if not m.get("uid")), key=lambda x: x["name"])
+        return resp(200, out)
     if method == "POST" and sub == "request":
         if user["groups"]: return resp(409, {"error": "すでに承認されています"})
-        name = roster_name(body.get("name", "")); aff = str(body.get("affiliation", "")).strip()[:100]
-        if not name or len(name) > 40: return resp(400, {"error": "氏名を入力してください(例: 華井明子)"})
-        old = get("ACCESS", me)
-        if old and old.get("status") == "承認済み": return resp(200, old)
-        cand = roster_grants(name)   # 申請者が入力した氏名から、名簿に基づく候補を出す(候補であり、権限ではない。承認する人が、アカウントの持ち主を確かめて、設定する)
-        rec = put("ACCESS", me, {"uid": me, "email": user["email"], "name": name, "affiliation": aff, "status": "承認待ち", "requested_at": now(), "suggest": roster_roles(name), "suggest_cqs": cand["cqs"], "suggest_soron": cand["soron"]})
-        audit(user, "利用申請", name, f"所属: {aff}。名簿に基づく役割の候補: {'・'.join(rec['suggest']) or 'なし(名簿に氏名がない)'}"); return resp(200, rec)
+        if me in people(): return resp(409, {"error": "このアカウントは、すでに登録されています。ログインし直してください"})
+        m = member(body.get("member"))
+        if not m: return resp(400, {"error": "委員の一覧から、ご自分の氏名を選んでください"})
+        if m.get("uid"): return resp(409, {"error": "この委員には、すでにアカウントが登録されています。統括委員長に連絡してください"})
+        rec = put("ACCESS", me, {"uid": me, "email": user["email"], "member": m["sk"], "name": m.get("name", ""), "status": "承認待ち", "requested_at": now()})
+        audit(user, "利用申請", m.get("name", ""), f"アカウント {user['email']} が、委員の記録 {m.get('name', '')} を選んで申請"); return resp(200, rec)
     require(user, ROLE_ADMIN)
     if method == "GET" and not sub: return resp(200, sorted(query("ACCESS"), key=lambda a: (a.get("status") != "承認待ち", a.get("requested_at", ""))))
     a = get("ACCESS", sub) if sub else None
     if not a: return resp(404, {"error": "申請がありません"})
     act = parts[2] if len(parts) > 2 else ""; uid = a["sk"]
     if method == "POST" and act == "approve":
-        name = roster_name(body.get("name") or a["name"]); roles, cqs, soron, bad = grants(body)
-        if not roles: return resp(400, {"error": "役割を 1つ以上、選んでください"})
-        if bad: return resp(400, {"error": "存在しない CQ・FRQ または総論です: " + "、".join(bad)})
-        same = [u.get("email", "") for u in query("USER") if u.get("name") == name and u["sk"] != uid]
-        if same: return resp(409, {"error": f"同じ氏名の利用者が、すでに登録されています({'、'.join(same)})。同じ人に、2つのアカウントを承認すると、2名の独立した判定が保てません。別の人のときは、氏名を、区別できる表記にしてください"})
-        put("USER", uid, {"uid": uid, "email": a.get("email", ""), "name": name, "roles": roles, "cqs": cqs, "soron": soron}); table().delete_item(Key={"pk": "REVOKED", "sk": uid}); granted = grant(a.get("email", ""), roles)
-        a.update({"status": "承認済み", "approved_by": user["name"] or user["email"], "approved_at": now(), "roles": roles, "cqs": cqs, "soron": soron, "name": name}); put("ACCESS", uid, a)
-        audit(user, "利用申請の承認", name, grant_text(roles, cqs, soron)); return resp(200, {**a, "granted": granted})
+        m = member(a.get("member"))
+        if not m: return resp(400, {"error": "この申請には、委員の記録の選択がありません。却下して、申請者に、申請し直すよう依頼してください"})
+        err = register(m, uid, a.get("email", ""), user)
+        if err: return resp(409, {"error": err})
+        granted = grant(a.get("email", ""), m["roles"])
+        a.update({"status": "承認済み", "approved_by": user["name"] or user["email"], "approved_at": now(), "name": m.get("name", "")}); put("ACCESS", uid, a)
+        audit(user, "利用申請の承認", m.get("name", ""), f"アカウント {a.get('email', '')} を登録。" + grant_text(m["roles"], m.get("cqs") or [], m.get("soron") or [])); return resp(200, {**a, "granted": granted, "member_record": member_view(m)})
     if method == "POST" and act == "reject":
         a.update({"status": "却下", "rejected_by": user["name"] or user["email"], "rejected_at": now(), "reason": str(body.get("reason", ""))[:200]}); put("ACCESS", uid, a)
-        audit(user, "利用申請の却下", a["name"], a.get("reason", "")); return resp(200, a)
+        audit(user, "利用申請の却下", a.get("name", ""), a.get("reason", "")); return resp(200, a)
     return resp(405, {"error": "方法が不正です"})
 
 
@@ -698,11 +762,11 @@ VOTE_MAX_ROUNDS = 3
 def vote_pool(c, excl):
     """投票者(UID)と、除外した利用者(UID): この CQ・FRQ の記録を変更できる利用者(SR担当)、投票除外(COI)"""
     voters, sr_ex, coi_ex = [], [], []
-    for u in query("USER"):
+    for uid, u in people().items():
         if not (set(u.get("roles", [])) & {"統括委員会", "作成グループ"}): continue
-        if is_assignee(u, c): sr_ex.append(u["sk"]); continue
-        if u["sk"] in {e.get("uid") for e in excl}: coi_ex.append(u["sk"]); continue
-        voters.append(u["sk"])
+        if is_assignee(u, c): sr_ex.append(uid); continue
+        if uid in {e.get("uid") for e in excl}: coi_ex.append(uid); continue
+        voters.append(uid)
     return sorted(voters), sr_ex, coi_ex
 
 
@@ -743,18 +807,18 @@ def vote(method, parts, body, user):
         d = {"cq": cqid, "title": c["title"], "rec": etd_.get("rec_draft", ""), "scope_note": etd_.get("scope_note", ""), "etd_status": etd_.get("status", "下書き"), "strength_labels": STRENGTH, "choices": VOTE_CHOICES,
              "sr8": [{"outcome": r.get("outcome"), "certainty": r.get("certainty", "")} for r in query("SR8", f"{cqid}#")], "rounds": out, "me": mine, "max_rounds": VOTE_MAX_ROUNDS}
         if admin:
-            pool, sr_ex, coi_ex = vote_pool(c, excl); name_of = {u["sk"]: u.get("name", "") for u in query("USER")}
+            pool, sr_ex, coi_ex = vote_pool(c, excl); name_of = {k: u.get("name", "") for k, u in people().items()}
             pend = [name_of.get(e, e) for e in (cur["eligible"] if cur and cur["status"] == "受付中" else []) if not get("VOTED", f"{cqid}#{cur['round']}#{e}")]
             d["admin"] = {"exclusions": excl, "pool": [name_of.get(e, e) for e in pool], "sr_excluded": [name_of.get(e, e) for e in sr_ex], "not_voted": pend}
         return resp(200, d)
     if method == "PUT" and act == "exclusions":
         require(user, ROLE_ADMIN)
         if cur and cur["status"] == "受付中": return resp(409, {"error": "ラウンドの受付中は、投票除外を変更できません"})
-        items = []; by_email = {u.get("email", ""): u["sk"] for u in query("USER")}
+        items = []; by_email = {u.get("email", ""): k for k, u in people().items()}
         for it in body.get("items") or []:
             e = str(it.get("email", "")).strip().lower(); rs = str(it.get("reason", "")).strip()
             if not e or not rs: return resp(400, {"error": "投票除外には、メールアドレスと理由が必要です"})
-            if e not in by_email: return resp(400, {"error": f"このメールアドレスの利用者の記録がありません: {e}"})
+            if e not in by_email: return resp(400, {"error": f"このメールアドレスのアカウントを登録した委員の記録がありません: {e}"})
             items.append({"uid": by_email[e], "email": e, "reason": rs[:200]})
         put("VOTEEXCL", cqid, {"items": items}); audit(user, "投票除外の登録", cqid, f"{len(items)}名: " + "、".join(f"{i['email']}({i['reason']})" for i in items)); return resp(200, {"items": items})
     if method == "POST" and act == "open":
@@ -814,13 +878,13 @@ def roster_member(notation):
 
 
 def is_assignee(user, c):
-    """この CQ・FRQ の記録を変更できる利用者か。利用者の記録(USER。キーは UID)の cqs に、この項目の ID があるとき。
+    """この CQ・FRQ の記録を変更できる利用者か。その人の UID を登録した委員の記録(MEMBER)の cqs に、この項目の ID があるとき。
     氏名と、企画書の担当表の表記(c["assignees"]。表示用)は、判定に使わない。"""
     return bool(c) and c.get("id") in (user.get("cqs") or [])
 
 
 def is_author(user, s_):
-    """この総論の原稿を変更できる利用者か。利用者の記録の soron に、この総論のキーがあるとき。氏名と、企画書の執筆者の表記(表示用)は、判定に使わない。"""
+    """この総論の原稿を変更できる利用者か。その人の UID を登録した委員の記録の soron に、この総論のキーがあるとき。氏名と、企画書の執筆者の表記(表示用)は、判定に使わない。"""
     return bool(s_) and s_.get("key") in (user.get("soron") or [])
 
 
@@ -1947,11 +2011,11 @@ def paper_view(p, user, ai=None):
 
 
 def pair_status(c, cands, recs):
-    """この CQ・FRQ の記録を変更できる利用者(利用者の記録の cqs)ごとの、判定を記録した文献の件数(一次・二次)。判定の内容は含めない。"""
+    """この CQ・FRQ の記録を変更できる利用者(アカウントを登録した委員の記録の cqs)ごとの、判定を記録した文献の件数(一次・二次)。判定の内容は含めない。"""
     out = []
-    for u in sorted(query("USER"), key=lambda u: u.get("name", "")):
+    for u in sorted(people().values(), key=lambda u: u.get("name", "")):
         if not is_assignee(u, c): continue
-        mine = [r for cd in cands for r in recs.get(cd["pmid"], []) if r.get("reviewer") == u["sk"]]
+        mine = [r for cd in cands for r in recs.get(cd["pmid"], []) if r.get("reviewer") == u["uid"]]
         out.append({"name": u.get("name", ""), "s1_done": sum(1 for r in mine if (r.get("s1") or {}).get("decision")), "s2_done": sum(1 for r in mine if (r.get("s2") or {}).get("decision"))})
     return out
 
