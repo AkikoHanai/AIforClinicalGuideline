@@ -91,7 +91,7 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
             ev = "; ".join(f"{ja}: {', '.join(it.get(k, {}).get('evidence') or [])} {it.get(k, {}).get('quote', '')}".strip() for k, ja in zip(ITEM_KEYS, ITEM_JA) if it.get(k, {}).get("evidence") or it.get(k, {}).get("quote"))
             ws.append([o, f["pmid"], p.get("title", ""), (p.get("chars") or {}).get("design", "")] + [v(it.get(k, {}).get("v")) for k in ITEM_KEYS]
                       + [v(cnt.get("ctrl_num")), v(cnt.get("ctrl_den")), v(cnt.get("int_num")), v(cnt.get("int_den")), v(ef.get("measure")), v(ef.get("value")), v(ef.get("ci_low")), v(ef.get("ci_high")),
-                         f.get("instrument", ""), ev, f.get("fixed_by", ""), "・".join(f.get("based_on") or []), f.get("note", ""), "確定"])
+                         f.get("instrument", ""), ev, f.get("fixed_by", ""), "・".join(f.get("based_on_names") or f.get("based_on") or []), f.get("note", ""), "確定"])
         done = {f["pmid"] for f in finals if f["outcome"] == o}
         for f in sorted((x for x in drafts if x["outcome"] == o and x["pmid"] not in done), key=lambda x: x["pmid"]):   # 確定の前の文献: AI下書き(委員が確認・修正する)
             p = pmap.get(f["pmid"], {}); it = f.get("items", {}); cnt = f.get("counts") or {}; ef = f.get("effect") or {}

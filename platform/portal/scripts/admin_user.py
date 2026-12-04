@@ -248,7 +248,9 @@ class Session:
             self.fn = cands[0]
             groups = [g["GroupName"] for g in idp.admin_list_groups_for_user(UserPoolId=OUT["UserPoolId"], Username=email)["Groups"]]
             if not groups: raise RuntimeError(f"{email} はどのグループにも入っていません")
-            self.claims = {"email": email, "email_verified": "true", "cognito:groups": groups}   # IAM の権限で、関数を直接呼ぶ(API の認証を通らない)
+            uid = next((a["Value"] for a in idp.admin_get_user(UserPoolId=OUT["UserPoolId"], Username=email).get("UserAttributes", []) if a["Name"] == "sub"), "")
+            if not uid: raise RuntimeError(f"{email} のアカウントの UID が、取得できません")
+            self.claims = {"email": email, "email_verified": "true", "cognito:groups": groups, "sub": uid}   # IAM の権限で、関数を直接呼ぶ(API の認証を通らない)。利用者は、アカウントの UID で識別する
             print(f"AWS 認証情報で実行(利用者 {email}、グループ {'・'.join(groups)})")
         except Exception as e:
             if self.fn is not None or "特定できません" in str(e) or "グループ" in str(e): raise
@@ -292,6 +294,15 @@ def post(path, tok, data):
 
 def seed(email):
     post("/admin/seed", token(email), {})
+
+
+def migrate_users(email):
+    """以前の版の利用者の記録(キーがメールアドレス)を、アカウントの UID をキーにした記録に移す。"""
+    r = token(email).call("POST", "/admin/migrate-users", {})
+    if "error" in r: raise SystemExit(r["error"])
+    print(f"利用者の記録: {r['users']}名(今回、UID をキーにした記録に移した {r['moved']}名)")
+    if r["missing"]: print("  アカウントがなく、移していない記録:", "、".join(r["missing"]))
+    if r["sr_without_cqs"]: print("  変更できる CQ・FRQ が未設定の SR委員(「利用者」の画面で設定してください):", "、".join(r["sr_without_cqs"]))
 
 
 def gl2023(path, email):

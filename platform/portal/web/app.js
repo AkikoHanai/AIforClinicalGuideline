@@ -58,7 +58,11 @@
   const isAdmin = () => can("統括委員会", "事務局");
   const isLead = () => can("統括委員会", "事務局", "SR委員長");
   const isGroup = () => can("統括委員会", "作成グループ", "SR委員長", "事務局");
-  const own = (c) => S.me.name && c.assignees.some((a) => S.me.name.startsWith(a));
+  const own = (c) => (S.me.cqs || []).includes(c?.id);   // この CQ・FRQ の記録を変更できるか(統括委員長が、承認のときに設定した内容。氏名や担当表の表記では決めない)
+  const ownSoron = (s) => (S.me.soron || []).includes(s?.key);   // この総論の原稿を変更できるか(同上)
+  const pick = (cls, items, on) => items.map(([v, t]) => `<label class="tag"><input type="checkbox" class="${cls}" value="${esc(v)}" ${(on || []).includes(v) ? "checked" : ""}> ${esc(t)}</label>`).join("");   // 選択の欄(役割、CQ・FRQ、総論)
+  const picked = (el, cls) => [...el.querySelectorAll("." + cls + ":checked")].map((c) => c.value);
+  const cqItems = () => S.cqs.map((c) => [c.id, c.title]), cqNames = (ids) => (ids || []).map((i) => (S.cqs.find((c) => c.id === i) || {}).title || i).join("、");
   const tag = (v, cls) => `<span class="tag ${cls || (v === "完了" || v === "確定" ? "ok" : v && v !== "未着手" ? "run" : "")}">${esc(v)}</span>`;
   const sel = (opts, cur, attrs = "", blank = false) => `<select class="sm" ${attrs}>${blank ? '<option value="">—</option>' : ""}${opts.map((o) => `<option value="${esc(o)}" ${String(o) === String(cur) ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
   const selL = (opts, labels, cur, attrs = "") => `<select class="sm" ${attrs}><option value="">—</option>${opts.map((o) => `<option value="${esc(o)}" ${String(o) === String(cur) ? "selected" : ""}>${esc(labels[o] || o)}</option>`).join("")}</select>`;   // 値と表示名が違う選択肢
@@ -235,7 +239,7 @@
           <div class="row">${ed && text && !ai?.items ? `<button id="draftBtn">AI下書きを作る</button>` : ""}  ${ai && ai.status !== "下書き" ? `<span class="small">AI下書き: ${esc(ai.status || "")} ${ai.error ? esc(ai.error) : ""}</span>` : ""}</div>
           <div class="scroll"><table class="f45"><tr><th>項目</th>${ai?.items ? "<th>AI下書き</th>" : ""}<th>自分(${esc(S.me.name || "—")})</th>${otherCols.map(([n]) => `<th>${esc(n)}</th>`).join("")}${d.reconcile_open || fin || isLead() ? "<th>確定</th>" : ""}</tr>
             ${K.map((k, i) => `<tr><td>${esc(JA[i])}</td>${ai?.items ? `<td>${cell(ai, k, false)}</td>` : ""}<td data-col="mine">${mineCell(k)}</td>${otherCols.map(([, r]) => `<td>${cell(r, k, false)}</td>`).join("")}
-              ${d.reconcile_open || fin || isLead() ? `<td data-col="final">${cell(fin || mine, k, (d.reconcile_open && d.submitted.includes(S.me.name)) || isLead())}</td>` : ""}</tr>`).join("")}</table></div>
+              ${d.reconcile_open || fin || isLead() ? `<td data-col="final">${cell(fin || mine, k, (d.reconcile_open && d.submitted_me) || isLead())}</td>` : ""}</tr>`).join("")}</table></div>
           ${ai?.items ? `<p class="note">AI下書き: 測定尺度 <b>${esc(ai.study?.instrument || "記載なし")}</b>。対照群 ${nz(ai.counts?.ctrl_num)} / ${nz(ai.counts?.ctrl_den)}、介入群 ${nz(ai.counts?.int_num)} / ${nz(ai.counts?.int_den)}。効果 ${ai.effect?.measure && ai.effect.measure !== "null" ? `${esc(ai.effect.measure)} ${nz(ai.effect.value)} [${nz(ai.effect.ci_low)}, ${nz(ai.effect.ci_high)}]` : "記載なし"}。
             根拠 ${(ai.numbers?.evidence || []).map((e) => `<a href="#" data-para="${esc(e)}">${esc(e)}</a>`).join(" ") || "なし"} ${esc(ai.numbers?.quote || "")}</p>` : ""}
           <div class="row"><label class="small">測定尺度 <input id="instrument" value="${esc(mine.instrument || ai?.study?.instrument || "")}" size="24"></label>
@@ -243,7 +247,7 @@
             <label class="small">介入群 分子/分母 <input id="inum" value="${esc(dv(mine.counts?.int_num, ai?.counts?.int_num))}" size="4">/<input id="iden" value="${esc(dv(mine.counts?.int_den, ai?.counts?.int_den))}" size="4"></label>
             <label class="small">効果指標 ${sel(["RR", "OR", "HR", "MD", "SMD"], dv(mine.effect?.measure, ai?.effect?.measure), 'id="emeas"', true)} <input id="eval" value="${esc(dv(mine.effect?.value, ai?.effect?.value))}" size="6"> 95%信頼区間 [<input id="elo" value="${esc(dv(mine.effect?.ci_low, ai?.effect?.ci_low))}" size="6">, <input id="ehi" value="${esc(dv(mine.effect?.ci_high, ai?.effect?.ci_high))}" size="6">]</label></div>
           <div class="row"><label class="small">備考 <input id="note45" value="${esc(mine.note || "")}" size="60"></label></div>
-          <div class="row">${ed ? `<button id="save45">一時保存</button> <button id="submit45" class="approve">承認する</button>` : ""} ${(d.reconcile_open && d.submitted.includes(S.me.name)) || isLead() ? `<button id="final45" class="approve">照合の結果を確定する</button>` : ""}</div>
+          <div class="row">${ed ? `<button id="save45">一時保存</button> <button id="submit45" class="approve">承認する</button>` : ""} ${(d.reconcile_open && d.submitted_me) || isLead() ? `<button id="final45" class="approve">照合の結果を確定する</button>` : ""}</div>
           ${ai?.paragraphs_used ? `<p class="small">AI下書きの根拠: ${ai.paragraphs_used.length} 段落(${ai.basis === "抄録" ? "抄録" : "Method・Result"})。モデル ${esc(ai.model)}</p>` : ""}</div></div>`;
       if (text) wireParas($("#paraBox"));
       $("#pdfBtn")?.addEventListener("click", async () => { try { const r = await api(`/papers/${cqid}/${pmid}/pdf-url`); window.open(r.url, "_blank"); } catch (e) { toast(e.message, true); } });
@@ -346,12 +350,12 @@
     async soron(m) {
       const list = await api("/soron"); const admin = isAdmin();
       const mineOnly = !admin && !isLead();
-      const rows = list.filter((s) => !mineOnly || (S.me.name && s.author.split("・").some((a) => a && S.me.name.startsWith(a))));
+      const rows = list.filter((s) => !mineOnly || ownSoron(s));
       m.innerHTML = `<h2>総論(A〜N)の執筆・査読</h2>
         <ol class="steps"><li>行の「依頼書・2023年版」を開く</li><li>依頼書を修正した原稿(Word)を提出し、状態を「査読中」にして保存する</li><li>統括委員会が、査読コメントを書く</li><li>修正版を提出する</li><li>統括委員会が「完了」にする</li></ol>
         ${can("統括委員会", "事務局", "総説執筆者") ? `<div class="row">${manual("3. 手順", "総説執筆者の手順書")}</div>` : ""}
         <table><tr><th>項目</th><th>タイトル</th><th>担当</th><th>状態</th><th>期限</th><th>最新の原稿</th><th>査読コメント</th><th>備考</th><th></th></tr>
-        ${rows.map((s) => { const o = S.me.name && s.author.split("・").some((a) => a && S.me.name.startsWith(a)); const ed = o || admin;
+        ${rows.map((s) => { const o = ownSoron(s); const ed = o || admin;
           return `<tr data-key="${esc(s.key)}"><td class="nw">${esc(s.label)}</td><td class="w">${esc(s.title)}</td><td class="nw">${esc(s.author)}</td>
             <td>${ed ? sel(S.meta.soron_states.filter((x) => admin || x !== "完了"), s.status, "data-status") : tag(s.status)}</td>
             <td>${ed ? `<input type="date" data-due value="${esc(s.due || "")}">` : esc(s.due || "")}</td>
@@ -527,23 +531,19 @@
     },
 
     async access(m) {
-      const list = await api("/access"); const pend = list.filter((a) => a.status === "承認待ち"); const G = S.meta.groups;
-      const roleBoxes = (a) => G.map((g) => `<label class="tag"><input type="checkbox" class="aRole" value="${esc(g)}" ${(a.suggest || []).includes(g) ? "checked" : ""}> ${esc(g)}</label>`).join("");
-      m.innerHTML = `<h2>利用申請</h2><p class="small">役割を選んで承認する。承認された委員は、ログインし直す。</p>
+      const list = await api("/access"); const pend = list.filter((a) => a.status === "承認待ち"); const G = S.meta.groups.map((g) => [g, g]); const so = (await api("/soron")).map((x) => [x.key, "総論" + x.label]);
+      m.innerHTML = `<h2>利用申請</h2><p class="small">承認は、申請したアカウントに、役割と、記録を変更できる CQ・FRQ・総論を設定する操作です。</p>
+        <p class="small">初めの選択は、申請の氏名と企画書の名簿から出した候補です。メールアドレスが本人のものかを確かめて、設定します。</p><p class="small">承認された委員は、ログインし直す。</p>
         <div class="card"><h3>承認待ち(${pend.length}件)</h3>
-          ${pend.length ? `<div class="row"><button id="aAll" class="approve">氏名が名簿と一致する申請(${pend.filter((a) => (a.suggest || []).length).length}件)を、一括承認する</button></div>` : ""}
-          <table><tr><th>申請日</th><th>氏名</th><th>メールアドレス</th><th>所属</th><th>役割</th><th>操作</th></tr>
-          ${pend.map((a) => `<tr data-email="${esc(a.email)}"><td class="nw">${esc((a.requested_at || "").slice(0, 10))}</td><td>${esc(a.name)}${(a.suggest || []).length ? "" : ' <span class="tag warn">名簿にない氏名</span>'}</td><td>${esc(a.email)}</td><td>${esc(a.affiliation || "")}</td><td>${roleBoxes(a)}</td>
-            <td class="nw"><button class="approve" data-ok>承認</button> <button data-no>却下</button></td></tr>`).join("") || '<tr><td colspan="6" class="muted">承認待ちの申請はありません</td></tr>'}</table></div>
-        <div class="card"><h3>処理済み</h3><table><tr><th>氏名</th><th>メールアドレス</th><th>状態</th><th>役割・理由</th></tr>
-          ${list.filter((a) => a.status !== "承認待ち").map((a) => `<tr><td>${esc(a.name)}</td><td>${esc(a.email)}</td><td>${esc(a.status)}</td><td>${esc((a.roles || []).join("・") || a.reason || "")}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">なし</td></tr>'}</table></div>`;
-      const approve = async (email, roles) => api(`/access/${encodeURIComponent(email)}/approve`, "POST", { roles });
-      m.querySelectorAll("button[data-ok]").forEach((b) => b.addEventListener("click", async () => { const tr = b.closest("tr"); const roles = [...tr.querySelectorAll(".aRole:checked")].map((c) => c.value);
-        try { await approve(tr.dataset.email, roles); toast("承認しました"); render(); } catch (e) { toast(e.message, true); } }));
+          ${pend.map((a) => `<table data-uid="${esc(a.uid)}" style="margin-bottom:12px"><tr><th>申請</th><td>${esc((a.requested_at || "").slice(0, 10))} ${esc(a.name)}${(a.suggest || []).length ? "" : ' <span class="tag warn">名簿にない氏名</span>'} ${esc(a.email)} ${esc(a.affiliation || "")}</td></tr>
+            <tr><th>役割</th><td>${pick("aRole", G, a.suggest)}</td></tr><tr><th>変更できる CQ・FRQ</th><td>${pick("aCq", cqItems(), a.suggest_cqs)}</td></tr><tr><th>変更できる総論</th><td>${pick("aSo", so, a.suggest_soron)}</td></tr>
+            <tr><th>操作</th><td><button class="approve" data-ok>承認</button> <button data-no>却下</button></td></tr></table>`).join("") || '<p class="muted">承認待ちの申請はありません</p>'}</div>
+        <div class="card"><h3>処理済み</h3><table><tr><th>氏名</th><th>メールアドレス</th><th>状態</th><th>役割・理由</th><th>変更できる CQ・FRQ</th><th>変更できる総論</th></tr>
+          ${list.filter((a) => a.status !== "承認待ち").map((a) => `<tr><td>${esc(a.name)}</td><td>${esc(a.email)}</td><td>${esc(a.status)}</td><td>${esc((a.roles || []).join("・") || a.reason || "")}</td><td>${esc(cqNames(a.cqs))}</td><td>${esc((a.soron || []).join("、"))}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">なし</td></tr>'}</table></div>`;
+      m.querySelectorAll("button[data-ok]").forEach((b) => b.addEventListener("click", async () => { const tr = b.closest("table");
+        try { await api(`/access/${encodeURIComponent(tr.dataset.uid)}/approve`, "POST", { roles: picked(tr, "aRole"), cqs: picked(tr, "aCq"), soron: picked(tr, "aSo") }); toast("承認しました"); render(); } catch (e) { toast(e.message, true); } }));
       m.querySelectorAll("button[data-no]").forEach((b) => b.addEventListener("click", async () => { const why = window.prompt("却下の理由(申請者に表示されます)", "委員ではない"); if (why === null) return;
-        try { await api(`/access/${encodeURIComponent(b.closest("tr").dataset.email)}/reject`, "POST", { reason: why }); render(); } catch (e) { toast(e.message, true); } }));
-      $("#aAll")?.addEventListener("click", async () => { const t = pend.filter((a) => (a.suggest || []).length); if (!confirm(`次の ${t.length} 件を承認します。メールアドレスが委員のものであることを、確認しましたか。\n\n` + t.map((a) => `${a.name} <${a.email}> ${a.suggest.join("・")}`).join("\n"))) return;
-        try { for (const a of t) await approve(a.email, a.suggest); toast(`${t.length}件を承認しました`); render(); } catch (e) { toast(e.message, true); } });
+        try { await api(`/access/${encodeURIComponent(b.closest("table").dataset.uid)}/reject`, "POST", { reason: why }); render(); } catch (e) { toast(e.message, true); } }));
     },
 
     async vote(m) {
@@ -580,15 +580,24 @@
     },
 
     async users(m) {
-      const list = await api("/users"); const ed = isAdmin();
-      m.innerHTML = `<h2>利用者</h2><p class="small">承認済みの利用者。氏名は、企画書の名簿の表記(例: 華井明子)と一致させる(担当の判定に使う)。</p>
-        ${ed ? `<div class="card"><div class="row"><input id="uEmail" placeholder="メールアドレス" size="28"><input id="uName" placeholder="氏名" size="12">${S.meta.groups.map((g) => `<label class="tag"><input type="checkbox" class="uRole" value="${esc(g)}"> ${esc(g)}</label>`).join("")}<button id="uAdd" class="primary">登録して招待メールを送る</button></div>
-          <div class="row"><button id="seedBtn">初期データの作成(企画書の CQ・総論)</button></div></div>` : ""}
-        <table style="margin-top:12px"><tr><th>氏名</th><th>メールアドレス</th><th>役割</th>${ed ? "<th></th>" : ""}</tr>${list.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${(u.roles || []).map((r) => tag(r, "")).join("")}</td>${ed ? `<td><button data-del="${esc(u.email)}">削除</button></td>` : ""}</tr>`).join("")}</table>`;
-      $("#uAdd")?.addEventListener("click", async () => { const roles = [...m.querySelectorAll(".uRole:checked")].map((c) => c.value);
-        try { const r = await api("/users", "POST", { email: $("#uEmail").value, name: $("#uName").value, roles, invite: true }); toast(r.invited ? "招待メールを送りました" : "登録しました"); render(); } catch (e) { toast(e.message, true); } });
+      const list = await api("/users"); const ed = isAdmin(); const G = S.meta.groups.map((g) => [g, g]); const so = ed ? (await api("/soron")).map((x) => [x.key, "総論" + x.label]) : [];
+      const cur = list.find((u) => u.uid === S.editUid);
+      const form = cur ? `<div class="card" id="uForm" data-uid="${esc(cur.uid)}"><h3>権限の設定: ${esc(cur.name)}(${esc(cur.email)})</h3><table><tr><th>氏名(表示用)</th><td><input class="uN" size="14" value="${esc(cur.name)}"></td></tr>
+          <tr><th>役割</th><td>${pick("uR", G, cur.roles)}</td></tr><tr><th>変更できる CQ・FRQ</th><td>${pick("uC", cqItems(), cur.cqs)}</td></tr><tr><th>変更できる総論</th><td>${pick("uS", so, cur.soron)}</td></tr></table>
+          <div class="row"><button class="approve" data-save>保存</button> <button data-cancel>やめる</button></div></div>` : "";
+      const row = (u) => `<tr data-uid="${esc(u.uid)}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${(u.roles || []).map((r) => tag(r, "")).join("")}</td><td>${esc(cqNames(u.cqs))}</td><td>${esc((u.soron || []).map((k) => "総論" + k.replace("_", "-")).join("、"))}</td>${ed ? `<td class="nw"><button data-edit>変更</button> <button data-del>削除</button></td>` : ""}</tr>`;
+      m.innerHTML = `<h2>利用者</h2><p class="small">権限は、ここに設定した内容(役割、変更できる CQ・FRQ、変更できる総論)だけで決まる。氏名は、表示用。</p>
+        ${ed ? `<div class="card"><div class="row"><input id="uEmail" placeholder="メールアドレス" size="28"><input id="uName" placeholder="氏名" size="12">${pick("uRole", G, [])}<button id="uAdd" class="primary">登録して招待メールを送る</button></div>
+          <div class="row"><button id="seedBtn">初期データの作成(企画書の CQ・総論)</button></div></div>` : ""}${form}
+        <table style="margin-top:12px"><tr><th>氏名</th><th>メールアドレス</th><th>役割</th><th>変更できる CQ・FRQ</th><th>変更できる総論</th>${ed ? "<th></th>" : ""}</tr>${list.map(row).join("")}</table>`;
+      $("#uAdd")?.addEventListener("click", async () => {
+        try { const r = await api("/users", "POST", { email: $("#uEmail").value, name: $("#uName").value, roles: picked(m, "uRole"), cqs: [], soron: [], invite: true }); toast(r.invited ? "招待メールを送りました" : "登録しました"); S.editUid = r.uid; render(); } catch (e) { toast(e.message, true); } });
       $("#seedBtn")?.addEventListener("click", async () => { try { const r = await api("/admin/seed", "POST", {}); toast(`${r.created}件を作成しました`); S.cqs = await api("/cq"); render(); } catch (e) { toast(e.message, true); } });
-      m.querySelectorAll("button[data-del]").forEach((b) => b.addEventListener("click", async () => { if (!confirm(`${b.dataset.del} を削除しますか`)) return; try { await api("/users/" + encodeURIComponent(b.dataset.del), "DELETE"); toast("削除しました"); render(); } catch (e) { toast(e.message, true); } }));
+      m.querySelectorAll("button[data-edit]").forEach((b) => b.addEventListener("click", () => { S.editUid = b.closest("tr").dataset.uid; render(); }));
+      m.querySelectorAll("button[data-cancel]").forEach((b) => b.addEventListener("click", () => { S.editUid = ""; render(); }));
+      m.querySelectorAll("button[data-save]").forEach((b) => b.addEventListener("click", async () => { const tr = $("#uForm");
+        try { await api("/users", "POST", { uid: tr.dataset.uid, name: tr.querySelector(".uN").value, roles: picked(tr, "uR"), cqs: picked(tr, "uC"), soron: picked(tr, "uS") }); S.editUid = ""; toast("保存しました"); render(); } catch (e) { toast(e.message, true); } }));
+      m.querySelectorAll("button[data-del]").forEach((b) => b.addEventListener("click", async () => { const tr = b.closest("tr"); if (!confirm(`${tr.children[0].textContent}(${tr.children[1].textContent})を削除しますか`)) return; try { await api("/users/" + encodeURIComponent(tr.dataset.uid), "DELETE"); toast("削除しました"); render(); } catch (e) { toast(e.message, true); } }));
     },
 
     async scope(m) {
