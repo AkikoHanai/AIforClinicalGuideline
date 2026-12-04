@@ -530,24 +530,6 @@
         try { for (;;) { const r = await api(`/screening/${cqid}/fetch`, "POST", {}); n += r.fetched; if (!r.remaining || !r.asked) break; } toast(`${n} 件のタイトル・抄録を取得しました`); render(); } catch (e) { toast(e.message, true); $("#iFetch").disabled = false; } });
     },
 
-    async access(m) {
-      const list = await api("/access"); const pend = list.filter((a) => a.status === "承認待ち"); const mem = await api("/users");
-      const so = (ks) => (ks || []).map((k) => "総論" + k.replace("_", "-")).join("、") || "なし";
-      const one = (a) => { const r = mem.find((x) => x.id === a.member);
-        return `<table data-uid="${esc(a.uid)}" style="margin-bottom:12px"><tr><th>申請</th><td>${esc((a.requested_at || "").slice(0, 10))} ${esc(a.email)}</td></tr>
-          <tr><th>選んだ委員</th><td>${r ? esc(r.name) + (r.uid ? ` <span class="tag warn">別のアカウント(${esc(r.email)})が登録済み</span>` : "") : '<span class="tag warn">委員の記録の選択なし</span>'}</td></tr>
-          ${r ? `<tr><th>役割</th><td>${esc((r.roles || []).join("・") || "なし")}</td></tr><tr><th>変更できる CQ・FRQ</th><td>${esc(cqNames(r.cqs) || "なし")}</td></tr><tr><th>変更できる総論</th><td>${esc(so(r.soron))}</td></tr>` : ""}
-          <tr><th>操作</th><td><button class="approve" data-ok>承認</button> <button data-no>却下</button></td></tr></table>`; };
-      m.innerHTML = `<h2>利用申請</h2><p class="small">承認は、申請者が選んだ委員の記録に、申請したアカウントを登録する操作です。</p>
-        <p class="small">メールアドレスが、選ばれた委員の本人のものかを確かめて、承認します。権限の内容は、「利用者」の画面で変えます。</p><p class="small">承認された委員は、ログインし直す。</p>
-        <div class="card"><h3>承認待ち(${pend.length}件)</h3>${pend.map(one).join("") || '<p class="muted">承認待ちの申請はありません</p>'}</div>
-        <div class="card"><h3>処理済み</h3><table><tr><th>選んだ委員</th><th>メールアドレス</th><th>状態</th><th>理由</th></tr>
-          ${list.filter((a) => a.status !== "承認待ち").map((a) => `<tr><td>${esc(a.name)}</td><td>${esc(a.email)}</td><td>${esc(a.status)}</td><td>${esc(a.reason || "")}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">なし</td></tr>'}</table></div>`;
-      m.querySelectorAll("button[data-ok]").forEach((b) => b.addEventListener("click", async () => {
-        try { await api(`/access/${encodeURIComponent(b.closest("table").dataset.uid)}/approve`, "POST", {}); toast("承認しました"); render(); } catch (e) { toast(e.message, true); } }));
-      m.querySelectorAll("button[data-no]").forEach((b) => b.addEventListener("click", async () => { const why = window.prompt("却下の理由(申請者に表示されます)", "委員ではない"); if (why === null) return;
-        try { await api(`/access/${encodeURIComponent(b.closest("table").dataset.uid)}/reject`, "POST", { reason: why }); render(); } catch (e) { toast(e.message, true); } }));
-    },
 
     async vote(m) {
       const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const d = await api("/vote/" + cqid); const adm = d.admin, me = d.me; const L = d.strength_labels; const cur = d.rounds[d.rounds.length - 1];
@@ -584,23 +566,25 @@
 
     async users(m) {
       const list = await api("/users"); const G = S.meta.groups.map((g) => [g, g]); const so = (await api("/soron")).map((x) => [x.key, "総論" + x.label]);
-      const cur = list.find((u) => u.id === S.editId);
+      const cur = list.find((u) => u.id === S.editId); const reg = (u) => u.uid ? `${esc((u.registered_at || "").slice(0, 10))} ${esc(u.registered_by || "")}` : '<span class="muted">なし</span>';
       const form = cur ? `<div class="card" id="uForm" data-id="${esc(cur.id)}"><h3>委員の記録: ${esc(cur.name)}</h3><table><tr><th>氏名(表示用)</th><td><input class="uN" size="14" value="${esc(cur.name)}"></td></tr>
           <tr><th>役割</th><td>${pick("uR", G, cur.roles)}</td></tr><tr><th>変更できる CQ・FRQ</th><td>${pick("uC", cqItems(), cur.cqs)}</td></tr><tr><th>変更できる総論</th><td>${pick("uS", so, cur.soron)}</td></tr>
-          <tr><th>アカウント</th><td>${cur.uid ? esc(cur.email) : `<input class="uE" placeholder="登録するアカウントのメールアドレス" size="30"> <label><input type="checkbox" class="uI"> 招待メールを送る</label>`}</td></tr></table>
+          <tr><th>メールアドレス</th><td>${cur.uid ? esc(cur.email) : `<input class="uE" value="${esc(cur.email)}" placeholder="この委員のメールアドレス" size="30"> <label><input type="checkbox" class="uI"> 招待メールを送る</label>`}</td></tr>
+          <tr><th>アカウントの登録</th><td>${reg(cur)}</td></tr></table>
           <div class="row"><button class="approve" data-save>保存</button> <button data-cancel>やめる</button></div></div>` : "";
-      const row = (u) => `<tr data-id="${esc(u.id)}"><td>${esc(u.name)}</td><td>${u.uid ? esc(u.email) : '<span class="muted">登録なし</span>'}</td><td>${(u.roles || []).map((r) => tag(r, "")).join("")}</td><td>${esc(cqNames(u.cqs))}</td><td>${esc((u.soron || []).map((k) => "総論" + k.replace("_", "-")).join("、"))}</td><td class="nw"><button data-edit>変更</button>${u.uid ? " <button data-del>登録を除く</button>" : ""}</td></tr>`;
+      const row = (u) => `<tr data-id="${esc(u.id)}"><td>${esc(u.name)}</td><td>${u.email ? esc(u.email) : '<span class="muted">なし</span>'}</td><td>${reg(u)}</td><td>${(u.roles || []).map((r) => tag(r, "")).join("")}</td><td>${esc(cqNames(u.cqs))}</td><td>${esc((u.soron || []).map((k) => "総論" + k.replace("_", "-")).join("、"))}</td><td class="nw"><button data-edit>変更</button>${u.uid ? " <button data-del>登録を除く</button>" : ""}</td></tr>`;
       m.innerHTML = `<h2>利用者</h2><p class="small">権限は、ここに設定した内容(役割、変更できる CQ・FRQ、変更できる総論)だけで決まる。氏名は、表示用。</p>
-        <p class="small">委員の記録は、企画書の名簿から作る。委員が申請で自分の記録を選び、統括委員長が承認すると、アカウントが登録される。</p>
+        <p class="small">委員のメールアドレスを設定する。そのメールアドレスのアカウントがログインすると、この記録に登録される。申請と承認の操作は、ない。</p>
+        <p class="small">委員の記録 ${list.length}件。メールアドレスの設定 ${list.filter((u) => u.email).length}件。アカウントの登録 ${list.filter((u) => u.uid).length}件。</p>
         <div class="card"><div class="row"><button id="seedBtn">初期データの作成(企画書の CQ・総論・委員の記録)</button></div></div>${form}
-        <table style="margin-top:12px"><tr><th>氏名</th><th>アカウント</th><th>役割</th><th>変更できる CQ・FRQ</th><th>変更できる総論</th><th></th></tr>${list.map(row).join("")}</table>`;
+        <table style="margin-top:12px"><tr><th>氏名</th><th>メールアドレス</th><th>アカウントの登録</th><th>役割</th><th>変更できる CQ・FRQ</th><th>変更できる総論</th><th></th></tr>${list.map(row).join("")}</table>`;
       $("#seedBtn")?.addEventListener("click", async () => { try { const r = await api("/admin/seed", "POST", {}); toast(`${r.created + (r.members || []).length}件を作成しました`); S.cqs = await api("/cq"); render(); } catch (e) { toast(e.message, true); } });
       m.querySelectorAll("button[data-edit]").forEach((b) => b.addEventListener("click", () => { S.editId = b.closest("tr").dataset.id; render(); }));
       m.querySelectorAll("button[data-cancel]").forEach((b) => b.addEventListener("click", () => { S.editId = ""; render(); }));
-      m.querySelectorAll("button[data-save]").forEach((b) => b.addEventListener("click", async () => { const tr = $("#uForm"); const em = tr.querySelector(".uE")?.value.trim();
-        const body = { id: tr.dataset.id, name: tr.querySelector(".uN").value, roles: picked(tr, "uR"), cqs: picked(tr, "uC"), soron: picked(tr, "uS") }; if (em) Object.assign(body, { email: em, invite: tr.querySelector(".uI").checked });
-        try { const r = await api("/users", "POST", body); S.editId = ""; toast(r.invited ? "保存して、招待メールを送りました" : em ? "保存して、アカウントを登録しました" : "保存しました"); render(); } catch (e) { toast(e.message, true); } }));
-      m.querySelectorAll("button[data-del]").forEach((b) => b.addEventListener("click", async () => { const tr = b.closest("tr"); if (!confirm(`${tr.children[0].textContent} の記録から、アカウント(${tr.children[1].textContent})の登録を除きますか`)) return; try { await api("/users/" + encodeURIComponent(tr.dataset.id), "DELETE"); toast("登録を除きました"); render(); } catch (e) { toast(e.message, true); } }));
+      m.querySelectorAll("button[data-save]").forEach((b) => b.addEventListener("click", async () => { const tr = $("#uForm"); const em = tr.querySelector(".uE");
+        const body = { id: tr.dataset.id, name: tr.querySelector(".uN").value, roles: picked(tr, "uR"), cqs: picked(tr, "uC"), soron: picked(tr, "uS") }; if (em) Object.assign(body, { email: em.value.trim(), invite: tr.querySelector(".uI").checked });
+        try { const r = await api("/users", "POST", body); S.editId = ""; toast(r.invited ? "保存して、招待メールを送りました" : em && r.uid ? "保存して、アカウントを登録しました" : "保存しました"); render(); } catch (e) { toast(e.message, true); } }));
+      m.querySelectorAll("button[data-del]").forEach((b) => b.addEventListener("click", async () => { const tr = b.closest("tr"); if (!confirm(`${tr.children[0].textContent} の記録から、アカウントの登録と、メールアドレス(${tr.children[1].textContent})を除きますか`)) return; try { await api("/users/" + encodeURIComponent(tr.dataset.id), "DELETE"); toast("登録を除きました"); render(); } catch (e) { toast(e.message, true); } }));
     },
 
     async scope(m) {
@@ -653,19 +637,15 @@
     } catch (e) { m.innerHTML = `<p class="note need">${esc(e.message)}</p>`; }
   }
 
-  // ---------- 利用申請(承認の前) ----------
+  // ---------- 役割のないログイン: アカウントの登録の確認(申請と承認の操作は、ない) ----------
   async function showGate() {
-    $("#gate").classList.remove("hidden"); const a = await api("/access/me"), r = a.request, box = $("#gateBody");
-    const out = '<p><button id="gateOut">ログアウト</button></p>';
-    if (r && r.status === "承認待ち") box.innerHTML = `<p>申請を受け付けました(${esc(r.name)})。統括委員長の承認後に、ログインし直してください。</p>${out}`;
-    else if (r && r.status === "却下") box.innerHTML = `<p class="note need">申請は承認されませんでした。${esc(r.reason || "")}<br>委員の方は、統括委員長に連絡してください。</p>${out}`;
-    else if (r && r.status === "承認済み") box.innerHTML = `<p>承認されました。ログインし直してください。</p>${out}`;
-    else { box.innerHTML = `<p>${esc(a.email)}<br>委員の一覧から、ご自分の氏名を選んで、申請してください。統括委員長の承認後に利用できます。</p>
-      <div class="row"><label>氏名 <select id="gMember"><option value="">(選んでください)</option>${(a.members || []).map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select></label></div>
-      <p class="small">一覧に、ご自分の氏名がないときは、統括委員長に連絡してください。</p>
-      <p><button id="gateReq" class="primary">申請する</button> <button id="gateOut">ログアウト</button></p>`;
-      $("#gateReq").addEventListener("click", async () => { try { await api("/access/request", "POST", { member: $("#gMember").value }); showGate(); } catch (e) { toast(e.message, true); } }); }
-    $("#gateOut").addEventListener("click", logout);
+    const r = await api("/access/register", "POST", {}); const again = sessionStorage.getItem("relogin") === "1";
+    if (r.registered && !again) { sessionStorage.setItem("relogin", "1"); return login(); }   // 委員の記録に登録された。役割の付いたログインを取り直す(自動では 1回だけ)
+    $("#gate").classList.remove("hidden");
+    $("#gateBody").innerHTML = r.registered ? `<p>${esc(r.name)}のアカウントとして登録しました。もう一度、ログインしてください。</p><p><button id="gateIn" class="primary">ログイン</button> <button id="gateOut">ログアウト</button></p>`
+      : `<p class="note need">このメールアドレス(${esc(r.email)})は、委員の記録に登録されていません。</p>
+      <p>統括委員長からのメールを受け取ったメールアドレスで、アカウントを作ってください。解決しないときは、統括委員長に連絡してください。</p><p><button id="gateOut">ログアウト</button></p>`;
+    $("#gateIn")?.addEventListener("click", login); $("#gateOut").addEventListener("click", logout);
   }
 
   async function boot() {
@@ -676,7 +656,8 @@
     if (!t || !tokenValid(t)) { sessionStorage.removeItem("id_token"); $("#login").classList.remove("hidden"); return; }
     S.token = t;
     try { S.me = await api("/me"); } catch (e) { return bootFail("利用者の確認", e); }
-    if (!S.me.groups.length) { try { return await showGate(); } catch (e) { return bootFail("利用申請の確認", e); } }
+    if (!S.me.groups.length) { try { return await showGate(); } catch (e) { return bootFail("アカウントの登録の確認", e); } }
+    sessionStorage.removeItem("relogin");
     try { S.meta = await api("/meta"); } catch (e) { return bootFail("設定の取得", e); }
     $("#meName").textContent = S.me.name || S.me.email; $("#meGroups").textContent = S.me.groups.join("・") || "(役割なし)";
     $("#logoutBtn").addEventListener("click", logout);
