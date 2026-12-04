@@ -1815,7 +1815,7 @@ def prep_state(cqid, c=None):
     """先に用意する文献ごとの、残りの作業。戻り値: (対象の文献, 残り [(文献, 論文の記録, 下書きがないアウトカム)], 下書きを作れなかった文献の数, 抄録がない文献の数, 全てのアウトカムの下書きがある文献の数)"""
     c = c or get("CQ", cqid) or {}; outs = c.get("outcomes") or []; targets = prep_targets(cqid)
     papers = {p["pmid"]: p for p in query("PAPER", f"{cqid}#")}; absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}
-    ai = {}; fin = set(); crit = __import__("draft45").CRITERIA
+    ai = {}; fin = set(); crit = __import__("draft45").CRITERIA; rev = attempt_rev()
     for r in query("F45", f"{cqid}#"):
         base, reviewer = r["sk"].rsplit("#", 1)
         if reviewer == "AI": _, pm, o = base.split("#", 2); ai[(pm, o)] = r
@@ -1833,12 +1833,27 @@ def prep_state(cqid, c=None):
             if a and a.get("status") == "作成中": continue
             # 判定基準の版が変わったときは、以前の版で作った下書きを作り直す。確定した記録がある文献・アウトカムは、作り直さない。作り直しを PREP_TRIES 回試みて作れないときは、以前の下書きを残す
             if a and a.get("status") == "下書き" and (a.get("criteria") == crit or (cd["pmid"], o) in fin or int(a.get("redo_tries") or 0) >= PREP_TRIES): continue
-            if a and a.get("status") == "失敗" and int(a.get("prep_tries") or 0) >= PREP_TRIES: gave_up = True; continue
+            # 下書きを作れなかった記録: 今の作り方の版で PREP_TRIES 回試みたものは、もう試みない。以前の作り方の版の記録は、もう一度試みる
+            if a and a.get("status") == "失敗" and int(a.get("prep_tries") or 0) >= PREP_TRIES and a.get("attempt") == rev: gave_up = True; continue
             need.append(o)
         if need or not p or not has_text: todo.append((cd, p, need))
         elif gave_up: failed += 1
         else: ready += 1
     return targets, todo, failed, noabs, ready
+
+
+def attempt_rev():
+    """SR-5 の下書きの作り方の版(判定基準の版と、書式の修復の版)。下書きを作れなかった記録に残す。版が変わったら、その文献を、もう一度試みる。"""
+    d = __import__("draft45"); return f"{d.CRITERIA} / {d.REPAIR}"
+
+
+def prep_failed_list(cqid):
+    """SR-5 の下書きを作れなかった記録(今の作り方の版で、試みる回数の上限に達したもの): [{"pmid", "outcome", "error"}]。設定の出力に、文献と理由を出すため。"""
+    rev = attempt_rev(); pm = {cd["pmid"] for cd in prep_targets(cqid)}; out = []
+    for r in query("F45", f"{cqid}#"):
+        if r["sk"].rsplit("#", 1)[1] == "AI" and r.get("status") == "失敗" and r.get("attempt") == rev and int(r.get("prep_tries") or 0) >= PREP_TRIES and r.get("pmid") in pm:
+            out.append({"pmid": r["pmid"], "outcome": r.get("outcome", ""), "error": str(r.get("error", ""))[:200]})
+    return sorted(out, key=lambda x: (x["pmid"], x["outcome"]))
 
 
 def chain_todo(cqid, c=None):
@@ -1860,7 +1875,7 @@ def prep_counts(cqid, c=None):
     prep_failed: 下書きを作れなかった文献、prep_no_abstract: 抄録がない文献、sr8_drafts: SR-8 の AI下書きがあるアウトカムの数、etd_draft: 推奨文案の AI下書きの状態。"""
     c = c or get("CQ", cqid) or {}; targets, todo, failed, noabs, ready = prep_state(cqid, c); st = get("PREP", cqid) or {}
     a = (get("ETD", cqid) or {}).get("ai_draft") or {}
-    return {"prep_targets": len(targets), "prep_left": len(todo) or len(chain_todo(cqid, c)), "prep_failed": failed, "prep_no_abstract": noabs, "prep_ready": ready, "prep_status": st.get("status", ""), "prep_error": st.get("error", ""),
+    return {"prep_targets": len(targets), "prep_left": len(todo) or len(chain_todo(cqid, c)), "prep_failed": failed, "prep_failed_list": prep_failed_list(cqid) if failed else [], "prep_no_abstract": noabs, "prep_ready": ready, "prep_status": st.get("status", ""), "prep_error": st.get("error", ""),
             "sr8_drafts": sum(1 for o in c.get("outcomes") or [] if (get("SR8AI", f"{cqid}#{o}") or {}).get("status") == "下書き"), "outcomes": len(c.get("outcomes") or []), "etd_draft": a.get("status", "")}
 
 
@@ -1910,7 +1925,8 @@ def prepare_round(cqid, user):
                 if not transient(err):   # 混雑以外の理由(応答が規定の形でない など)。回数を記録し、上限を超えたら、この文献の下書きは作らない
                     old = get("F45", key) or {}
                     if old.get("status") == "下書き": put("F45", key, {**{k_: v_ for k_, v_ in old.items() if k_ not in ("pk", "sk", "updated_at")}, "redo_tries": int(old.get("redo_tries") or 0) + 1, "redo_error": f"{type(err).__name__}: {err}"[:500]})   # 以前の版の下書きの作り直しに失敗: 以前の下書きを残す
-                    else: put("F45", key, {"cq": cqid, "pmid": pmid, "outcome": o, "reviewer": "AI", "status": "失敗", "error": f"{type(err).__name__}: {err}"[:500], "prep_tries": int(old.get("prep_tries") or 0) + 1, "at": now()})
+                    else: put("F45", key, {"cq": cqid, "pmid": pmid, "outcome": o, "reviewer": "AI", "status": "失敗", "error": f"{type(err).__name__}: {err}"[:500], "attempt": attempt_rev(),
+                                           "prep_tries": (int(old.get("prep_tries") or 0) if old.get("attempt") == attempt_rev() else 0) + 1, "at": now()})
         else:
             chain = chain_todo(cqid, c)
             if chain and chain[0][0] == "sr8":
@@ -1934,7 +1950,7 @@ def prepare_round(cqid, user):
         if phase:
             bump(cqid); targets, todo2, failed, noabs, ready = prep_state(cqid, c); left = len(todo2) or len(chain_todo(cqid, c)); soft = [e_ for e_ in errs if transient(e_)]
             rec = {"cq": cqid, "status": "途中", "phase": phase, "done": prev + made, "left": left, "targets": len(targets), "failed": failed, "no_abstract": noabs, "at": now(), "sec": int(time.time() - t0), "parallel": par,
-                   "single": single or bool(soft), "busy": (busy + 1) if soft and not made else 0, "error": f"{type(errs[0]).__name__}: {errs[0]}"[:300] if errs else ""}
+                   "single": single or bool(soft), "busy": (busy + 1) if soft and not made else 0, "transient": bool(soft), "error": f"{type(errs[0]).__name__}: {errs[0]}"[:300] if errs else ""}
             if soft and par == 1 and rec["busy"] >= 3: rec["status"] = "失敗"
             if left or rec["status"] == "失敗": return put("PREP", cqid, rec)
             st = rec

@@ -366,6 +366,25 @@ def test_draft_normalize_keeps_only_existing_paragraph_ids():
     assert "症状の有無" in D.PROMPT and "計算や推測で作らない" in D.PROMPT
 
 
+def test_malformed_ai_output_is_repaired_once(monkeypatch, capsys):
+    """2026-12-04 の実行で、2件の文献の SR-5 の下書きが、AI の応答が JSON として読めない(引用した文の中の二重引用符など)ために作れなかった。
+    JSON として読めない応答は、書式だけを、AI に 1回直させる。直した応答も読めないときは、エラーにする(下書きを作れなかった文献として、設定の出力に出る)。"""
+    import draft45 as D, json as J
+    good = J.dumps({"items": {k: {"v": 0, "evidence": ["1-a001"], "quote": 'the "sham" arm'} for k in D.ITEM_KEYS}, "design": "RCT", "numbers": {}}, ensure_ascii=False)
+    broken = good.replace('\\"sham\\"', '"sham"'); calls = []
+    with pytest.raises(J.JSONDecodeError): D._json(broken)
+    def conv(system, prompt, max_tokens, model_id=None, **k): calls.append((system, prompt)); return broken if len(calls) == 1 else good
+    monkeypatch.setattr(D, "converse", conv); out = D.draft("牛車腎気丸", "p", "i", "CIPN", [{"id": "1-a001", "section": "abstract", "page": 0, "text": "t"}])
+    assert out["items"]["randomization"]["quote"] == 'the "sham" arm' and len(calls) == 2 and calls[0][0] == D.SYSTEM and calls[1][0] == D.REPAIR_SYSTEM
+    assert broken in calls[1][1] and "値(文、数、ID)を変えずに" in calls[1][1] and '\\" と書く' in calls[1][1]                                      # 2回目は、1回目の応答の書式だけを直させる
+    calls.clear(); monkeypatch.setattr(D, "converse", lambda system, prompt, max_tokens, model_id=None, **k: calls.append(system) or good); D.draft("牛車腎気丸", "p", "i", "CIPN", [{"id": "1-a001", "section": "abstract", "page": 0, "text": "t"}]); assert calls == [D.SYSTEM]   # 読める応答のときは、1回だけ
+    calls.clear(); monkeypatch.setattr(D, "converse", lambda system, prompt, max_tokens, model_id=None, **k: calls.append(system) or broken)
+    with pytest.raises(J.JSONDecodeError): D.draft("牛車腎気丸", "p", "i", "CIPN", [{"id": "1-a001", "section": "abstract", "page": 0, "text": "t"}])
+    assert calls == [D.SYSTEM, D.REPAIR_SYSTEM]                                                                                               # 直すのは 1回だけ
+    src = open(os.path.join(HERE, "..", "api", "draft45.py"), encoding="utf-8").read(); assert src.count("_ask_json(") == 4 and "_json(converse(TITLE_SYSTEM" in src   # SR-5、SR-8、推奨文案の下書きで使う
+    rs = open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read(); assert "下書きを作れなかった文献があります" in rs and 'r.get("transient", True)' in rs and "AI の応答が、決められた形式でない" in rs
+
+
 def test_sr5_draft_uses_llm_rob_instructions_with_chair_rules(monkeypatch):
     """統括委員長の指示(2026-12-03):「学生のROBシステムプロンプトは取り込んでみてください」。SR-5 の AI下書きの指示文に、LLM_ROB のシステムプロンプト(バイアスリスク用、非直接性用)と、13項目の判定基準を入れる。
     盲検化の 2項目の値は、統括委員長の規則(-2 は使わない)のままにする。判定例、プログラム、評価用のデータ、学生の個人の情報は、取り込まない。
@@ -2122,6 +2141,7 @@ def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, c
     assert pp["41000001"]["text_source"] == "抄録(PubMed)" and "text_key" not in pp["41000003"]
     a = H.get("F45", H.f45_key("P1", "41000001", "QOL", "AI")); assert a["status"] == "下書き" and a["basis"] == "抄録" and a["paragraphs_used"] == ["41000001-a001", "41000001-a002", "41000001-a003", "41000001-a004"] and a["design"] == "RCT"
     bad = H.get("F45", H.f45_key("P1", "41000002", "QOL", "AI")); assert bad["status"] == "失敗" and bad["prep_tries"] == 2 and H.get("F45", H.f45_key("P1", "41000002", "CIPN Grade2以上の発生", "AI"))["status"] == "下書き"
+    assert bad["attempt"] == H.attempt_rev() and [(x["pmid"], x["outcome"], x["error"]) for x in st["prep_failed_list"]] == [("41000002", "QOL", "ValueError: 応答が JSON でない")]   # 作れなかった文献と理由を、設定の出力に出す
     assert any(x["action"] == "書類の用意(AI下書き)" and "文献 3件" in x["detail"] and "SR-8 の下書き 2/2 アウトカム" in x["detail"] and "推奨文案の下書き: 下書き" in x["detail"] for x in H.query("AUDIT"))
     assert "read_timeout" not in draft45._CFG                                                                                                 # 用意の後は、待ち時間の設定を戻す
     n = len(calls); assert call("POST", "/admin/prepare", {"cq": "P1"})[1]["status"] == "完了" and len(calls) == n                              # 用意が済んだ後は、AI を呼ばない(根拠の記録が変わっていない)
@@ -2159,12 +2179,23 @@ def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, c
     out = capsys.readouterr().out; assert "書類の用意(SR-5・SR-8・推奨文案の AI下書き): 1項目、残り 1件" in out and "書類の用意 牛車腎気丸: SR-5 の下書き。残り" in out and "書類の用意 牛車腎気丸: SR-8 の下書き。残り" in out and "書類の用意 牛車腎気丸: 推奨文案 の下書き。残り 0件" in out and "確認 の下書き" not in out
     assert [k for k, _ in calls[n:]] == ["CIPN Grade2以上の発生", "QOL", "SR-8 CIPN Grade2以上の発生", "SR-8 QOL", "推奨文案"] and "41000007:AI下書き" in calls[n + 2][1]   # 根拠の文献が増えたら、SR-8 と推奨文案を作り直す
     assert RS.prepare_in_portal(Tok(), sleep=lambda s: None) == [] and "残りはありません" in capsys.readouterr().out
-    res = SP.verify(Tok()); line = next((o, m) for o, m in res if m.startswith("採用候補の書類の用意")); assert line[0] is True and "対象 4件" in line[1] and "残り 0件" in line[1]
+    res = SP.verify(Tok()); line = next((o, m) for o, m in res if m.startswith("採用候補の書類の用意")); assert line[0] is False and "対象 4件" in line[1] and "残り 0件" in line[1]   # 下書きを作れなかった文献があるときは、NG
+    assert "下書きを作れなかった文献 1件" in line[1] and "下書きを作れなかった文献: 牛車腎気丸 PMID 41000002(QOL。ValueError: 応答が JSON でない)" in line[1]
     line = next((o, m) for o, m in res if m.startswith("SR-8 と推奨文案の AI下書き")); assert line[0] is True and "SR-8 1/15項目、推奨文案 1/15項目" in line[1] and "推奨文案の下書きがない項目" in line[1]
     e = H.get("ETD", "P1"); e["status"] = "確定"; H.put("ETD", "P1", e); cand("41000008", "採用候補"); n = len(calls)                              # 統括委員会が確定した推奨は、作り直さない
     for _ in range(8):
         if call("POST", "/admin/prepare", {"cq": "P1"})[1]["status"] != "途中": break
     assert "推奨文案" not in [k for k, _ in calls[n:]] and "SR-8 QOL" in [k for k, _ in calls[n:]]
+    # 下書きの作り方の版(判定基準、書式の修復)が変わったら、以前に作れなかった文献を、もう一度試みる。試みた回数は、版ごとに数える
+    monkeypatch.setattr(draft45, "REPAIR", "書式の修復(テスト)"); n = len(calls); st = call("GET", "/admin/sr-status")[1]["P1"]; assert (st["prep_failed"], st["prep_failed_list"]) == (0, []) and st["prep_left"] >= 1
+    for _ in range(8):
+        r = call("POST", "/admin/prepare", {"cq": "P1"})[1]
+        if r["status"] != "途中": break
+        assert r["transient"] is False                                                                                                        # 混雑ではない理由(応答が規定の形でない)
+    bad2 = H.get("F45", H.f45_key("P1", "41000002", "QOL", "AI")); assert (bad2["status"], bad2["prep_tries"], bad2["attempt"]) == ("失敗", 2, H.attempt_rev()) and "テスト" in bad2["attempt"]
+    assert sum(1 for o, i in calls[n:] if o == "QOL" and i.startswith("41000002")) == H.PREP_TRIES and call("GET", "/admin/sr-status")[1]["P1"]["prep_failed"] == 1
+    H.put("F45", H.f45_key("P1", "41000002", "QOL", "AI"), {k: v for k, v in bad2.items() if k not in ("pk", "sk", "attempt")})                # 以前の版の記録(作り方の版の記録がない): もう一度試みる対象になる
+    assert call("GET", "/admin/sr-status")[1]["P1"]["prep_failed"] == 0
     # 推奨文案の AI への指示: FRQ は推奨を作らない。AI下書きの記録には、その旨を付ける
     seen = {}; monkeypatch.undo(); monkeypatch.setattr(draft45, "converse", lambda system, prompt, max_tokens, model_id=None, **k: seen.update(p=prompt, s=system) or '{"rec_draft": "要約と課題", "considerations": {}, "narrative": "", "changes_from_2023": ""}')
     out = draft45.draft_etd({"title": "鍼灸による予防", "kind": "FRQ", "pico": {"P": "p", "I": "i", "C": "c", "O": "CIPN"}}, [{"outcome": "CIPN", "state": "AI下書き", "rob": 0}], [{"pmid": "1", "outcome": "CIPN", "state": "AI下書き", "items": {"bias_summary": {"v": 0}, "ind_summary": {"v": 0}}}], [], None)

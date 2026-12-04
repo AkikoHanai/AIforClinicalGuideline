@@ -35,6 +35,21 @@ def converse(system, prompt, max_tokens, model_id=None, mode=None, region=None, 
 def _json(text):
     m = re.search(r"\{.*\}", text, re.S)
     return json.loads(m.group(0) if m else text)
+
+
+REPAIR = "書式の修復 1"   # 下書きの作り方の版(書式の修復)。変えると、以前に「下書きを作れなかった」文献を、もう一度試みる
+REPAIR_SYSTEM = "あなたは、JSON の書式の誤りだけを直す。値(文、数、ID)は、変えない。"
+
+
+def _ask_json(system, prompt, max_tokens, model_id=None):
+    """AI を呼び、応答を JSON として読む。JSON として読めないとき(例: 引用した文の中の二重引用符、区切りの抜け)は、その応答の書式だけを、AI に 1回直させる。
+    直した応答も読めないときは、エラーにする(2026-12-04 の実行で、2件の文献の SR-5 の下書きが、この理由で作れなかった)。"""
+    text = converse(system, prompt, max_tokens, model_id)
+    try: return _json(text)
+    except json.JSONDecodeError as e:
+        fix = ("次の文字列は、JSON として読めない(" + str(e) + ")。値(文、数、ID)を変えずに、書式の誤りだけを直し、正しい JSON だけを出力する。"
+               "文字列の値の中の二重引用符は、\\\" と書く。\n\n" + text)
+        return _json(converse(REPAIR_SYSTEM, fix, max_tokens, model_id))
 ITEM_KEYS = ["randomization", "concealment", "blinding_participants", "blinding_assessors", "itt", "incomplete_outcome", "selective_reporting", "early_stopping", "other_bias", "bias_summary",
              "ind_population", "ind_intervention", "ind_comparator", "ind_outcome", "ind_summary"]
 ITEM_JA = dict(zip(ITEM_KEYS, ["ランダム化", "コンシールメント", "盲検化(参加者・医療提供者)", "盲検化(アウトカム評価者)", "ITT", "アウトカム不完全報告", "選択的アウトカム報告", "早期試験中止", "その他のバイアス", "バイアスリスク まとめ",
@@ -129,7 +144,7 @@ def draft(cq_title, population, intervention, outcome, paras, model_id=None):
     body = "\n".join(f"[{p['id']}] ({p['section']}, p.{p['page']}) {p['text']}" for p in paras)
     prompt = PROMPT.format(cq_title=cq_title, population=population or "がん薬物療法に伴う末梢神経障害のあるがん患者、またはそのリスクのあるがん患者", intervention=intervention, outcome=outcome,
                            chemo_classes="/".join(CHEMO_CLASSES), item_fields=item_fields, criteria=criteria_text(), paras=body)
-    return normalize(_json(converse(SYSTEM, prompt, 4000, model_id)), paras)
+    return normalize(_ask_json(SYSTEM, prompt, 4000, model_id), paras)
 
 
 def normalize(out, paras):
@@ -190,7 +205,7 @@ def draft_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None):
     g = gl2023 or {}
     gl = (f"推奨文: {g.get('rec', '')} / 推奨の強さ {g.get('strength', '')} / 確実性 {g.get('certainty', '')}\n" + "\n".join(f"[{p['id']}] {p['text']}" for p in g.get("paragraphs", []))) if g else "(未取り込み)"
     prompt = ETD_PROMPT.format(cq_title=cq["title"], P=cq["pico"].get("P", ""), I=cq["pico"].get("I", ""), C=cq["pico"].get("C", ""), O=cq["pico"].get("O", ""), sr8=sr8, f45=f45, gl=gl, frq=FRQ_RULE if cq.get("kind") == "FRQ" else "")
-    out = _json(converse(ETD_SYSTEM, prompt, 6000, model_id))
+    out = _ask_json(ETD_SYSTEM, prompt, 6000, model_id)
     valid = {f"SR8-{r['outcome']}" for r in sr8_rows} | {f"F45-{f['pmid']}-{f['outcome']}" for f in finals} | {p["id"] for p in g.get("paragraphs", [])}
     cons = {}
     for k in ("benefit_harm", "certainty", "values", "cost"):
@@ -232,7 +247,7 @@ def draft_sr8(cq, outcome, finals, papers, cert, model_id=None):
                       f" / 対照群 {(f.get('counts') or {}).get('ctrl_num')}/{(f.get('counts') or {}).get('ctrl_den')} 介入群 {(f.get('counts') or {}).get('int_num')}/{(f.get('counts') or {}).get('int_den')}"
                       f" / 効果 {(f.get('effect') or {}).get('measure')} {(f.get('effect') or {}).get('value')} [{(f.get('effect') or {}).get('ci_low')}, {(f.get('effect') or {}).get('ci_high')}] / 測定尺度 {f.get('instrument', '')}")
     prompt = SR8_PROMPT.format(cq_title=cq["title"], outcome=outcome, cert=" / ".join(cert), f45="\n".join(line(f) for f in finals))
-    return normalize_sr8(_json(converse(SR8_SYSTEM, prompt, 3000, model_id)), cert)
+    return normalize_sr8(_ask_json(SR8_SYSTEM, prompt, 3000, model_id), cert)
 
 
 def normalize_sr8(out, cert):

@@ -152,16 +152,17 @@ def prepare_in_portal(tok, sleep=None, workers=4):
     pend = [(cq, v["title"], int(v.get("prep_left") or 0)) for cq, v in sr.items() if v.get("prep_left")]
     if not pend: print("  書類の用意(SR-5・SR-8・推奨文案の AI下書き): 残りはありません"); return []
     print(f"  書類の用意(SR-5・SR-8・推奨文案の AI下書き): {len(pend)}項目、残り {sum(p[2] for p in pend)}件(同時に {min(workers, len(pend))}項目ずつ。SR-5 の下書きの後に、SR-8、推奨文案の順に作ります。途中で止めても、次の実行で続けます)")
+    why = lambda e: ("AI の応答が、決められた形式でない。" if "JSONDecodeError" in str(e) else "") + str(e)
     def work(item):
         cq, title, n0 = item
         for _ in range(n0 + 20):   # 回数の上限(1回で 1件以上進む。SR-8・推奨文案の分と、混雑のときの繰り返しの分を足す)
             try: r = tok.call("POST", "/admin/prepare", {"cq": cq})
             except Exception as ex: return f"採用候補の書類の用意 {title}: 失敗 {type(ex).__name__}: {ex}"[:400]
             if not isinstance(r, dict) or not r.get("status"): return f"採用候補の書類の用意 {title}: 失敗 {r}"[:400]
-            print(f"  書類の用意 {title}: {(r['phase'] + ' の下書き') if r.get('phase') else '残りがないことを確認'}。残り {r.get('left', 0)}件(この回 {r.get('sec', 0)}秒)" + (f"。混雑のため、間を置いて続けます({r.get('error')})" if r["status"] == "途中" and r.get("error") else ""))
+            print(f"  書類の用意 {title}: {(r['phase'] + ' の下書き') if r.get('phase') else '残りがないことを確認'}。残り {r.get('left', 0)}件(この回 {r.get('sec', 0)}秒)" + ((f"。混雑のため、間を置いて続けます({r.get('error')})" if r.get("transient", True) else f"。下書きを作れなかった文献があります({why(r.get('error'))})") if r["status"] == "途中" and r.get("error") else ""))
             if r["status"] == "完了": return None
             if r["status"] == "失敗": return f"採用候補の書類の用意 {title}: 失敗 {r.get('error', '')}(残り {r.get('left', 0)}件)"
-            if r.get("error"): sleep(20)
+            if r.get("error") and r.get("transient", True): sleep(20)
         return f"採用候補の書類の用意 {title}: 回数の上限まで繰り返しましたが、残りがあります"
     import concurrent.futures as cf
     with cf.ThreadPoolExecutor(max(1, min(workers, len(pend)))) as pool: return [x for x in pool.map(work, pend) if x]

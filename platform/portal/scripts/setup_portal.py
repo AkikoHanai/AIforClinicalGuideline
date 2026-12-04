@@ -59,7 +59,11 @@ def verify(tok):
     tot = lambda k: sum(v.get(k, 0) for v in sr.values())
     if pf: out.append((False, f"採用候補の書類の用意: 失敗した項目 {'、'.join(pf)}。もう一度 ./setup_portal.sh を実行すると、残りを続けます。上の「失敗」の行を、そのまま貼ってください"))
     elif pl: out.append((None, f"採用候補の書類の用意: 残り {pl}件(" + "、".join(f"{v['title']} {v['prep_left']}件" for v in sr.values() if v.get("prep_left")) + ")。もう一度 ./setup_portal.sh を実行すると、続きから用意します"))
-    else: out.append((bool(sr), f"採用候補の書類の用意: 対象 {tot('prep_targets')}件。SR-5 の下書きあり {tot('prep_ready')}件、抄録がない文献 {tot('prep_no_abstract')}件、下書きを作れなかった文献 {tot('prep_failed')}件、残り 0件"))
+    else:
+        # 下書きを作れなかった文献があるときは、NG(文献と理由を出す)。全ての書類を先に用意する、という決定のため
+        ng = [f"{v['title']} PMID {x['pmid']}({x['outcome']}。{x['error']})" for v in sr.values() for x in v.get("prep_failed_list") or []]
+        out.append((bool(sr) and not tot("prep_failed"), f"採用候補の書類の用意: 対象 {tot('prep_targets')}件。SR-5 の下書きあり {tot('prep_ready')}件、抄録がない文献 {tot('prep_no_abstract')}件、下書きを作れなかった文献 {tot('prep_failed')}件、残り 0件"
+                    + ("。下書きを作れなかった文献: " + "、".join(ng) + "。この行を、そのまま貼ってください" if tot("prep_failed") else "")))
     # SR-8 と推奨文案の AI下書き(SR-5 の確定を待たずに作る)。下書きがない項目は、名前を出す(根拠にする記録がない項目、または、作成に失敗した項目)
     no8 = [v["title"] for v in sr.values() if v.get("sr8_drafts", 0) < v.get("outcomes", 0)]; noe = [f"{v['title']}({v.get('etd_draft') or 'なし'})" for v in sr.values() if v.get("etd_draft") != "下書き"]
     msg = (f"SR-8 と推奨文案の AI下書き: SR-8 {sum(1 for v in sr.values() if v.get('outcomes') and v.get('sr8_drafts', 0) >= v.get('outcomes', 0))}/{len(sr)}項目、推奨文案 {sum(1 for v in sr.values() if v.get('etd_draft') == '下書き')}/{len(sr)}項目"
