@@ -154,11 +154,17 @@ def prepare_in_portal(tok, sleep=None, workers=4):
     print(f"  書類の用意(SR-5・SR-8・推奨文案の AI下書き): {len(pend)}項目、残り {sum(p[2] for p in pend)}件(同時に {min(workers, len(pend))}項目ずつ。SR-5 の下書きの後に、SR-8、推奨文案の順に作ります。途中で止めても、次の実行で続けます)")
     why = lambda e: ("AI の応答が、決められた形式でない。" if "JSONDecodeError" in str(e) else "") + str(e)
     def work(item):
-        cq, title, n0 = item
-        for _ in range(n0 + 20):   # 回数の上限(1回で 1件以上進む。SR-8・推奨文案の分と、混雑のときの繰り返しの分を足す)
+        cq, title, n0 = item; waits = 0; left = n0 + 20   # 回数の上限(1回で 1件以上進む。SR-8・推奨文案の分と、混雑のときの繰り返しの分を足す)
+        while left > 0:
             try: r = tok.call("POST", "/admin/prepare", {"cq": cq})
             except Exception as ex: return f"採用候補の書類の用意 {title}: 失敗 {type(ex).__name__}: {ex}"[:400]
             if not isinstance(r, dict) or not r.get("status"): return f"採用候補の書類の用意 {title}: 失敗 {r}"[:400]
+            if r.get("wait"):   # 委員の操作の後の、自動の用意が、この項目で進行中。終わるのを待つ(回数に数えない。最大 30分)
+                waits += 1
+                if waits == 1: print(f"  書類の用意 {title}: ポータルが、委員の操作の後の用意を進めています。終わるのを待ちます")
+                if waits > 120: return f"採用候補の書類の用意 {title}: ポータルの側の用意が 30分たっても終わりません。もう一度 ./setup_portal.sh を実行してください"
+                sleep(15); continue
+            left -= 1
             print(f"  書類の用意 {title}: {(r['phase'] + ' の下書き') if r.get('phase') else '残りがないことを確認'}。残り {r.get('left', 0)}件(この回 {r.get('sec', 0)}秒)" + ((f"。混雑のため、間を置いて続けます({r.get('error')})" if r.get("transient", True) else f"。下書きを作れなかった文献があります({why(r.get('error'))})") if r["status"] == "途中" and r.get("error") else ""))
             if r["status"] == "完了": return None
             if r["status"] == "失敗": return f"採用候補の書類の用意 {title}: 失敗 {r.get('error', '')}(残り {r.get('left', 0)}件)"

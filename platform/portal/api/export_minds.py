@@ -83,21 +83,21 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
     style(ws, widths=[11, 40, 10, 12, 14, 20, 8, 8, 24, 20, 14, 10, 20])
 
     ws = wb.create_sheet("SR-5")
-    ws.append(["アウトカム", "PMID", "研究(タイトル)", "デザイン"] + ITEM_JA + ["対照 分子", "対照 分母", "介入 分子", "介入 分母", "効果指標", "値", "95%CI下", "95%CI上", "測定尺度", "根拠(段落ID)", "確定者", "照合の元(評価者)", "備考", "状態"])
+    ws.append(["アウトカム", "PMID", "研究(タイトル)", "デザイン"] + ITEM_JA + ["対照 分子", "対照 分母", "介入 分子", "介入 分母", "効果指標", "値", "信頼区間 下", "信頼区間 上", "信頼区間の水準(%)", "測定尺度", "根拠(段落ID)", "確定者", "照合の元(評価者)", "備考", "状態"])
     pmap = {p["pmid"]: p for p in papers}
     for o in cq.get("outcomes") or []:
         for f in sorted((x for x in finals if x["outcome"] == o), key=lambda x: x["pmid"]):
             p = pmap.get(f["pmid"], {}); it = f.get("items", {}); cnt = f.get("counts") or {}; ef = f.get("effect") or {}
             ev = "; ".join(f"{ja}: {', '.join(it.get(k, {}).get('evidence') or [])} {it.get(k, {}).get('quote', '')}".strip() for k, ja in zip(ITEM_KEYS, ITEM_JA) if it.get(k, {}).get("evidence") or it.get(k, {}).get("quote"))
             ws.append([o, f["pmid"], p.get("title", ""), (p.get("chars") or {}).get("design", "")] + [v(it.get(k, {}).get("v")) for k in ITEM_KEYS]
-                      + [v(cnt.get("ctrl_num")), v(cnt.get("ctrl_den")), v(cnt.get("int_num")), v(cnt.get("int_den")), v(ef.get("measure")), v(ef.get("value")), v(ef.get("ci_low")), v(ef.get("ci_high")),
+                      + [v(cnt.get("ctrl_num")), v(cnt.get("ctrl_den")), v(cnt.get("int_num")), v(cnt.get("int_den")), v(ef.get("measure")), v(ef.get("value")), v(ef.get("ci_low")), v(ef.get("ci_high")), v(ef.get("ci_level")),
                          f.get("instrument", ""), ev, f.get("fixed_by", ""), "・".join(f.get("based_on_names") or f.get("based_on") or []), f.get("note", ""), "確定"])
         done = {f["pmid"] for f in finals if f["outcome"] == o}
         for f in sorted((x for x in drafts if x["outcome"] == o and x["pmid"] not in done), key=lambda x: x["pmid"]):   # 確定の前の文献: AI下書き(委員が確認・修正する)
             p = pmap.get(f["pmid"], {}); it = f.get("items", {}); cnt = f.get("counts") or {}; ef = f.get("effect") or {}
             ev = "; ".join(f"{ja}: {', '.join(it.get(k, {}).get('evidence') or [])} {it.get(k, {}).get('quote', '')}".strip() for k, ja in zip(ITEM_KEYS, ITEM_JA) if it.get(k, {}).get("evidence") or it.get(k, {}).get("quote"))
             ws.append([o, f["pmid"], p.get("title", ""), f.get("design") or ""] + [v(it.get(k, {}).get("v")) for k in ITEM_KEYS]
-                      + [v(cnt.get("ctrl_num")), v(cnt.get("ctrl_den")), v(cnt.get("int_num")), v(cnt.get("int_den")), v(ef.get("measure")), v(ef.get("value")), v(ef.get("ci_low")), v(ef.get("ci_high")),
+                      + [v(cnt.get("ctrl_num")), v(cnt.get("ctrl_den")), v(cnt.get("int_num")), v(cnt.get("int_den")), v(ef.get("measure")), v(ef.get("value")), v(ef.get("ci_low")), v(ef.get("ci_high")), v(ef.get("ci_level")),
                          "", ev, "", "", "", src(f)])
     style(ws, widths=[16, 11, 36, 8] + [7] * 15 + [7, 7, 7, 7, 8, 7, 7, 7, 14, 60, 10, 14, 20, 22])
 
@@ -145,12 +145,12 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
     ws.append(["エビデンスの確実性", g.get("certainty", ""), e.get("certainty", ""), ""])
     ws.append(["適用範囲・変更点", "", e.get("scope_note", ""), ad.get("changes_from_2023", "")])
     for k, ja in (("benefit_harm", "益と害のバランス"), ("certainty", "エビデンスの確実性(考慮事項)"), ("values", "患者の価値観・希望"), ("cost", "コスト・資源")):
-        c = (e.get("considerations") or {}).get(k) or {}; ca = (ad.get("considerations") or {}).get(k) or {}; txt = lambda x: (x.get("text") or "") + ("\n根拠: " + ", ".join(x.get("evidence") or []) if x.get("evidence") else "")
+        c = (e.get("considerations") or {}).get(k) or {}; ca = (ad.get("considerations") or {}).get(k) or {}; txt = lambda x: (x.get("text") or "") + ("\n根拠: " + ", ".join(("PMID " + str(v)) if str(v).isdigit() else str(v) for v in x.get("evidence") or []) if x.get("evidence") else "")
         ws.append([ja, "", txt(c), txt(ca)])
     gv = g.get("votes") or {}; ev_ = e.get("vote") or {}
     ws.append(["投票", f"分母 {gv.get('denominator', '')} 分布 {gv.get('counts', '')} 投票除外 筆頭著者{gv.get('coi', '')} SR{gv.get('sr', '')}" if gv else "",
                f"第{ev_.get('round', '')}回 {ev_.get('date', '')} 分布 {ev_.get('counts', '')} 分母 {ev_.get('denominator', '')} 合意率 {ev_.get('agreement', '')}% 投票除外 筆頭著者{ev_.get('coi_excluded', '')} SR{ev_.get('sr_excluded', '')}" if ev_ else ""])
-    ws.append(["解説", "\n".join(p["text"] for p in g.get("paragraphs", [])), e.get("narrative", ""), ad.get("narrative", "")])
+    ws.append(["解説", "\n".join(p["text"] for p in g.get("paragraphs", [])), e.get("narrative", ""), ad.get("narrative", "") + ("\n\n【引用文献】\n" + "\n".join(f"{r['n']}) {(r.get('cite') + ' ') if r.get('cite') else ''}PMID {r['pmid']}" for r in ad["refs"]) if ad.get("refs") else "")])
     ws.append(["状態", "", e.get("status", ""), (f"根拠: SR-8 {b_.get('sr8', 0)}件(うち AI下書き {b_.get('sr8_drafts', 0)}件)、SR-5 確定 {b_.get('f45_final', 0)}件・AI下書き {b_.get('f45_drafts', 0)}件" if ad else "")])
     style(ws, widths=[22, 50, 50, 60])
 

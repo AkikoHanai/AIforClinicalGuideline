@@ -12,6 +12,7 @@
 import json, os, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ETD_REV = __import__("re").search(r'^ETD_REV = "([^"]+)"', open(os.path.join(ROOT, "portal", "api", "draft45.py"), encoding="utf-8").read(), __import__("re").M).group(1)   # 推奨文案の下書きの、今の書き方の版
 EXPECT_DOCS = ["操作マニュアル", "SR委員の手順書", "SR委員長の業務手順", "論文PDFの入手", "総説執筆者の手順書", "用語の定義", "統括委員会の検討事項"]
 
 
@@ -54,7 +55,8 @@ def verify(tok):
     else: out.append((bool(sr), "タイトルスクリーニング: 残り 0件"))
     # 採用候補の書類の用意(「論文」への登録と、抄録からの SR-5 の AI下書き): 残りがなければ OK。残りがあり、失敗の記録がなければ、未完了(None)
     for v in sr.values():
-        if v.get("prep_targets"): print(f"  {v['title']}: 書類を先に用意する文献 {v['prep_targets']}件(SR-5 の下書きあり {v.get('prep_ready', 0)}件、抄録がない文献 {v.get('prep_no_abstract', 0)}件、下書きを作れなかった文献 {v.get('prep_failed', 0)}件、残り {v.get('prep_left', 0)}件)")
+        if v.get("prep_targets"): print(f"  {v['title']}: 書類を先に用意する文献 {v['prep_targets']}件(SR-5 の下書きあり {v.get('prep_ready', 0)}件、抄録がない文献 {v.get('prep_no_abstract', 0)}件、下書きを作れなかった文献 {v.get('prep_failed', 0)}件、残り {v.get('prep_left', 0)}件)。"
+                                        f"「論文」の表 {v.get('paper_rows', 0)}行(研究特性の AI下書きがある行 {v.get('paper_rows_ai', 0)}、本文または抄録がある行 {v.get('paper_rows_text', 0)})")
     pl = sum(v.get("prep_left", 0) for v in sr.values()); pf = [f"{v['title']}(残り {v['prep_left']}件。{v.get('prep_error', '')})" for v in sr.values() if v.get("prep_left") and v.get("prep_status") == "失敗"]
     tot = lambda k: sum(v.get(k, 0) for v in sr.values())
     if pf: out.append((False, f"採用候補の書類の用意: 失敗した項目 {'、'.join(pf)}。もう一度 ./setup_portal.sh を実行すると、残りを続けます。上の「失敗」の行を、そのまま貼ってください"))
@@ -64,10 +66,15 @@ def verify(tok):
         ng = [f"{v['title']} PMID {x['pmid']}({x['outcome']}。{x['error']})" for v in sr.values() for x in v.get("prep_failed_list") or []]
         out.append((bool(sr) and not tot("prep_failed"), f"採用候補の書類の用意: 対象 {tot('prep_targets')}件。SR-5 の下書きあり {tot('prep_ready')}件、抄録がない文献 {tot('prep_no_abstract')}件、下書きを作れなかった文献 {tot('prep_failed')}件、残り 0件"
                     + ("。下書きを作れなかった文献: " + "、".join(ng) + "。この行を、そのまま貼ってください" if tot("prep_failed") else "")))
+        # 「論文」の表の、研究特性の欄(研究デザイン、対象者数、介入、対照、評価時点)は、SR-5 の AI下書きが読み取った内容を表示する。SR-5 の下書きがある文献の数より少ないときは、NG(項目を出す)
+        low = [f"{v['title']}(SR-5 の下書きあり {v.get('prep_ready', 0)}件、研究特性の AI下書きがある行 {v.get('paper_rows_ai', 0)})" for v in sr.values() if v.get("paper_rows_ai", 0) < v.get("prep_ready", 0)]
+        out.append((not low, f"「論文」の表の研究特性(AI下書き): {tot('paper_rows')}行のうち {tot('paper_rows_ai')}行にあり" + ("。少ない項目: " + "、".join(low) + "。この行を、そのまま貼ってください" if low else "")))
     # SR-8 と推奨文案の AI下書き(SR-5 の確定を待たずに作る)。下書きがない項目は、名前を出す(根拠にする記録がない項目、または、作成に失敗した項目)
     no8 = [v["title"] for v in sr.values() if v.get("sr8_drafts", 0) < v.get("outcomes", 0)]; noe = [f"{v['title']}({v.get('etd_draft') or 'なし'})" for v in sr.values() if v.get("etd_draft") != "下書き"]
     msg = (f"SR-8 と推奨文案の AI下書き: SR-8 {sum(1 for v in sr.values() if v.get('outcomes') and v.get('sr8_drafts', 0) >= v.get('outcomes', 0))}/{len(sr)}項目、推奨文案 {sum(1 for v in sr.values() if v.get('etd_draft') == '下書き')}/{len(sr)}項目"
            + (f"。SR-8 の下書きがない項目(根拠にする SR-5 がない、または失敗): {'、'.join(no8)}" if no8 else "") + (f"。推奨文案の下書きがない項目: {'、'.join(noe)}" if noe else ""))
+    olde = [v["title"] for v in sr.values() if v.get("etd_draft") == "下書き" and v.get("etd_rev") != ETD_REV]   # 以前の書き方(内部の ID を含む文)の推奨文案の下書きが、残っていないか
+    if olde: msg += f"。以前の書き方の下書きが残っている項目: {'、'.join(olde)}"
     out.append((None if (pl and not pf) else not any(v.get("etd_draft") == "失敗" for v in sr.values()) and bool(sr), msg))
     return out
 

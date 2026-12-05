@@ -66,7 +66,7 @@ CHEMO_CLASSES = ["白金製剤", "タキサン系", "ビンカアルカロイド
 #  3. 判定例(few-shot)は、使わない(運動の介入の例であり、取り出していない)。
 #  4. 出力は、ポータルの形(JSON。根拠の段落 ID と原文の引用)のままにする。まとめの 2項目は、LLM_ROB ではプログラムが計算するが、ポータルでは、これまでどおり AI が下書きする。
 ROB = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rob_criteria.json"), encoding="utf-8"))
-CRITERIA = "LLM_ROB minds2017 r2"   # SR-5 の下書きの判定基準の版(r2: 運動の介入・がんサバイバーを例にした文を除いた版)。下書きの記録に付ける。版が変わったときは、以前の版で作った下書きを、書類の用意(setup_portal.sh)が作り直す
+CRITERIA = "LLM_ROB minds2017 r3"   # SR-5 の下書きの判定基準の版(r2: 運動の介入・がんサバイバーを例にした文を除いた版)。下書きの記録に付ける。版が変わったときは、以前の版で作った下書きを、書類の用意(setup_portal.sh)が作り直す
 BLINDING = ("blinding_participants", "blinding_assessors")
 BLINDING_RULE = "二重盲検=0、単盲検=-1、非盲検(オープンラベル)=-1、記載がない=-1 とし、-2 は使わない(統括委員長の決定)"
 
@@ -105,7 +105,7 @@ PROMPT = """CQ: {cq_title}
 - 各項目は 0=低リスク / -1=中・疑い / -2=高リスク。値は、下の「項目ごとの判定基準」で決める。
 - 盲検化の2項目(参加者・医療提供者、アウトカム評価者)は、二重盲検=0、単盲検=-1、非盲検(オープンラベル)=-1、記載がない=-1 とし、-2 は使わない(統括委員長の決定)。
 - 非直接性の対象では、化学療法の種類(白金製剤/タキサン系 等)とがん種が本CQの対象と一致するかを評価する。
-- 非RCTの場合、ランダム化・コンシールメントは null とし、デザインを書く。
+- 非RCTの場合、ランダム化・コンシールメントは null とし、デザインを書く。design は、RCT(ランダム化比較試験)、non_RCT(非ランダム化比較試験)、meta_analysis(システマティックレビュー・メタアナリシス)、other(それ以外: 症例報告、基礎研究、総説、研究計画 など)のいずれか。
 
 判定の手順(各項目で同じ):
 1. 段落から、その項目に該当する記載を探し、段落IDを evidence に入れ、原文を quote に短く写す。引用できない記載を根拠にしない。
@@ -116,17 +116,17 @@ PROMPT = """CQ: {cq_title}
 - study.instrument = このアウトカムを測った尺度の名称と、判定の基準(例: CTCAE の Grade 2 以上、FACT-NTX の得点)。
 - アウトカムが「CIPN」の場合は、CIPN の症状の有無で数える(統括委員長の決定)。counts は、群ごとの「症状ありの人数(num)/ 解析対象の人数(den)」。
 - 本文に人数の記載がなければ counts は null のままにする。本文が得点(連続量)だけを報告している場合も null とし、effect に本文の値を入れる。
-- effect は、本文に記載された効果の指標と値、95%信頼区間だけを入れる。記載がなければ null。
+- effect は、本文に記載された効果の指標と値、信頼区間だけを入れる。記載がなければ null。信頼区間の水準(95、90 など。本文のまま)を effect.ci_level に入れる。本文に水準の記載がなければ null。
 - numbers.evidence に、測定尺度・人数・効果を読み取った段落IDを入れ、numbers.quote に原文を短く写す。
 
 JSONを1つだけ返す:
 {{
-  "design": "RCT | non_RCT | other",
+  "design": "RCT | non_RCT | meta_analysis | other",
   "study": {{"cancer": "がん種", "chemo_drugs": "化学療法の薬剤名(本文のまま)", "chemo_class": "{chemo_classes} のいずれか", "n_total": 数値またはnull, "n_int": 数値またはnull,
              "intervention_detail": "介入の内容", "comparator_detail": "対照の内容", "followup": "評価時点", "instrument": "このアウトカムの測定尺度"}},
   "items": {{ {item_fields} }},
   "counts": {{"ctrl_den": null, "ctrl_num": null, "int_den": null, "int_num": null}},
-  "effect": {{"measure": "RR|OR|HR|MD|SMD|null", "value": null, "ci_low": null, "ci_high": null}},
+  "effect": {{"measure": "RR|OR|HR|MD|SMD|null", "value": null, "ci_low": null, "ci_high": null, "ci_level": null}},
   "numbers": {{"evidence": ["段落ID"], "quote": "人数・効果の原文の短い引用または「記載なし」"}}
 }}
 items の各値は {{"v": 0|-1|-2|null, "evidence": ["段落ID"], "quote": "原文の短い引用または「記載なし」"}}
@@ -139,17 +139,26 @@ items の各値は {{"v": 0|-1|-2|null, "evidence": ["段落ID"], "quote": "原�
 """
 
 
+DESIGNS = ("RCT", "non_RCT", "meta_analysis", "other")
+
+
 def draft(cq_title, population, intervention, outcome, paras, model_id=None):
     item_fields = ", ".join(f'"{k}": {{"v": null, "evidence": [], "quote": ""}}' for k in ITEM_KEYS)
     body = "\n".join(f"[{p['id']}] ({p['section']}, p.{p['page']}) {p['text']}" for p in paras)
     prompt = PROMPT.format(cq_title=cq_title, population=population or "がん薬物療法に伴う末梢神経障害のあるがん患者、またはそのリスクのあるがん患者", intervention=intervention, outcome=outcome,
                            chemo_classes="/".join(CHEMO_CLASSES), item_fields=item_fields, criteria=criteria_text(), paras=body)
-    return normalize(_ask_json(SYSTEM, prompt, 4000, model_id), paras)
+    out = normalize(_ask_json(SYSTEM, prompt, 4000, model_id), paras)
+    # 判定が 1つもなく、研究特性もない応答は、下書きとして扱わない(中身のない下書きを、記録に残さない)
+    if not any(it["v"] is not None for it in out["items"].values()) and not any(v not in (None, "", "null") for v in (out.get("study") or {}).values()): raise ValueError("AI の応答に、判定と研究特性がありません")
+    return out
 
 
 def normalize(out, paras):
     """LLM の出力を検査する。存在しない段落IDを捨て、判定値を 0/-1/-2/None に限り、盲検化の -2 を -1 に直す"""
     valid = {p["id"] for p in paras}
+    def ids(v):   # 根拠の段落 ID。AI が、文字列で返したとき、かっこを付けて返したとき([ID])も、受け付ける。本文にない ID は、捨てる
+        v = re.split(r"[,、\s]+", v) if isinstance(v, str) else (v or [])
+        return [e for e in dict.fromkeys(str(x).strip().strip("[]()()【】「」 ") for x in v) if e in valid]
     items = {}
     for k in ITEM_KEYS:
         it = (out.get("items") or {}).get(k) or {}
@@ -158,60 +167,156 @@ def normalize(out, paras):
             v = None
         if k in ("blinding_participants", "blinding_assessors") and v == -2:
             v = -1
-        ev = [e for e in (it.get("evidence") or []) if e in valid]  # 存在しない段落IDは捨てる
+        ev = ids(it.get("evidence"))
         items[k] = {"v": v, "evidence": ev, "quote": str(it.get("quote") or "")[:400]}
     out["items"] = items
     nb = out.get("numbers") or {}
-    out["numbers"] = {"evidence": [e for e in (nb.get("evidence") or []) if e in valid], "quote": str(nb.get("quote") or "")[:400]}
+    out["numbers"] = {"evidence": ids(nb.get("evidence")), "quote": str(nb.get("quote") or "")[:400]}
+    if out.get("design") not in DESIGNS: out["design"] = None if out.get("design") in (None, "") else "other"
+    if isinstance(out.get("effect"), dict):
+        lv = out["effect"].get("ci_level"); lv = re.sub(r"[^0-9.]", "", str(lv)) if lv not in (None, "") else ""
+        out["effect"]["ci_level"] = (int(float(lv)) if lv and 50 <= float(lv) <= 99.9 else None)
     return out
 
 
-ETD_SYSTEM = ("あなたは診療ガイドライン(Minds診療ガイドライン作成マニュアル2020)の推奨作成の補助です。"
-              "渡された資料(SR-8、SR-5の要約、2023年版の記述。各段落・記録にIDがある。「AI下書き」と付いた記録は、委員の確認前の下書き)だけを根拠に、2023年版の体裁の EtD(推奨文案、4つの考慮事項、解説文案)の下書きを作り、指定のJSONのみを返してください。"
-              "根拠のない記述は書きません。推奨の強さと確実性は決めません(推奨作成会議の投票とSR-8の判定による)。")
+ETD_REV = "解説 2"   # 推奨文案・解説文案の下書きの作り方の版。変えると、作り直す(2: 2023年版の解説と同等の文章。引用は番号と PMID。内部の ID と記録の状態を、本文に書かない)
+ETD_SYSTEM = ("あなたは、診療ガイドライン(Minds 診療ガイドライン作成マニュアル 2020)の、推奨と解説の下書きを書く。"
+              "ガイドラインの解説で最も大切なことは、エビデンスの総体をまとめることである。渡された資料(個別研究の評価、エビデンス総体の評価、2023年版の記述)だけを根拠に、2023年版の解説と同じ文体・構成で書き、指定の JSON だけを返す。"
+              "資料にないことは書かない。推奨の強さと、エビデンスの確実性の記号(A〜D)は決めない(推奨の投票と、委員の判定による)。")
 ETD_PROMPT = """CQ: {cq_title}
 P: {P}
 I: {I}
 C: {C}
 O: {O}
 
-規則:
-- 推奨文案には、適用するがん種と化学療法の分類(白金製剤/タキサン系など)を明記する。予防か治療かを明記する。
-- 4つの考慮事項(益と害のバランス、エビデンスの確実性、患者の価値観・希望、コスト・資源)は、各文の末尾に根拠のIDを [ID] で付ける。根拠は、SR-8(ID: SR8-<アウトカム>)、SR-5 の確定記録(ID: F45-<PMID>-<アウトカム>)、2023年版の段落(ID: GL2023-...)に限る。
-- 解説文案は、2023年版の解説の構成に合わせ、変更点(新しい研究、確実性の変化)を本文で示す。各文の末尾に根拠のIDを付ける。根拠のない一般論は書かない。
-- 推奨の強さ、確実性(A〜D)は書かない。
-- 根拠が「AI下書き」の記録だけのときは、推奨文案と解説文案の中に、委員の確認前の評価に基づくことを書く。
-{frq}
-JSONを1つだけ返す:
-{{"rec_draft": "推奨文案", "considerations": {{"benefit_harm": {{"text": "", "evidence": []}}, "certainty": {{"text": "", "evidence": []}}, "values": {{"text": "", "evidence": []}}, "cost": {{"text": "", "evidence": []}}}}, "narrative": "解説文案", "changes_from_2023": "2023年版からの変更点"}}
+解説文案(narrative)の書き方(2023年版の解説と同等の文章にする):
+1. 第1文で、評価した研究の数を、研究デザイン(RCT、メタアナリシス など)ごとに述べる。化学療法の分類(白金製剤、タキサン系 など)が異なるときは、分けて述べる。
+2. RCT を 1件ずつ述べる(RCT が 5 件を超えるときは、対象者数が多い順に 5 件までを 1件ずつ述べ、残りは、化学療法の分類と結果の方向ごとに、まとめて述べる): 筆頭著者(「Oki ら」の形)、対象(がん種、化学療法)、介入と対照、評価尺度、結果(人数、効果の指標と信頼区間。資料にある値だけ。信頼区間の水準は、資料に水準があるときだけ書く)、結果の解釈に関わる限界(非盲検、症例数が少ない など)。
+3. 2023年版で述べられている研究と結論は、「2023年版では、…」の形でまとめ、2023年版の後に加わった研究を、その後に述べる。
+4. エビデンスの総体を述べる: 結果の一貫性、精確性、直接性(本CQ の対象との一致)、バイアスリスクを、文章で述べる。
+5. 最後の段落を「以上より、」で始め、推奨文案の結論につなげる。
+- 文体は「である」体。2023年版の解説の用語に合わせる。段落は、空行で分ける。解説文案は、1500 字以内(2023年版の解説は、270〜1300 字)。
+- 文献の番号(1)、2）など)は、書かない(番号は、後で、プログラムが付ける)。
+- 根拠に数えるのは、「個別研究(根拠に数える研究)」の欄の研究だけである。「研究(根拠に数えない)」の欄の文献(基礎研究、総説、プロトコル など)は、本文に書かない。
+- 研究に言及する文の末尾(句点の前)に、その研究を [PMID:番号] の形で示す(例: …有意差を示せなかった [PMID:12345678]。)。複数のときは [PMID:1][PMID:2] と並べる。「引用できる文献」にない PMID は、書かない。
+- 次のものは、書かない: 記録の ID(F45-、SR8-、GL2023- で始まるもの)、「AI下書き」「委員の確認前」などの記録の状態、評価のスコア(0、-1、-2)、推奨の強さ、エビデンスの確実性の記号(A〜D)。
 
---- SR-8 ---
+推奨文案(rec_draft): 適用するがん種と化学療法の分類(白金製剤/タキサン系 など)を明記し、予防か治療かを明記する。1〜2文。2023年版の推奨文の形式に合わせる。引用は付けない。
+考慮事項(considerations。益と害のバランス、エビデンスの確実性、患者の価値観・希望、コスト・資源): それぞれ 1〜3文。解説文案と同じ規則で書く(引用は [PMID:番号])。「エビデンスの確実性」は、確実性を下げる要因(バイアスリスク、非一貫性、不精確性、非直接性)を、文章で述べる。資料に根拠がない項目は、「該当する資料がない」と書く。
+2023年版からの変更点(changes_from_2023): 加わった研究と、結論の変化の有無を、1〜3文で書く。
+{frq}
+JSON を 1つだけ返す:
+{{"rec_draft": "", "considerations": {{"benefit_harm": {{"text": ""}}, "certainty": {{"text": ""}}, "values": {{"text": ""}}, "cost": {{"text": ""}}}}, "narrative": "", "changes_from_2023": ""}}
+
+--- 個別研究(根拠に数える研究) ---
+{studies}
+--- 研究(根拠に数えない。本文に書かない) ---
+{others}
+--- エビデンス総体の評価(アウトカムごと。評価の値は、本文に書かない) ---
 {sr8}
---- SR-5 の要約 ---
-{f45}
 --- 2023年版の記述 ---
 {gl}
+--- 引用できる文献 ---
+{citable}
 """
 
 
 FRQ_RULE = "- この項目は FRQ(Future Research Question)である。推奨は作らない。rec_draft には、現在のエビデンスの要約と、今後の研究で明らかにする課題を書く。"
+DESIGN_JA = {"RCT": "RCT", "non_RCT": "非ランダム化比較試験", "meta_analysis": "システマティックレビュー・メタアナリシス", "other": "その他(比較のある臨床研究でない)"}
+COUNTED = ("RCT", "non_RCT", "meta_analysis")   # 解説で、根拠に数える研究デザイン。デザインの記載がない研究も、数える(委員が確かめる)
+GRADE_JA = {0: "懸念なし", -1: "懸念あり", -2: "深刻な懸念あり", 1: "上げる要因あり", 2: "強く上げる要因あり"}
+CITE = re.compile(r"\[\s*PMID\s*[::]?\s*(\d{5,9})\s*\]")
+REFMARK = re.compile(r"(?<=[ぁ-んァ-ヶー一-龥a-zA-Z）)」])\^?\d{1,3}[)）]\^?(?:\s*[～〜~，、,\-－]?\s*\^?\d{1,3}[)）]\^?)*")   # 2023年版の本文の、文献の番号(1）～5）、6）7）、^1)^ の形)
 
 
-def draft_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None):
-    """EtD(推奨文案、考慮事項、解説文案)の下書き。sr8_rows: SR-8(承認済み。なければ AI下書き。state で区別する)。finals: SR-5(確定。なければ AI下書き。state で区別する)。"""
-    pm = {p["pmid"]: p for p in papers}; mark = lambda r: "(AI下書き)" if r.get("state") == "AI下書き" else ""
-    sr8 = "\n".join(f"[SR8-{r['outcome']}]{mark(r)} 研究数 {sum(1 for f in finals if f['outcome'] == r['outcome'])}、バイアスリスク {r.get('rob')}、非一貫性 {r.get('inconsistency')}、不精確性 {r.get('imprecision')}、非直接性 {r.get('indirectness')}、その他 {r.get('publication_bias')}、上昇要因 {r.get('upgrade')}、確実性 {r.get('certainty')}。層別: {r.get('strata', '')}。効果の要約: {r.get('effect_summary', '')}" for r in sr8_rows) or "(記入なし)"
-    f45 = "\n".join(f"[F45-{f['pmid']}-{f['outcome']}]{mark(f)} {pm.get(f['pmid'], {}).get('title', '')} / がん種 {(pm.get(f['pmid'], {}).get('chars') or {}).get('cancer', '')} / 分類 {(pm.get(f['pmid'], {}).get('chars') or {}).get('chemo_class', '')} / バイアスリスクまとめ {f['items']['bias_summary']['v']} 非直接性まとめ {f['items']['ind_summary']['v']} / 対照 {(f.get('counts') or {}).get('ctrl_num')}/{(f.get('counts') or {}).get('ctrl_den')} 介入 {(f.get('counts') or {}).get('int_num')}/{(f.get('counts') or {}).get('int_den')} / 効果 {(f.get('effect') or {}).get('measure')} {(f.get('effect') or {}).get('value')} [{(f.get('effect') or {}).get('ci_low')}, {(f.get('effect') or {}).get('ci_high')}]" for f in finals) or "(確定なし)"
-    g = gl2023 or {}
-    gl = (f"推奨文: {g.get('rec', '')} / 推奨の強さ {g.get('strength', '')} / 確実性 {g.get('certainty', '')}\n" + "\n".join(f"[{p['id']}] {p['text']}" for p in g.get("paragraphs", []))) if g else "(未取り込み)"
-    prompt = ETD_PROMPT.format(cq_title=cq["title"], P=cq["pico"].get("P", ""), I=cq["pico"].get("I", ""), C=cq["pico"].get("C", ""), O=cq["pico"].get("O", ""), sr8=sr8, f45=f45, gl=gl, frq=FRQ_RULE if cq.get("kind") == "FRQ" else "")
-    out = _ask_json(ETD_SYSTEM, prompt, 6000, model_id)
-    valid = {f"SR8-{r['outcome']}" for r in sr8_rows} | {f"F45-{f['pmid']}-{f['outcome']}" for f in finals} | {p["id"] for p in g.get("paragraphs", [])}
-    cons = {}
-    for k in ("benefit_harm", "certainty", "values", "cost"):
-        c = (out.get("considerations") or {}).get(k) or {}
-        cons[k] = {"text": str(c.get("text") or "")[:3000], "evidence": [e for e in (c.get("evidence") or []) if e in valid]}
-    return {"rec_draft": str(out.get("rec_draft") or "")[:1000], "considerations": cons, "narrative": str(out.get("narrative") or "")[:12000], "changes_from_2023": str(out.get("changes_from_2023") or "")[:3000]}
+def strip_refmarks(text):
+    """2023年版の本文から、文献の番号を除く(AI に渡す前。新しい番号と混ざらないように)。かっこを閉じる「）」(例:（mFOLFOX6）)は、文献の番号ではないので、残す。"""
+    def repl(m):
+        head = m.string[:m.start()]; sent = head[max(head.rfind("。"), head.rfind("\n")) + 1:]
+        return m.group(0) if sent.count("（") + sent.count("(") > sent.count("）") + sent.count(")") else ""
+    return REFMARK.sub(repl, str(text or ""))
+
+
+INTERNAL = re.compile(r"\[\s*(?:F45|SR8|GL2023)[^\]]*\]|[((]\s*AI\s*下書き[^))]*[))]")   # 本文に残った、内部の ID と、記録の状態
+
+
+def first_author(authors):
+    """著者の一覧(「Kono T, Hata T」)から、筆頭著者の姓。"""
+    a = str(authors or "").split(",")[0].strip(); return a.rsplit(" ", 1)[0] if " " in a else a
+
+
+def ref_text(b):
+    """引用文献の表記(筆頭著者, et al. 誌名. 年.)。書誌がないときは、空。"""
+    au = str((b or {}).get("authors") or ""); fa = au.split(",")[0].strip()
+    return " ".join(x for x in [(fa + (", et al." if "," in au else ".")) if fa else "", (str(b.get("journal")) + ".") if (b or {}).get("journal") else "", (str(b.get("year")) + ".") if (b or {}).get("year") else ""] if x)
+
+
+def number_citations(fields, allowed):
+    """文中の [PMID:番号] を、出現の順の番号(2023年版と同じ「1)」の形)に置き換える。連続する 3つ以上の番号は「1)〜3)」にまとめる。引用できる文献にない PMID の印と、内部の ID・記録の状態は、除く。
+    戻り値: (置き換えた文の一覧, 番号の順の PMID の一覧)"""
+    order = []; asc = lambda ch: ch.isascii() and ch.isalnum()
+    nxt = lambda m: m.string[m.end()] if m.end() < len(m.string) else ""; prv = lambda m: m.string[m.start() - 1] if m.start() else ""
+    def repl(m):
+        pm = m.group(1)
+        if pm not in allowed: return "\x01"
+        if pm not in order: order.append(pm)
+        return f"\x00{order.index(pm) + 1}\x00"
+    def run(m):
+        ns = sorted(dict.fromkeys(int(x) for x in re.findall(r"\x00(\d+)\x00", m.group(0)))); out = []; i = 0
+        while i < len(ns):
+            j = i
+            while j + 1 < len(ns) and ns[j + 1] == ns[j] + 1: j += 1
+            out.append(f"{ns[i]})〜{ns[j]})" if j - i >= 2 else "".join(f"{n})" for n in ns[i:j + 1])); i = j + 1
+        return "".join(out) + (" " if asc(nxt(m)) else "")
+    def one(text):
+        t = CITE.sub(repl, INTERNAL.sub("\x01", str(text or "")))
+        t = re.sub(r"[ \t]*\x01(?:[ \t]*\x01)*[ \t]*", lambda m: " " if asc(prv(m)) and asc(nxt(m)) else "", t)   # 除いた印の前後の空白を詰める(英語の語の間は、空白を 1つ残す)
+        t = re.sub(r"[ \t]*(?:\x00\d+\x00[ \t]*)+", run, t)
+        return re.sub(r"[ \t]{2,}", " ", re.sub(r"[ \t]+([。、,.])", r"\1", t)).strip()
+    return [one(f) for f in fields], order
+
+
+def study_line(f, p):
+    """個別研究の 1件を、解説の資料の 1行にする(SR-5 の記録 f と、論文の記録 p。研究特性と書誌を含む)。内部の ID と、記録の状態は、渡さない。"""
+    ch = p.get("chars") or {}; c = f.get("counts") or {}; e = f.get("effect") or {}; it = f.get("items") or {}; has = lambda v: v not in (None, "", "null")
+    who = (first_author(p.get("authors")) + " ら" if p.get("authors") else "著者の記載なし") + (f"({p.get('year')})" if p.get("year") else "")
+    res = []
+    if has(c.get("ctrl_den")) or has(c.get("int_den")): res.append(f"対照群 {c.get('ctrl_num')}/{c.get('ctrl_den')}、介入群 {c.get('int_num')}/{c.get('int_den')}")
+    if has(e.get("measure")) and has(e.get("value")):
+        res.append(f"{e['measure']} {e['value']}" + ((f"({e['ci_level']}%信頼区間 {e.get('ci_low')}〜{e.get('ci_high')})" if has(e.get("ci_level")) else f"(信頼区間 {e.get('ci_low')}〜{e.get('ci_high')}。水準の記載なし)") if has(e.get("ci_low")) else ""))
+    lim = [f"{ITEM_JA[k]}: {str((it.get(k) or {}).get('quote') or '記載なし')[:80]}" for k in ITEM_KEYS if k not in ("bias_summary", "ind_summary") and (it.get(k) or {}).get("v") in (-1, -2)][:6]
+    inst = f.get("instrument") or (f.get("study") or {}).get("instrument") or ch.get("instrument") or "記載なし"
+    return (f"PMID {f['pmid']} | {who} | {p.get('title', '')} | デザイン: {DESIGN_JA.get(ch.get('design'), ch.get('design') or '記載なし')} | がん種: {ch.get('cancer') or '記載なし'} | 化学療法: {ch.get('chemo_drugs') or '記載なし'}({ch.get('chemo_class') or '分類の記載なし'})"
+            f" | 介入: {ch.get('intervention_detail') or '記載なし'} | 対照: {ch.get('comparator_detail') or '記載なし'} | 対象者数: 全体 {ch.get('n_total') or '記載なし'}、介入群 {ch.get('n_int') or '記載なし'} | 評価時点: {ch.get('followup') or '記載なし'}"
+            f" | アウトカム「{f.get('outcome', '')}」の評価尺度: {inst} | 結果: {'; '.join(res) or '人数・効果の記載なし'} | 結果の解釈に関わる限界: {'; '.join(lim) or '該当なし'}")
+
+
+def draft_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None):
+    """EtD(推奨文案、考慮事項、解説文案)の下書き。sr8_rows: SR-8(承認済み。なければ AI下書き)。finals: SR-5(確定。なければ AI下書き)。papers: 論文の記録(研究特性 chars、書誌 authors・journal・year を含む)。
+    biblio: PMID → 書誌(2023年版が引用した文献など。引用文献の表記に使う)。解説文案は、2023年版の解説と同等の文章にする: 内部の ID と、記録の状態(AI下書き)を、本文に書かない。
+    引用は、本文では番号(1)、2)…)、引用文献の一覧(refs)では PMID で示す。比較のある臨床研究でない文献(研究デザインが「その他」)は、根拠に数えない(uncounted に PMID を返す)。"""
+    pm = {p["pmid"]: p for p in papers}; g = gl2023 or {}; bib = {**(biblio or {}), **{p["pmid"]: p for p in papers if p.get("authors")}}
+    design = lambda f: (pm.get(f["pmid"], {}).get("chars") or {}).get("design") or ""
+    counted = [f for f in finals if design(f) in COUNTED or not design(f)]; others = [f for f in finals if f not in counted]
+    refs23 = [str(x) for r in g.get("recs") or [] for x in r.get("pmids") or []]
+    who = lambda p: (first_author((bib.get(p) or {}).get("authors")) + " ら" if (bib.get(p) or {}).get("authors") else "") + (f"({bib[p].get('year')})" if (bib.get(p) or {}).get("year") else "")
+    studies = "\n".join(study_line(f, pm.get(f["pmid"], {"pmid": f["pmid"]})) for f in counted) or "(なし)"
+    other_lines = "\n".join(f"PMID {f['pmid']} | {pm.get(f['pmid'], {}).get('title', '')}" for f in others) or "(なし)"
+    sr8 = "\n".join(f"アウトカム「{r['outcome']}」: 研究数 {sum(1 for f in counted if f['outcome'] == r['outcome'])}。バイアスリスク {GRADE_JA.get(r.get('rob'), '記載なし')}、非一貫性 {GRADE_JA.get(r.get('inconsistency'), '記載なし')}、不精確性 {GRADE_JA.get(r.get('imprecision'), '記載なし')}、"
+                    f"非直接性 {GRADE_JA.get(r.get('indirectness'), '記載なし')}、その他(出版バイアスなど){GRADE_JA.get(r.get('publication_bias'), '記載なし')}。理由: " + INTERNAL.sub("", "; ".join(f"{v}" for v in (r.get("reasons") or {}).values() if v))[:1200]
+                    + f"。層別: {r.get('strata') or 'なし'}。効果の要約: {r.get('effect_summary') or 'なし'}" for r in sr8_rows) or "(記入なし)"
+    gl = ("推奨文: " + str(g.get("rec", "")) + "\n解説: " + strip_refmarks("".join(p["text"] for p in g.get("paragraphs", []))) + ("\n2023年版の解説が引用した文献: " + "、".join(f"PMID {p}" + (f"({who(p)})" if who(p) else "") for p in refs23) if refs23 else "")) if g else "(2023年版に、この項目の記述はない)"
+    allowed = list(dict.fromkeys([f["pmid"] for f in counted] + refs23))
+    citable = "\n".join(f"PMID {p}" + (f": {who(p)} {(bib.get(p) or {}).get('title', '')}".rstrip() if bib.get(p) else "") for p in allowed) or "(なし)"
+    prompt = ETD_PROMPT.format(cq_title=cq["title"], P=cq["pico"].get("P", ""), I=cq["pico"].get("I", ""), C=cq["pico"].get("C", ""), O=cq["pico"].get("O", ""), studies=studies, others=other_lines, sr8=sr8, gl=gl, citable=citable,
+                               frq=FRQ_RULE if cq.get("kind") == "FRQ" else "")
+    out = _ask_json(ETD_SYSTEM, prompt, 6000, model_id); keys = ("benefit_harm", "certainty", "values", "cost")
+    if not str(out.get("narrative") or "").strip() and not str(out.get("rec_draft") or "").strip(): raise ValueError("AI の応答に、推奨文案と解説文案がありません")
+    raw = [str(out.get("narrative") or "")[:12000], str(out.get("rec_draft") or "")[:1000]] + [str(((out.get("considerations") or {}).get(k) or {}).get("text") or "")[:3000] for k in keys] + [str(out.get("changes_from_2023") or "")[:3000]]
+    txt, order = number_citations(raw, set(allowed))
+    cons = {k: {"text": txt[2 + i], "evidence": [p for p in dict.fromkeys(CITE.findall(raw[2 + i])) if p in allowed]} for i, k in enumerate(keys)}
+    return {"rec_draft": txt[1], "considerations": cons, "narrative": txt[0], "changes_from_2023": txt[6], "refs": [{"n": i + 1, "pmid": p, "cite": ref_text(bib.get(p))} for i, p in enumerate(order)],
+            "counted": [f["pmid"] for f in counted], "uncounted": [f["pmid"] for f in others], "rev": ETD_REV}
 
 
 SR8_SYSTEM = ("あなたは診療ガイドライン(Minds診療ガイドライン作成マニュアル2020)の系統的レビュー担当の補助です。"
@@ -227,13 +332,13 @@ SR8_PROMPT = """CQ: {cq_title}
 - 不精確性は、症例数、イベント数、信頼区間の幅で評価する。
 - エビデンスの確実性は、RCT は A から始め、減点と上昇要因を加減して、{cert} のいずれかにする。
 - strata には、化学療法の分類ごとに効果の方向が異なる場合に、分類ごとの結論を書く。異ならなければ空にする。
-- 各項目の理由を reasons に書き、根拠の記録のID([F45-<PMID>])を文中に付ける。記録にない内容は書かない。
+- 各項目の理由を reasons に書き、根拠にした研究を「(PMID 12345678)」の形で文中に示す。記録の状態(AI下書き など)と、記録の ID は、書かない。記録にない内容は書かない。
 
 JSONを1つだけ返す:
 {{"rob": 0, "inconsistency": 0, "imprecision": 0, "indirectness": 0, "publication_bias": 0, "upgrade": 0, "certainty": "", "strata": "", "effect_summary": "",
   "reasons": {{"rob": "", "inconsistency": "", "imprecision": "", "indirectness": "", "publication_bias": "", "upgrade": "", "certainty": ""}}}}
 
---- SR-5(「AI下書き」と付いた記録は、委員の確定前の下書き。付いていない記録は、確定した記録) ---
+--- SR-5(個別研究の評価) ---
 {f45}
 """
 
@@ -241,13 +346,16 @@ JSONを1つだけ返す:
 def draft_sr8(cq, outcome, finals, papers, cert, model_id=None):
     """SR-8 の下書き。渡された SR-5(確定した記録。委員の確定前は、AI下書き。state で区別する)だけを根拠にする。値は 0/-1/-2(上昇要因は 0/1/2)と、確実性の選択肢に限る。"""
     pm = {p["pmid"]: p for p in papers}
-    mark = lambda f: "(AI下書き)" if f.get("state") == "AI下書き" else ""
-    line = lambda f: (f"[F45-{f['pmid']}]{mark(f)} {pm.get(f['pmid'], {}).get('title', '')} / デザイン {(pm.get(f['pmid'], {}).get('chars') or {}).get('design', '')} / がん種 {(pm.get(f['pmid'], {}).get('chars') or {}).get('cancer', '')}"
+    line = lambda f: (f"PMID {f['pmid']} | {pm.get(f['pmid'], {}).get('title', '')} / デザイン {(pm.get(f['pmid'], {}).get('chars') or {}).get('design', '')} / がん種 {(pm.get(f['pmid'], {}).get('chars') or {}).get('cancer', '')}"
                       f" / 化学療法の分類 {(pm.get(f['pmid'], {}).get('chars') or {}).get('chemo_class', '')} / バイアスリスクまとめ {f['items']['bias_summary']['v']} / 非直接性まとめ {f['items']['ind_summary']['v']}"
                       f" / 対照群 {(f.get('counts') or {}).get('ctrl_num')}/{(f.get('counts') or {}).get('ctrl_den')} 介入群 {(f.get('counts') or {}).get('int_num')}/{(f.get('counts') or {}).get('int_den')}"
-                      f" / 効果 {(f.get('effect') or {}).get('measure')} {(f.get('effect') or {}).get('value')} [{(f.get('effect') or {}).get('ci_low')}, {(f.get('effect') or {}).get('ci_high')}] / 測定尺度 {f.get('instrument', '')}")
+                      f" / 効果 {(f.get('effect') or {}).get('measure')} {(f.get('effect') or {}).get('value')} [{(f.get('effect') or {}).get('ci_low')}, {(f.get('effect') or {}).get('ci_high')}]"
+                      + (f"({(f.get('effect') or {}).get('ci_level')}%信頼区間)" if (f.get("effect") or {}).get("ci_level") not in (None, "", "null") else "(信頼区間の水準の記載なし)") + f" / 測定尺度 {f.get('instrument') or (f.get('study') or {}).get('instrument') or ''}")
     prompt = SR8_PROMPT.format(cq_title=cq["title"], outcome=outcome, cert=" / ".join(cert), f45="\n".join(line(f) for f in finals))
-    return normalize_sr8(_ask_json(SR8_SYSTEM, prompt, 3000, model_id), cert)
+    out = normalize_sr8(_ask_json(SR8_SYSTEM, prompt, 3000, model_id), cert)
+    if all(out.get(k) is None for k in ("rob", "inconsistency", "imprecision", "indirectness", "publication_bias")) and not out.get("certainty"): raise ValueError("AI の応答に、評価の値がありません")
+    out["reasons"] = {k: number_citations([v], set())[0][0] for k, v in (out.get("reasons") or {}).items()}   # 理由の文に残った、内部の ID と記録の状態を除く(「(PMID 12345678)」の形の引用は、残る)
+    return out
 
 
 def normalize_sr8(out, cert):

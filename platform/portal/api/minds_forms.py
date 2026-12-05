@@ -236,6 +236,7 @@ def sr5(d):
             _text(ws, f"A{row}", code(p), horizontal="center"); _put(ws, f"B{row}", (p.get("chars") or {}).get("design") or r.get("design") or "")
             for col, k in zip(range(3, 3 + len(K)), K): ws.cell(row, col).value = _v((it.get(k) or {}).get("v"))
             ci = f"{_v(e.get('ci_low'))}〜{_v(e.get('ci_high'))}" if e.get("ci_low") not in (None, "") and e.get("ci_high") not in (None, "") else ""
+            if ci and str(e.get("ci_level") or "") not in ("", "95"): ci += f"({_v(e.get('ci_level'))}%信頼区間)"   # 論文の信頼区間が 95% でないとき、水準を書く(様式の列の名は、95%信頼区間)
             for col, val in zip("RSTUVWXYZ", (cnt.get("ctrl_den"), cnt.get("ctrl_num"), _pct(cnt.get("ctrl_num"), cnt.get("ctrl_den")), cnt.get("int_den"), cnt.get("int_num"), _pct(cnt.get("int_num"), cnt.get("int_den")), e.get("measure"), e.get("value"), ci)): _put(ws, f"{col}{row}", val)
             state = "確定" if r.get("state") == "確定" else DRAFT + "(委員の確定前" + ("。抄録から" if r.get("basis") == "抄録" else "") + ")"
             why = [f"{ja}({(it.get(k) or {}).get('v')}): " + " ".join(x for x in (str((it.get(k) or {}).get("quote") or "")[:200], "[" + ", ".join((it.get(k) or {}).get("evidence") or []) + "]" if (it.get(k) or {}).get("evidence") else "") if x)

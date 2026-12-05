@@ -64,7 +64,7 @@ class PortalStack(Stack):
                                                               callback_urls=[site + "/", local + "/"], logout_urls=[site + "/", local + "/"]),
                                  prevent_user_existence_errors=True, id_token_validity=Duration.hours(8), access_token_validity=Duration.hours(8), refresh_token_validity=Duration.days(7))
 
-        fn = lam.Function(self, "Api", runtime=lam.Runtime.PYTHON_3_12, handler="handler.handler", code=lam.Code.from_asset(API_DIR), timeout=Duration.seconds(300), memory_size=1024,
+        fn = lam.Function(self, "Api", runtime=lam.Runtime.PYTHON_3_12, handler="handler.handler", code=lam.Code.from_asset(API_DIR), timeout=Duration.seconds(900), memory_size=1024,   # 900秒: 委員の操作の後の、書類の用意(1回の呼び出しで、3回分まで進める)。設定の呼び出し(1回分)は、300秒より短い
                           environment={"TABLE_NAME": table.table_name, "USER_POOL_ID": pool.user_pool_id, "PAPERS_BUCKET": papers.bucket_name,
                                        "BEDROCK_MODEL_ID": os.environ.get("BEDROCK_MODEL_ID", "")},   # 空のときは、setup_portal.sh が確かめてポータルに記録したモデルを使う
                           log_retention=logs.RetentionDays.ONE_YEAR)
@@ -85,7 +85,8 @@ class PortalStack(Stack):
 
         config = cdk.Fn.join("", ["window.PORTAL_CONFIG=", cdk.Fn.join("", ['{"region":"', self.region, '","userPoolId":"', pool.user_pool_id, '","clientId":"', client.user_pool_client_id,
                                                                            '","domain":"', domain.domain_name, '","apiUrl":"', api.api_endpoint, '"}']), ";"])
-        s3deploy.BucketDeployment(self, "Deploy", destination_bucket=bucket, distribution=dist, distribution_paths=["/*"],
+        # 画面のファイルは、ブラウザに、毎回、最新かどうかを確かめさせる(no-cache)。展開の後に、古い画面のファイルが使われ続けないようにする
+        s3deploy.BucketDeployment(self, "Deploy", destination_bucket=bucket, distribution=dist, distribution_paths=["/*"], cache_control=[s3deploy.CacheControl.no_cache()],
                                   sources=[s3deploy.Source.asset(WEB_DIR, exclude=["config.js"]), s3deploy.Source.data("config.js", config)])
 
         for k, v in {"SiteUrl": site, "ApiUrl": api.api_endpoint, "UserPoolId": pool.user_pool_id, "ClientId": client.user_pool_client_id,
