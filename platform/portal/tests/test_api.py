@@ -151,7 +151,7 @@ def test_f45_two_reviewers_blind_then_reconcile(env):
     c, d = call("GET", path, who=R1); assert d["reconcile_open"] and "菊池健" in d["others"] and d["others"]["菊池健"]["items"]["concealment"]["v"] == -1
     # 第三者は確定できない。提出した評価者は確定できる
     assert call("PUT", path + "/final", {"items": items2}, dict(email="x@example.org", groups=("SR委員",)))[0] == 403
-    c, f = call("PUT", path + "/final", {"items": items2, "note": "協議でコンシールメントは記載なしとした"}, R2); assert c == 200 and f["based_on_names"] == ["元雄良治", "菊池健"] and f["based_on"] == [uid_of(R1["email"]), uid_of(R2["email"])] and f["fixed_by_uid"] == uid_of(R2["email"])   # 評価者は UID で記録し、氏名は表示用
+    c, f = call("PUT", path + "/final", {"items": items2, "note": "協議でコンシールメントは記載なしとした"}, R2); assert c == 200 and f["based_on_names"] == ["元雄良治", "菊池健"] and f["based_on"] == [mid("元雄良治"), mid("菊池健")] and (f["fixed_by_member"], f["fixed_by_uid"]) == (mid("菊池健"), uid_of(R2["email"]))   # 評価者は、委員の記録の番号で記録し、氏名は表示用。操作したアカウントの UID も残す
     c, d = call("GET", path, who=R1); assert d["final"]["fixed_by"] == "菊池健"
     # 下書きは、本文がない論文では作れない(未抽出の論文)
     call("POST", "/papers/P1/22222222/upload-url", {}, R1)
@@ -460,7 +460,7 @@ def test_only_the_assigned_roster_member_can_change_a_cq(env):
     assert call("PUT", "/cq/F3", {"note": "x"}, Y1)[0] == 403 and call("PUT", "/cq/F3", {"note": "担当"}, Y2)[0] == 200 and call("PUT", "/cq/F4", {"note": "x"}, Y2)[0] == 403 and call("PUT", "/cq/F3", {"note": "x"}, Y3)[0] == 403
     assert call("PUT", "/cq/F4", {"note": "設定による"}, Y1)[0] == 200                                                                         # 氏名が担当表になくても、設定があれば、変更できる(設定するのは統括委員会)
     assert call("POST", "/users", {"id": mid("直井美萌"), "cqs": ["F3", "ZZ"]})[0] == 400 and call("POST", "/users", {"id": mid("直井美萌"), "cqs": ["F3"]})[1]["cqs"] == ["F3"] and call("PUT", "/cq/F3", {"note": "設定の後"}, Y3)[0] == 200
-    me = call("GET", "/me", who=Y3)[1]; assert (me["uid"], me["cqs"], me["soron"], me["name"]) == (uid_of(Y3["email"]), ["F3"], [], "直井美萌")
+    me = call("GET", "/me", who=Y3)[1]; assert (me["uid"], me["pid"], me["cqs"], me["soron"], me["name"]) == (uid_of(Y3["email"]), mid("直井美萌"), ["F3"], [], "直井美萌")
     assert H.is_assignee({"name": "中川貴之", "cqs": []}, {"id": "F1", "assignees": ["中川貴之"]}) is False and H.is_assignee({"name": "", "cqs": ["F1"]}, {"id": "F1", "assignees": ["中川貴之"]}) is True
     # 人の識別は、アカウントの UID。同じメールアドレス・同じ氏名を名乗る別のアカウント(UID が違う)は、委員の記録に登録がなく、何も変更できない
     other = {**R1, "sub": "another-account"}; m2 = call("GET", "/me", who=other)[1]; assert (m2["name"], m2["cqs"]) == ("", []) and call("PUT", "/cq/P1", {"note": "x"}, other)[0] == 403
@@ -468,7 +468,7 @@ def test_only_the_assigned_roster_member_can_change_a_cq(env):
     # 本人が変えられるログインの属性の氏名(name)は、判定に使わない
     assert call("PUT", "/cq/N1", {"note": "x"}, dict(email="yamada-other@example.org", groups=("SR委員",), name="川口展子"))[0] == 403
     # 記録の中の人は、UID で残る(氏名は表示用)。作成経過の記録にも、UID が残る
-    assert any(a.get("uid") == uid_of(Y2["email"]) and a["action"] == "CQの更新" for a in H.query("AUDIT"))
+    assert any(a.get("uid") == uid_of(Y2["email"]) and a.get("member") == mid("山田 恵子") and a["action"] == "CQの更新" for a in H.query("AUDIT"))
     # 企画書の担当表の表記は、全て、名簿の 1人を指す
     import json as J
     plan = J.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
@@ -479,29 +479,32 @@ def test_member_records_are_made_first_and_accounts_are_registered(env, monkeypa
     """統括委員長の指示(2026-12-04): 委員の記録(表示用の氏名、役割、変更できる CQ・FRQ、変更できる総論)を、先に作っておく。アカウントの UID は、後から、その記録に登録する。
     委員の記録は、企画書の名簿の委員ごとに 1件。内容は、企画書の体制・担当表・総論の執筆者から作り、統括委員会が「利用者」の画面で変える。
     以前の版の利用者の記録(キーは、メールアドレス、または UID)は、setup_portal.sh が、委員の記録へのアカウントの登録に移す。"""
-    ms = call("GET", "/users")[1]; assert len(ms) == len(H.roster()) and len({m["id"] for m in ms}) == len(ms) and all(set(m) == {"id", "name", "roles", "cqs", "soron", "uid", "email", "registered_at", "registered_by"} for m in ms)
-    w = next(m for m in ms if m["name"] == "渡辺大地"); assert (w["roles"], w["cqs"], w["soron"], w["uid"], w["email"]) == (["SR委員"], ["T3"], [], "", "")       # アカウントの登録の前に、権限の内容がある
-    h = next(m for m in ms if m["name"] == "華井明子"); assert h["uid"] == uid_of(CHAIR["email"]) and "統括委員会" in H.member_plan("華井明子")["roles"] and H.member_plan("華井明子")["soron"]
+    ms = call("GET", "/users")[1]; assert len(ms) == len(H.roster()) and len({m["id"] for m in ms}) == len(ms) and all(set(m) == {"id", "name", "roles", "cqs", "soron", "accounts"} for m in ms)
+    w = next(m for m in ms if m["name"] == "渡辺大地"); assert (w["roles"], w["cqs"], w["soron"], w["accounts"]) == (["SR委員"], ["T3"], [], [])       # アカウントの登録の前に、権限の内容がある
+    h = next(m for m in ms if m["name"] == "華井明子"); assert [(a["uid"], a["email"], a["registered_by"]) for a in h["accounts"]] == [(uid_of(CHAIR["email"]), CHAIR["email"], CHAIR["email"])] and h["accounts"][0]["registered_at"] and "統括委員会" in H.member_plan("華井明子")["roles"] and H.member_plan("華井明子")["soron"]
     assert call("POST", "/admin/seed")[1]["members"] == [] and len(call("GET", "/users")[1]) == len(ms)                                     # 何度実行しても、同じ委員の記録を 2件作らない
     assert call("POST", "/users", {"id": "M999", "roles": ["SR委員"]})[0] == 404 and call("POST", "/users", {"email": "any@example.org", "name": "名簿にない人", "roles": ["SR委員"]})[0] == 404   # 委員の記録は、画面から作れない(企画書の名簿の委員だけ)
     # アカウントの登録がない委員の記録は、誰の権限にもならない
-    assert call("POST", "/users", {"id": w["id"], "cqs": ["T3", "N5"]})[1]["uid"] == "" and call("PUT", "/cq/N5", {"note": "x"}, dict(email="watanabe@example.org", groups=("SR委員",)))[0] == 403
+    assert call("POST", "/users", {"id": w["id"], "cqs": ["T3", "N5"]})[1]["accounts"] == [] and call("PUT", "/cq/N5", {"note": "x"}, dict(email="watanabe@example.org", groups=("SR委員",)))[0] == 403
     assert call("POST", "/users", {"id": w["id"], "cqs": ["T3"]})[0] == 200
     # 以前の版の利用者の記録の移行
     monkeypatch.setattr(H, "account_uid", lambda email: "" if email.startswith("ghost") else uid_of(email)); U2 = uid_of("u2@example.org"); UO = uid_of("old@example.org")
     H.put("USER", "old@example.org", {"email": "old@example.org", "name": "佐藤 淳也", "roles": ["SR委員"]}); H.put("USER", "ghost@example.org", {"email": "ghost@example.org", "name": "久保絵美", "roles": ["SR委員"]})
     H.put("USER", U2, {"uid": U2, "email": "u2@example.org", "name": "上野真行", "roles": ["SR委員", "総説執筆者"], "cqs": ["N5"], "soron": []}); H.put("USER", "none@example.org", {"email": "none@example.org", "name": "名簿にない人", "roles": ["SR委員"]})
-    H.put("USER", "dup@example.org", {"email": "dup@example.org", "name": "元雄良治", "roles": ["SR委員"]})                                  # 元雄良治の記録には、別のアカウントが登録済み
+    H.put("USER", "dup@example.org", {"email": "dup@example.org", "name": "元雄良治", "roles": ["SR委員"]})                                  # 元雄良治の記録には、別のアカウントが登録済み(2つ目のアカウントとして移す)
+    H.put("USER", R2["email"], {"email": R2["email"], "name": "大岩彩乃", "roles": ["SR委員"]})                                              # このアカウントは、菊池健の記録に登録済み(1つのアカウントは、1件の記録)
     H.put("REVOKED", "gone@example.org", {"email": "gone@example.org"})
     O = dict(email="old@example.org", groups=("SR委員",)); assert call("GET", "/me", who=O)[1]["name"] == "" and call("PUT", "/cq/N5", {"note": "x"}, O)[0] == 403   # 以前の版の記録は、権限にならない
     assert call("POST", "/admin/migrate-users", {}, R1)[0] == 403
     c, r = call("POST", "/admin/migrate-users", {}); left = "\n".join(r["left"])
-    assert c == 200 and sorted(r["moved"]) == ["上野真行", "佐藤淳也"] and len(r["left"]) == 3 and "ghost@example.org。アカウントがない" in left and "none@example.org。企画書の名簿に氏名がない" in left and "dup@example.org。別のアカウントが登録済み" in left
-    assert (r["members"], r["made"], r["unlisted"]) == (len(ms), [], []) and r["registered"] == 6 and "上野真行" in r["differs"] and "渡辺大地" not in r["differs"]
+    assert c == 200 and sorted(r["moved"]) == ["上野真行", "佐藤淳也", "元雄良治"] and len(r["left"]) == 3 and "ghost@example.org。アカウントがない" in left and "none@example.org。企画書の名簿に氏名がない" in left and f"{R2['email']}。別の委員の記録に登録済み" in left
+    assert (r["members"], r["made"], r["unlisted"]) == (len(ms), [], []) and (r["registered"], r["accounts"]) == (6, 7) and "上野真行" in r["differs"] and "渡辺大地" not in r["differs"]
     ms2 = {m["name"]: m for m in call("GET", "/users")[1]}; plan = H.member_plan("佐藤淳也")
-    assert (ms2["佐藤淳也"]["uid"], ms2["佐藤淳也"]["email"], ms2["佐藤淳也"]["roles"], ms2["佐藤淳也"]["cqs"]) == (UO, "old@example.org", ["SR委員"], plan["cqs"]) and plan["cqs"]   # 以前の記録に設定がない項目は、委員の記録の内容(企画書から作った内容)
-    assert (ms2["上野真行"]["uid"], ms2["上野真行"]["roles"], ms2["上野真行"]["cqs"]) == (U2, ["SR委員", "総説執筆者"], ["N5"])                    # 以前の記録に設定があった役割・CQ・FRQ は、その設定を残す
-    assert ms2["元雄良治"]["uid"] == uid_of(R1["email"]) and not H.get("USER", "old@example.org") and not H.get("USER", U2) and H.get("USER", "ghost@example.org") and H.get("USER", "dup@example.org")
+    acc = lambda n_: [(a["uid"], a["email"]) for a in ms2[n_]["accounts"]]
+    assert (acc("佐藤淳也"), ms2["佐藤淳也"]["roles"], ms2["佐藤淳也"]["cqs"]) == ([(UO, "old@example.org")], ["SR委員"], plan["cqs"]) and plan["cqs"] and ms2["佐藤淳也"]["accounts"][0]["registered_by"] == "以前の版の利用者の記録"   # 以前の記録に設定がない項目は、委員の記録の内容(企画書から作った内容)
+    assert (acc("上野真行"), ms2["上野真行"]["roles"], ms2["上野真行"]["cqs"]) == ([(U2, "u2@example.org")], ["SR委員", "総説執筆者"], ["N5"])                    # 以前の記録に設定があった役割・CQ・FRQ は、その設定を残す
+    assert acc("元雄良治") == [(uid_of(R1["email"]), R1["email"]), (uid_of("dup@example.org"), "dup@example.org")] and acc("大岩彩乃") == [] and acc("菊池健") == [(uid_of(R2["email"]), R2["email"])]
+    assert not H.get("USER", "old@example.org") and not H.get("USER", U2) and not H.get("USER", "dup@example.org") and H.get("USER", "ghost@example.org") and H.get("USER", R2["email"])
     assert H.get("REVOKED", uid_of("gone@example.org")) and not H.get("REVOKED", "gone@example.org")
     assert call("GET", "/me", who=O)[1]["name"] == "佐藤淳也" and call("PUT", f"/cq/{plan['cqs'][0]}", {"note": "移行の後"}, O)[0] == 200
     assert call("POST", "/admin/migrate-users", {})[1]["moved"] == [] and any(a["action"] == "アカウントの登録の移行" for a in H.query("AUDIT")) and any(a["action"] == "委員の記録の作成" for a in H.query("AUDIT"))   # 何度実行してもよい
@@ -509,6 +512,7 @@ def test_member_records_are_made_first_and_accounts_are_registered(env, monkeypa
     assert "admin_user.migrate_users(email)" in read("setup_portal.py") and '"/admin/migrate-users"' in read("admin_user.py") and '"sub": uid' in read("admin_user.py")   # setup_portal.sh が移行を行う。スクリプトも、UID で識別される
     # 表示用の氏名: 同じ氏名の 2人は、番号で区別する。UID でないキー(以前の版が、氏名で保存した記録)は、そのまま表示する。登録を除いた利用者は、記録に残した氏名で表示する
     H.put("MEMBER", "T900", {"id": "T900", "origin": "", "name": "菊池健", "uid": uid_of("k2@example.org"), "email": "k2@example.org", "roles": ["SR委員"], "cqs": ["P1"], "soron": []})
+    assert H.labels([mid("元雄良治"), mid("渡辺大地")]) == {mid("元雄良治"): "元雄良治", mid("渡辺大地"): "渡辺大地"}                               # 作業の記録の人のキーは、委員の記録の番号
     lb = H.labels([uid_of(R2["email"]), uid_of("k2@example.org"), "以前の氏名", "uid-deleted"], {"uid-deleted": "退任した委員"})
     assert sorted(lb.values()) == ["以前の氏名", "菊池健", "菊池健(2)", "退任した委員"] and lb["以前の氏名"] == "以前の氏名"
     src = open(os.path.join(HERE, "..", "api", "handler.py"), encoding="utf-8").read(); auth = src[src.index("def is_assignee"):src.index("def cq(method")]
@@ -962,11 +966,11 @@ def test_home_is_per_user_and_cq_has_fixed_pico(env):
     # スクリーニングの未判定: R1(元雄良治・P1 担当)と R2(菊池健・P1 担当)
     for i in (1, 2, 3):
         H.put("CAND", f"P1#3333333{i}", {"cq": "P1", "pmid": f"3333333{i}", "title": f"t{i}", "authors": "Kono T, Hata T", "journal": "J Test", "year": "2020", "source": "検索(PubMed)"})
-    H.put("SCR", "P1#33333331#" + uid_of(R2["email"]), {"cq": "P1", "pmid": "33333331", "reviewer": uid_of(R2["email"]), "s1": {"decision": "採用", "reason": "", "at": "x"}})
-    H.put("SCR", "P1#33333331#" + uid_of(R1["email"]), {"cq": "P1", "pmid": "33333331", "reviewer": uid_of(R1["email"]), "s1": {"decision": "採用", "reason": "", "at": "x"}})
+    H.put("SCR", "P1#33333331#" + mid("菊池健"), {"cq": "P1", "pmid": "33333331", "reviewer": mid("菊池健"), "s1": {"decision": "採用", "reason": "", "at": "x"}})
+    H.put("SCR", "P1#33333331#" + mid("元雄良治"), {"cq": "P1", "pmid": "33333331", "reviewer": mid("元雄良治"), "s1": {"decision": "採用", "reason": "", "at": "x"}})
     d1 = call("GET", "/dashboard", who=R1)[1]; d2 = call("GET", "/dashboard", who=R2)[1]; w1 = d1["my_work"][0]
     assert [w["cq"] for w in d1["my_work"]] == ["P1"] and w1["s1_open"] == 2 and w1["s2_open"] == 1 and "phase" not in d1 and "audit" not in d1                   # 2名が一致した 1件は、一次の結果が出て、二次の対象になる
-    H.put("SCR", "P1#33333332#" + uid_of(R2["email"]), {"cq": "P1", "pmid": "33333332", "reviewer": uid_of(R2["email"]), "s1": {"decision": "除外", "reason": "重複", "at": "x"}})
+    H.put("SCR", "P1#33333332#" + mid("菊池健"), {"cq": "P1", "pmid": "33333332", "reviewer": mid("菊池健"), "s1": {"decision": "除外", "reason": "重複", "at": "x"}})
     assert call("GET", "/dashboard", who=R2)[1]["my_work"][0]["s1_open"] == 1 and call("GET", "/dashboard", who=R1)[1]["my_work"][0]["s1_open"] == 2   # 自分の判定だけが数えられる
     assert call("GET", "/dashboard", who=CHAIR)[1]["my_work"] == [] and call("GET", "/dashboard", who=dict(email="w@example.org", groups=("総説執筆者",)))[1]["my_work"] == []
     H.put("PAPER", "P1#33333331", {"cq": "P1", "pmid": "33333331", "title": "", "status": "PDF未登録"})
@@ -1277,13 +1281,13 @@ def test_ai_drafts_and_two_members_approve_independently(env, monkeypatch):
     r2 = row(R2); assert r2["chars_mine"] is None and r2["chars_others"] == {} and r2["chars_ok_by"] == ["元雄良治"]                              # 相手の内容は、自分が承認するまで見えない(承認した人の名前だけ)
     c, p = call("PUT", "/papers/P1/50000001", {"chars": {**ai, "n_total": "118"}}, R2); assert p["chars_state"] == "不一致" and "chars" not in p and p["chars_others"] == {"元雄良治": ai}   # 承認した後は、相手の内容が見える
     assert home(R1).get("研究特性の不一致") == 1 and home(R2).get("研究特性の不一致") == 1 and "研究特性の承認" not in home(R2)
-    c, p = call("PUT", "/papers/P1/50000001", {"chars": ai}, R2); assert p["chars_state"] == "一致" and p["chars"] == ai and sorted(p["chars_agreed_names"]) == ["元雄良治", "菊池健"] and sorted(p["chars_agreed_by"]) == sorted(uid_of(w["email"]) for w in (R1, R2)) and "研究特性の不一致" not in home(R1)
+    c, p = call("PUT", "/papers/P1/50000001", {"chars": ai}, R2); assert p["chars_state"] == "一致" and p["chars"] == ai and sorted(p["chars_agreed_names"]) == ["元雄良治", "菊池健"] and sorted(p["chars_agreed_by"]) == sorted(mid(n_) for n_ in ("元雄良治", "菊池健")) and "研究特性の不一致" not in home(R1)
     assert call("PUT", "/papers/P1/50000001", {"chars": ai}, dict(email="x@example.org", groups=("SR委員",)))[0] == 403
     # --- SR-5: 2名の提出が一致すれば、確定する(照合の操作は要らない)
     it = {k: {"v": 0, "evidence": [], "quote": "記載なし"} for k in H.ITEM_KEYS}; b5 = {"items": it, "counts": {"ctrl_num": "30", "ctrl_den": "60", "int_num": "20", "int_den": "60"}, "effect": {"measure": "RR", "value": "0.67"}, "submitted": True}
     assert call("PUT", f"/f45/P1/50000001/{o}", b5, R1)[0] == 200 and call("GET", f"/f45/P1/50000001/{o}", who=R1)[1]["final"] is None
     c, r = call("PUT", f"/f45/P1/50000001/{o}", b5, R2); assert c == 200 and r["final"] is True
-    fin = call("GET", f"/f45/P1/50000001/{o}", who=R1)[1]["final"]; assert fin["fixed_by"] == "2名の承認が一致" and sorted(fin["based_on_names"]) == ["元雄良治", "菊池健"] and sorted(fin["based_on"]) == sorted(uid_of(w["email"]) for w in (R1, R2)) and fin["counts"]["int_num"] == "20"
+    fin = call("GET", f"/f45/P1/50000001/{o}", who=R1)[1]["final"]; assert fin["fixed_by"] == "2名の承認が一致" and sorted(fin["based_on_names"]) == ["元雄良治", "菊池健"] and sorted(fin["based_on"]) == sorted(mid(n_) for n_ in ("元雄良治", "菊池健")) and fin["counts"]["int_num"] == "20"
     assert call("POST", "/papers/P1/50000002/upload-url", {"title": "t2"}, R1)[0] == 200                                    # 不一致のときは、確定しない(照合する)
     call("PUT", f"/f45/P1/50000002/{o}", b5, R1); c, r = call("PUT", f"/f45/P1/50000002/{o}", {**b5, "items": {**it, "itt": {"v": -1, "evidence": [], "quote": ""}}}, R2); assert "final" not in r and call("GET", f"/f45/P1/50000002/{o}", who=R1)[1]["reconcile_open"] is True
     # --- SR-8: AI下書き(確定した SR-5 を根拠にする)を、2名が、それぞれ承認する
@@ -1428,61 +1432,71 @@ def test_renamed_items_keep_their_files_in_drive(env, tmp_path):
     SD.RENAMED.clear()
 
 
-def test_account_is_registered_by_the_email_set_on_the_member_record(env, monkeypatch):
-    """統括委員長の指示(2026-12-04):「メールは個別に送るので、承認・申請は不要です。後から確認だけできるようにしてください」。
-    統括委員長が、委員の記録に、その委員のメールアドレスを設定する。そのメールアドレス(本人のものと確認済み)のアカウントがログインしたとき、その記録に、アカウントの UID を登録する。
-    申請と承認の操作は、ない。設定がないメールアドレスのアカウントには、何も見せない(委員の氏名の一覧も出さない)。登録の日時と経緯は、「利用者」の画面で、後から確認できる。"""
+def test_account_is_registered_when_a_name_is_selected_at_first_login(env, monkeypatch):
+    """統括委員長の指示(2026-12-05):「初回のログインで自分の氏名を選び、その場で登録される(承認なし。統括委員長は後から確認)ように。一人２つのメールアドレスで運用したり秘書が対応することもあるので」。
+    初回のログインで、委員の一覧から氏名を選ぶと、その場で、その委員の記録に、アカウントの UID が登録される。申請と承認の操作は、ない。1人の委員の記録に、複数のアカウントを登録できる。
+    同じ委員の 2つのアカウントは、同じ人として扱う(作業の記録のキーは、委員の記録の番号)。登録の日時・メールアドレス・経緯は、「利用者」の画面で、後から確認できる。誤った登録は、統括委員会が除く。
+    統括委員会の役割がある委員の記録は、一覧に出さない(本人の選択で、統括委員会の権限を得られないようにする)。"""
     cog = boto3.client("cognito-idp"); pool = cog.create_user_pool(PoolName="t")["UserPool"]["Id"]; H.USER_POOL = pool
     have = set(); monkeypatch.setattr(H, "account_uid", lambda email: uid_of(email) if email in have else "")   # アカウントがあるメールアドレス(本番では、Cognito に問い合わせる)
     grp = lambda em: [g["GroupName"] for g in cog.admin_list_groups_for_user(Username=em, UserPoolId=pool)["Groups"]]
+    accs = lambda mid_: [(a["uid"], a["email"], a["registered_by"]) for a in next(u for u in call("GET", "/users")[1] if u["id"] == mid_)["accounts"]]
     try:
         for g in H.GROUPS: cog.create_group(GroupName=g, UserPoolId=pool)
-        for em in ("new@example.org", "stranger@example.org", "z@example.org", "x@example.org", "Mixed@Example.org"): cog.admin_create_user(UserPoolId=pool, Username=em)
-        N = dict(email="new@example.org", groups=()); S = dict(email="stranger@example.org", groups=()); UN = uid_of("new@example.org"); W = mid("渡辺大地")
-        # 委員の記録に設定がないメールアドレスのアカウント: 何も見えない。登録されない。委員の氏名の一覧も、申請の入口も、ない
+        for em in ("new@example.org", "second@example.org", "z@example.org", "x@example.org", "Mixed@Example.org"): cog.admin_create_user(UserPoolId=pool, Username=em)
+        N = dict(email="new@example.org", groups=()); S2 = dict(email="second@example.org", groups=()); UN = uid_of("new@example.org"); US = uid_of("second@example.org"); W = mid("渡辺大地")
+        # 登録のないアカウント: ポータルの内容は、何も見えない。選べる委員の一覧(番号と氏名だけ)を返す。統括委員会の役割がある委員は、一覧にない
         assert call("GET", "/me", who=N)[0] == 200
         for path in ("/cq", "/dashboard", "/papers/P1", "/screening/P1", "/soron", "/audit", "/users", "/docs", "/gl2023", "/etd/P1", "/vote/P1"):
             assert call("GET", path, who=N)[0] == 403, path
-        assert call("POST", "/access/register", {}, N) == (200, {"registered": False, "email": "new@example.org"}) and UN not in H.people()
+        c, r = call("POST", "/access/register", {}, N); names = [x["name"] for x in r["members"]]
+        assert c == 200 and (r["registered"], r["email"]) == (False, "new@example.org") and all(set(x) == {"id", "name"} for x in r["members"]) and len(names) == len(H.roster()) - 2
+        assert "渡辺大地" in names and "元雄良治" in names and "華井明子" not in names and "吉田陽一郎" not in names and UN not in H.people()   # 統括委員会の役割がある委員(華井明子、吉田陽一郎)は、選べない。アカウントが登録済みの委員(元雄良治)は、選べる(2つ目のアカウント)
         assert call("GET", "/access/me", who=N)[0] == 404 and call("POST", "/access/request", {"member": W}, N)[0] == 404 and call("GET", "/access")[0] == 404 and call("POST", f"/access/{UN}/approve", {})[0] == 404
-        # 統括委員長が、委員の記録に、メールアドレスを設定する(アカウントは、まだない)
-        assert call("POST", "/users", {"id": W, "email": "abc"})[0] == 400 and call("POST", "/users", {"id": W, "email": "new@example.org"}, R1)[0] == 403
-        c, u = call("POST", "/users", {"id": W, "email": " New@Example.org "}); assert c == 200 and (u["email"], u["uid"], u["registered_at"], u["roles"], u["cqs"]) == ("new@example.org", "", "", ["SR委員"], ["T3"])
-        c, e = call("POST", "/users", {"id": mid("大岩彩乃"), "email": "new@example.org"}); assert c == 409 and "渡辺大地" in e["error"]        # 1つのメールアドレスを、2件の記録に設定しない
-        assert UN not in H.people() and call("GET", "/cq", who=N)[0] == 403                                                                  # 設定しただけでは、登録にならない(本人のログインを待つ)
-        # 本人のものと確認されていないメールアドレスのログイン、設定と違うメールアドレスのログインは、登録しない
-        assert call("POST", "/access/register", {}, dict(email="new@example.org", groups=(), email_verified="false"))[0] == 401 and call("POST", "/access/register", {}, S)[1]["registered"] is False and not H.people().get(uid_of("stranger@example.org"))
-        # 本人のログイン: その記録に、UID を登録する。Cognito のグループ(役割)が付く。申請と承認の操作は、ない
-        c, r = call("POST", "/access/register", {}, N); assert c == 200 and r == {"registered": True, "name": "渡辺大地", "granted": True} and grp("new@example.org") == ["SR委員"]
-        u = next(u for u in call("GET", "/users")[1] if u["id"] == W); assert (u["uid"], u["email"], u["registered_by"], u["roles"], u["cqs"], u["soron"]) == (UN, "new@example.org", "本人のログイン", ["SR委員"], ["T3"], []) and u["registered_at"]   # 後から確認できる
-        assert any(x["action"] == "アカウントの登録" and "new@example.org のログインで" in x["detail"] and "変更できる CQ・FRQ: " in x["detail"] and x.get("uid") == UN for x in call("GET", "/audit")[1])
-        assert call("POST", "/access/register", {}, N)[1]["registered"] is True and next(x for x in call("GET", "/users")[1] if x["id"] == W)["registered_at"] == u["registered_at"]   # 何度呼んでも、同じ
+        assert call("POST", "/access/register", {"member": "M999"}, N)[0] == 400 and call("POST", "/access/register", {"member": mid("華井明子")}, N)[0] == 400 and UN not in H.people()
+        assert call("POST", "/access/register", {"member": W}, dict(email="new@example.org", groups=(), email_verified="false"))[0] == 401    # 本人のものと確認されていないメールアドレスのログインは、認めない
+        # 氏名を選ぶ: その場で、その委員の記録に登録される。Cognito のグループ(役割)が付く。申請と承認の操作は、ない
+        c, r = call("POST", "/access/register", {"member": W}, N); assert c == 200 and r == {"registered": True, "name": "渡辺大地", "granted": True} and grp("new@example.org") == ["SR委員"]
+        u = next(u for u in call("GET", "/users")[1] if u["id"] == W); assert accs(W) == [(UN, "new@example.org", "本人の選択")] and u["accounts"][0]["registered_at"] and (u["roles"], u["cqs"]) == (["SR委員"], ["T3"])   # 後から確認できる
+        assert any(x["action"] == "アカウントの登録" and "new@example.org が、委員の一覧から 渡辺大地 を選んで登録" in x["detail"] and (x.get("uid"), x.get("member")) == (UN, W) for x in call("GET", "/audit")[1])
+        assert call("POST", "/access/register", {}, N)[1] == {"registered": True, "name": "渡辺大地", "granted": True} and len(accs(W)) == 1   # 何度呼んでも、同じ
         VV = dict(email="new@example.org", groups=("SR委員",))                                                                                # ログインし直した後(グループが付いたトークン)
-        assert call("GET", "/me", who=VV)[1]["name"] == "渡辺大地" and any(w["cq"] == "T3" for w in call("GET", "/dashboard", who=VV)[1]["my_work"]) and call("PUT", "/cq/T3", {"note": "x"}, VV)[0] == 200 and call("PUT", "/cq/P1", {"note": "x"}, VV)[0] == 403
+        me = call("GET", "/me", who=VV)[1]; assert (me["name"], me["pid"], me["uid"], me["cqs"]) == ("渡辺大地", W, UN, ["T3"]) and call("PUT", "/cq/T3", {"note": "x"}, VV)[0] == 200 and call("PUT", "/cq/P1", {"note": "x"}, VV)[0] == 403
         assert not any(a["kind"] == "利用申請の承認" for a in call("GET", "/dashboard")[1]["approvals"])
-        # 同じメールアドレスを名乗る、別のアカウント(UID が違う)は、登録されない(1件の記録に、アカウントは 1つ)
-        o = {**N, "sub": "another-account"}; assert call("POST", "/access/register", {}, o)[1]["registered"] is False and "another-account" not in H.people() and call("GET", "/me", who=o)[1]["cqs"] == []
-        # 登録済みの記録は、メールアドレスを変えられない(先に、登録を除く)
-        assert call("POST", "/users", {"id": W, "email": "other@example.org"})[0] == 409
-        # 権限の内容は、「利用者」の画面で変える(登録の後も)
-        assert set(call("POST", "/users", {"id": W, "cqs": ["T3", "P1"]})[1]["cqs"]) == {"T3", "P1"} and call("PUT", "/cq/P1", {"note": "設定の後"}, VV)[0] == 200
-        # アカウントがすでにあるメールアドレスを設定したとき: 保存のときに、登録する(経緯は、操作した人の氏名)
-        have.add("z@example.org"); c, u = call("POST", "/users", {"id": mid("神田清子"), "email": "z@example.org"}); assert c == 200 and (u["uid"], u["registered_by"], u["synced"]) == (uid_of("z@example.org"), "華井明子", True)
-        assert call("POST", "/access/register", {}, dict(email="z@example.org", groups=()))[1] == {"registered": True, "name": "神田清子", "granted": True}
+        # 1つのアカウントを登録できる委員の記録は、1件(別の氏名を選んでも、変わらない)
+        assert call("POST", "/access/register", {"member": mid("大岩彩乃")}, N)[1]["name"] == "渡辺大地" and accs(mid("大岩彩乃")) == []
+        have.add("new@example.org"); c, e = call("POST", "/users", {"id": mid("大岩彩乃"), "email": "new@example.org"}); assert c == 409 and "渡辺大地" in e["error"]
+        # 1人の委員の記録に、2つ目のアカウントを登録できる(2つ目のメールアドレス、秘書)。2つのアカウントは、同じ人として扱う
+        assert call("POST", "/access/register", {"member": W}, S2)[1] == {"registered": True, "name": "渡辺大地", "granted": True} and accs(W) == [(UN, "new@example.org", "本人の選択"), (US, "second@example.org", "本人の選択")]
+        SV = dict(email="second@example.org", groups=("SR委員",)); assert call("GET", "/me", who=SV)[1]["pid"] == W and call("GET", "/me", who=SV)[1]["uid"] == US
+        assert call("POST", "/screening/T3/candidates", {"source": "検索(PubMed)", "items": [{"pmid": "52000001", "title": "t"}]}, VV)[0] == 200
+        assert call("PUT", "/screening/T3/52000001", {"stage": "s1", "decision": "採用"}, VV)[0] == 200
+        c, e = call("PUT", "/screening/T3/52000001", {"stage": "s1", "decision": "除外", "reason": "がん患者でない"}, SV); assert c == 400 and "変更の理由" in e["error"]   # 2つ目のアカウントの判定は、同じ人の判定の変更として扱う
+        assert call("PUT", "/screening/T3/52000001", {"stage": "s1", "decision": "除外", "reason": "がん患者でない", "change_reason": "抄録を読み直した"}, SV)[0] == 200
+        scr = H.query("SCR", "T3#52000001#"); assert len(scr) == 1 and scr[0]["reviewer"] == W and scr[0]["s1"]["decision"] == "除外"           # 2つのアカウントの判定は、1人の判定(2名の独立した判定にならない)
+        # アカウントのメールアドレスの大文字・小文字: Cognito への問い合わせは、アカウントの表記のまま行う
+        M = dict(email="Mixed@Example.org", groups=()); K = mid("佐藤淳也"); assert call("POST", "/access/register", {"member": K}, M)[1] == {"registered": True, "name": "佐藤淳也", "granted": True} and grp("Mixed@Example.org") == ["SR委員"]
+        assert H.accounts(H.get("MEMBER", K))[0]["account"] == "Mixed@Example.org" and call("POST", "/users", {"id": K, "roles": ["SR委員", "総説執筆者"]})[1]["synced"] is True and sorted(grp("Mixed@Example.org")) == ["SR委員", "総説執筆者"]
+        # 権限の内容は、「利用者」の画面で変える。登録された全てのアカウントに、反映する
+        assert set(call("POST", "/users", {"id": W, "cqs": ["T3", "P1"]})[1]["cqs"]) == {"T3", "P1"} and call("PUT", "/cq/P1", {"note": "設定の後"}, VV)[0] == 200 and call("PUT", "/cq/P1", {"note": "設定の後"}, SV)[0] == 200
         # 役割が設定されていない委員の記録には、登録しない
-        X = dict(email="x@example.org", groups=()); assert call("POST", "/users", {"id": mid("大岩彩乃"), "roles": [], "email": "x@example.org"})[0] == 200 and call("POST", "/access/register", {}, X)[1]["registered"] is False
-        # メールアドレスの大文字・小文字: 照合は、小文字にそろえて行う。Cognito への問い合わせは、アカウントの表記のまま行う
-        M = dict(email="Mixed@Example.org", groups=()); K = mid("佐藤淳也"); assert call("POST", "/users", {"id": K, "email": "mixed@example.org"})[1]["uid"] == ""
-        assert call("POST", "/access/register", {}, M)[1] == {"registered": True, "name": "佐藤淳也", "granted": True} and grp("Mixed@Example.org") == ["SR委員"] and (H.get("MEMBER", K)["email"], H.get("MEMBER", K)["account"]) == ("mixed@example.org", "Mixed@Example.org")
-        assert call("POST", "/users", {"id": K, "roles": ["SR委員", "総説執筆者"]})[1]["synced"] is True and sorted(grp("Mixed@Example.org")) == ["SR委員", "総説執筆者"]
-        # 登録を除く: 直ちに役割を失う。メールアドレスの設定も除く(次のログインで、登録されない)。委員の記録は残る
-        assert call("DELETE", "/users/" + UN)[0] == 404 and call("DELETE", "/users/" + W, who=R1)[0] == 403 and call("DELETE", "/users/" + W)[0] == 200
-        assert call("GET", "/cq", who=VV)[0] == 403 and grp("new@example.org") == [] and call("POST", "/access/register", {}, N)[1]["registered"] is False
-        w = next(u for u in call("GET", "/users")[1] if u["id"] == W); assert (w["uid"], w["email"], w["registered_at"], set(w["cqs"])) == ("", "", "", {"T3", "P1"})
-        have.add("new@example.org"); assert call("POST", "/users", {"id": W, "email": "new@example.org"})[1]["uid"] == UN and call("GET", "/cq", who=VV)[0] == 200   # 設定し直すと、戻る
+        X = dict(email="x@example.org", groups=()); assert call("POST", "/users", {"id": mid("大岩彩乃"), "roles": []})[0] == 200
+        c, e = call("POST", "/access/register", {"member": mid("大岩彩乃")}, X); assert c == 409 and "役割" in e["error"] and uid_of("x@example.org") not in H.people()
+        # 統括委員会の操作による登録(作成済みのアカウントのメールアドレスを指定する)。経緯は、操作した人の氏名
+        assert call("POST", "/users", {"id": mid("神田清子"), "email": "nobody@example.org"})[0] == 400 and call("POST", "/users", {"id": mid("神田清子"), "email": "z@example.org"}, R1)[0] == 403
+        have.add("z@example.org"); c, u = call("POST", "/users", {"id": mid("神田清子"), "email": " Z@example.org "}); assert c == 200 and accs(mid("神田清子")) == [(uid_of("z@example.org"), "z@example.org", "華井明子")] and u["synced"] is True
+        assert call("POST", "/access/register", {}, dict(email="z@example.org", groups=()))[1] == {"registered": True, "name": "神田清子", "granted": True}
+        assert any(x["action"] == "アカウントの登録(統括委員会の操作)" and "z@example.org を登録" in x["detail"] for x in call("GET", "/audit")[1])
+        # 登録を除く(誤った登録を、後から直す): そのアカウントだけが、直ちに役割を失う。本人の選択では、登録し直せない。委員の記録と、ほかのアカウントは、残る
+        assert call("DELETE", f"/users/{W}/{UN}", who=R1)[0] == 403 and call("DELETE", f"/users/{W}/no-such-uid")[0] == 404 and call("DELETE", "/users/" + W)[0] == 405 and call("DELETE", f"/users/{W}/{UN}")[0] == 200
+        assert call("GET", "/cq", who=VV)[0] == 403 and grp("new@example.org") == [] and accs(W) == [(US, "second@example.org", "本人の選択")] and call("GET", "/cq", who=SV)[0] == 200
+        assert call("POST", "/access/register", {}, N)[1] == {"registered": False, "revoked": True, "email": "new@example.org"} and call("POST", "/access/register", {"member": W}, N)[1]["registered"] is False and UN not in H.people()
+        assert any(x["action"] == "アカウントの登録を除いた" and "new@example.org" in x["detail"] for x in call("GET", "/audit")[1])
+        assert call("POST", "/users", {"id": W, "email": "new@example.org"})[0] == 200 and len(accs(W)) == 2 and call("GET", "/cq", who=VV)[0] == 200   # 統括委員会が登録し直すと、戻る
         assert H.roster_name("荒尾 晴恵") == "荒尾晴惠" and H.roster_name("田邊裕子") == "田辺裕子" and H.roster_name("髙木雄亮") == "髙木雄亮" and H.roster_name("中川　貴之") == "中川貴之" and H.roster_name("山田太郎") == "山田太郎" and H.roster_name("渡邊太郎") == "渡邊太郎"   # 名簿にない氏名は、入力のまま
         web = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); html = open(os.path.join(HERE, "..", "web", "index.html"), encoding="utf-8").read()
-        assert '"/access/register"' in web and "/access/request" not in web and "/approve" not in web and "利用申請" not in web + html and 'data-page="access"' not in html   # 申請と承認の画面は、ない
+        assert '"/access/register"' in web and 'id="gMember"' in web and "/access/request" not in web and "/approve" not in web and "利用申請" not in web + html and 'data-page="access"' not in html   # 申請と承認の画面は、ない
+        src = open(os.path.join(HERE, "..", "api", "handler.py"), encoding="utf-8").read(); assert "def invite(" not in src and src.count('user["pid"]') >= 8   # 作業の記録の人のキーは、委員の記録の番号
     finally:
         H.USER_POOL = ""
 
@@ -1505,6 +1519,8 @@ def test_electronic_vote(env):
     assert any(a["cq"] == "P1" for a in call("GET", "/dashboard", who=G(1))[1]["my_votes"])
     assert call("POST", "/vote/P1/cast", {"round": 1, "choice": "2"}, G(1))[0] == 200 and call("POST", "/vote/P1/cast", {"round": 1, "choice": "1"}, G(1))[0] == 409   # 変更できない
     assert not call("GET", "/dashboard", who=G(1))[1]["my_votes"]
+    G1b = dict(email="g1-second@example.org", groups=("作成グループ",)); assert reg(G1b, "荒尾晴惠", roles=["作成グループ"])[0] == 200          # 同じ委員の 2つ目のアカウント
+    assert call("GET", "/vote/P1", who=G1b)[1]["me"] == {"eligible": True, "round_open": 1, "voted": True} and call("POST", "/vote/P1/cast", {"round": 1, "choice": "1"}, G1b)[0] == 409   # 1人 1票(アカウントごとではない)
     call("POST", "/vote/P1/cast", {"round": 1, "choice": "2"}, G(2)); call("POST", "/vote/P1/cast", {"round": 1, "choice": "棄権"}, G(3))
     adm = call("GET", "/vote/P1")[1]["admin"]; assert adm["not_voted"] == ["華井明子"] and adm["sr_excluded"] == ["縄田修一"] and call("GET", "/vote/P1")[1]["rounds"][0]["voted"] == 3
     # 無記名: 票(BALLOT)に、メールアドレス・時刻がない。API は、個別の票を返さない
@@ -1612,31 +1628,31 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
 
 def test_authentication_and_personal_information(env):
     """認証と個人情報(統括委員長の指示 2026-11-30 の再確認): 承認の前は何も見えない。メールアドレスが確認されていないログイン、別のアカウントが同じメールアドレスを名乗るログインを、認めない。
-    利用者の一覧(メールアドレス)と、利用者の管理・COI の記録は、統括委員会だけが見る。登録を除いた利用者は、直ちに役割を失う。1件の委員の記録に、2つのアカウントを登録しない。"""
+    利用者の一覧(メールアドレス)と、利用者の管理・COI の記録は、統括委員会だけが見る。登録を除いたアカウントは、直ちに役割を失う。1つのアカウントを、2件の委員の記録に登録しない。"""
     N = dict(email="newcomer@example.org", groups=()); UN = uid_of("newcomer@example.org")
     for path in ("/cq", "/users", "/audit", "/dashboard", "/docs", "/screening/P1", "/vote/P1", "/soron", "/search/P1", "/papers/P1", "/export/P1/forms"):
         assert call("GET", path, who=N)[0] == 403, path                                                        # 委員の記録に登録がないアカウントには、何も見せない
-    assert call("GET", "/me", who=N)[0] == 200 and call("POST", "/access/register", {}, N)[1] == {"registered": False, "email": "newcomer@example.org"} and call("GET", "/access", who=N)[0] == 404
+    assert call("GET", "/me", who=N)[0] == 200 and call("POST", "/access/register", {}, N)[1]["registered"] is False and call("GET", "/access", who=N)[0] == 404
     assert call("GET", "/cq", who=dict(email="chair@example.org", groups=("統括委員会",), email_verified="false"))[0] == 401   # 確認されていないメールアドレスは、統括委員会の役割があっても認めない
     r = H.handler({"requestContext": {"http": {"method": "GET"}, "authorizer": {"jwt": {"claims": {"email": "chair@example.org", "cognito:groups": "[統括委員会]"}}}}, "rawPath": "/cq"}); assert r["statusCode"] == 401   # 確認の項目がないログインも認めない
     assert H.handler({"requestContext": {"http": {"method": "GET"}}, "rawPath": "/cq"})["statusCode"] == 401   # ログインなし
     # 利用者の一覧と、作成経過の記録
     for who in (R1, LEAD, dict(email="g@example.org", groups=("作成グループ",)), dict(email="e@example.org", groups=("外部評価委員",))):
         assert call("GET", "/users", who=who)[0] == 403 and call("POST", "/users", {"email": "x@example.org", "name": "x", "roles": ["統括委員会"]}, who)[0] == 403
-    assert any(u["email"] == "motoo@example.org" for u in call("GET", "/users")[1])
-    W = mid("渡辺大地"); assert call("POST", "/users", {"id": W, "email": "newcomer@example.org"})[1]["uid"] == UN   # 統括委員長が、委員の記録に、メールアドレスを設定する(このテストでは、アカウントがすでにある)
+    assert any(a["email"] == "motoo@example.org" for u in call("GET", "/users")[1] for a in u["accounts"])
+    W = mid("渡辺大地"); assert call("POST", "/access/register", {"member": W}, N)[1]["registered"] is True   # 初回のログインで、氏名を選んで登録する
     assert call("PUT", "/vote/P1/exclusions", {"items": [{"email": "secret@example.org", "reason": "講演料"}]})[0] == 400                 # 委員の記録に登録がないメールアドレスは、投票除外に登録できない(投票者は UID で扱う)
     assert reg(dict(email="secret@example.org", groups=("作成グループ",)), "荒尾晴惠")[0] == 200
-    assert call("PUT", "/vote/P1/exclusions", {"items": [{"email": "secret@example.org", "reason": "講演料"}]})[1]["items"][0]["uid"] == uid_of("secret@example.org")
-    full = call("GET", "/audit")[1]; assert any(a["action"] == "委員の記録の変更" and "newcomer@example.org" in a["detail"] for a in full) and any("secret@example.org" in a["detail"] for a in full) and all("email" in a for a in full)
+    assert call("PUT", "/vote/P1/exclusions", {"items": [{"email": "secret@example.org", "reason": "講演料"}]})[1]["items"][0]["member"] == mid("荒尾晴惠")
+    full = call("GET", "/audit")[1]; assert any(a["action"] == "アカウントの登録" and "newcomer@example.org" in a["detail"] for a in full) and any("secret@example.org" in a["detail"] for a in full) and all("email" in a for a in full)
     for who in (R1, LEAD, dict(email="g@example.org", groups=("作成グループ",)), dict(email="w@example.org", groups=("総説執筆者",))):
         c, rows = call("GET", "/audit", who=who); txt = json.dumps(rows, ensure_ascii=False); assert c == 200
         assert "@" not in txt and "newcomer" not in txt and "講演料" not in txt and not any("email" in a for a in rows) and not any(a["action"] in H.AUDIT_ADMIN_ONLY for a in rows), who
     d = call("GET", "/dashboard", who=R1)[1]; assert "newcomer" not in json.dumps(d, ensure_ascii=False)
     assert "admin" not in call("GET", "/vote/P1", who=dict(email="g@example.org", groups=("作成グループ",)))[1]            # 投票除外(COI)と未投票者は、統括委員会だけ
-    # 委員の記録に、アカウントの UID が登録されている。1件の記録に、2つのアカウントを登録しない(同じ人の 2つのアカウントによる、2名の独立した判定の偽装を防ぐ)
-    assert H.people()[UN]["email"] == "newcomer@example.org" and H.people()[UN]["sk"] == W
-    assert call("POST", "/users", {"id": W, "email": "second@example.org"})[0] == 409 and call("POST", "/users", {"id": mid("元雄良治"), "email": "newcomer@example.org"})[0] == 409
+    # 委員の記録に、アカウントの UID が登録されている。1つのアカウントを、2件の委員の記録に登録しない
+    assert H.people()[UN]["sk"] == W and [a["email"] for a in H.accounts(H.people()[UN])] == ["newcomer@example.org"]
+    assert call("POST", "/users", {"id": mid("元雄良治"), "email": "newcomer@example.org"})[0] == 409
     A = dict(email="newcomer@example.org", groups=("SR委員",))
     assert call("GET", "/cq", who=A)[0] == 200 and call("GET", "/me", who=A)[1]["name"] == "渡辺大地"
     o2 = call("GET", "/me", who={**A, "sub": "sub-other"})[1]; assert (o2["name"], o2["cqs"], o2["uid"]) == ("", [], "sub-other")   # 同じメールアドレスを名乗る別のアカウント(UID が違う)は、委員の記録に登録がない
@@ -1644,7 +1660,7 @@ def test_authentication_and_personal_information(env):
     assert call("GET", "/me", who=dict(email="nouser@example.org", groups=("SR委員",), name="元雄良治"))[1]["name"] == ""   # 承認の記録がない利用者は、氏名を持たない(担当にならない)
     assert call("PUT", "/screening/P1/1", {"stage": "s1", "decision": "採用"}, dict(email="nouser@example.org", groups=("SR委員",), name="元雄良治"))[0] in (403, 404)
     # 登録を除く: 直ちに役割を失う。登録し直すと、戻る
-    assert call("DELETE", "/users/" + W, who=R1)[0] == 403 and call("DELETE", "/users/newcomer@example.org")[0] == 404 and call("DELETE", "/users/" + UN)[0] == 404 and call("DELETE", "/users/" + W)[0] == 200
+    assert call("DELETE", f"/users/{W}/{UN}", who=R1)[0] == 403 and call("DELETE", f"/users/{W}/newcomer@example.org")[0] == 404 and call("DELETE", f"/users/{mid('元雄良治')}/{UN}")[0] == 404 and call("DELETE", f"/users/{W}/{UN}")[0] == 200
     assert call("GET", "/cq", who=A)[0] == 403 and call("GET", "/me", who=A)[1]["groups"] == []
     assert call("POST", "/users", {"id": W, "email": "newcomer@example.org"})[0] == 200 and call("GET", "/cq", who=A)[0] == 200
     src = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read()

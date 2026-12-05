@@ -302,7 +302,7 @@ def migrate_users(email):
     """委員の記録を、企画書の名簿から作り(まだない委員だけ)、以前の版の利用者の記録を、委員の記録へのアカウントの登録に移す。"""
     r = token(email).call("POST", "/admin/migrate-users", {})
     if "error" in r: raise SystemExit(r["error"])
-    print(f"委員の記録: {r['members']}件(今回、企画書の名簿から作った {len(r['made'])}件)。アカウントの登録がある記録: {r['registered']}件(今回、以前の版の記録から移した {len(r['moved'])}件)")
+    print(f"委員の記録: {r['members']}件(今回、企画書の名簿から作った {len(r['made'])}件)。アカウントの登録がある委員: {r['registered']}名(登録されたアカウント {r['accounts']}件。今回、以前の版の記録から移した {len(r['moved'])}件)")
     if r["left"]: print("  以前の版の利用者の記録のうち、移していない記録(権限にはなりません):", "、".join(r["left"]))
     if r["differs"]: print("  内容(役割、変更できる CQ・FRQ、変更できる総論)が、企画書と異なる委員の記録(「利用者」の画面で確認してください):", "、".join(r["differs"]))
     if r["unlisted"]: print("  企画書の名簿にない委員の記録:", "、".join(r["unlisted"]))
