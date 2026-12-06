@@ -66,9 +66,9 @@ def verify(tok):
         ng = [f"{v['title']} PMID {x['pmid']}({x['outcome']}。{x['error']})" for v in sr.values() for x in v.get("prep_failed_list") or []]
         out.append((bool(sr) and not tot("prep_failed"), f"採用候補の書類の用意: 対象 {tot('prep_targets')}件。SR-5 の下書きあり {tot('prep_ready')}件、抄録がない文献 {tot('prep_no_abstract')}件、下書きを作れなかった文献 {tot('prep_failed')}件、残り 0件"
                     + ("。下書きを作れなかった文献: " + "、".join(ng) + "。この行を、そのまま貼ってください" if tot("prep_failed") else "")))
-        # 「論文」の表の、研究特性の欄(研究デザイン、対象者数、介入、対照、評価時点)は、SR-5 の AI下書きが読み取った内容を表示する。SR-5 の下書きがある文献の数より少ないときは、NG(項目を出す)
-        low = [f"{v['title']}(SR-5 の下書きあり {v.get('prep_ready', 0)}件、研究特性の AI下書きがある行 {v.get('paper_rows_ai', 0)})" for v in sr.values() if v.get("paper_rows_ai", 0) < v.get("prep_ready", 0)]
-        out.append((not low, f"「論文」の表の研究特性(AI下書き): {tot('paper_rows')}行のうち {tot('paper_rows_ai')}行にあり" + ("。少ない項目: " + "、".join(low) + "。この行を、そのまま貼ってください" if low else "")))
+        # 「論文」の表の、研究特性の欄(研究デザイン、対象者数、介入、対照、評価時点)は、論文の段落から AI が読み取った内容(論文情報)を表示する。読み取れていない行があるときは、NG(文献と理由を出す)
+        none = [f"{v['title']} PMID {x['pmid']}({x['why']})" for v in sr.values() for x in v.get("paper_rows_no_info") or []]; n_none = tot("paper_rows") - tot("paper_rows_ai")
+        out.append((not n_none, f"「論文」の表の研究特性(AI が読み取った論文情報): {tot('paper_rows')}行のうち {tot('paper_rows_ai')}行にあり" + (f"。ない行 {n_none}行: " + "、".join(none[:30]) + "。この行を、そのまま貼ってください" if n_none else "")))
     # SR-8 と推奨文案の AI下書き(SR-5 の確定を待たずに作る)。下書きがない項目は、名前を出す(根拠にする記録がない項目、または、作成に失敗した項目)
     no8 = [v["title"] for v in sr.values() if v.get("sr8_drafts", 0) < v.get("outcomes", 0)]; noe = [f"{v['title']}({v.get('etd_draft') or 'なし'})" for v in sr.values() if v.get("etd_draft") != "下書き"]
     msg = (f"SR-8 と推奨文案の AI下書き: SR-8 {sum(1 for v in sr.values() if v.get('outcomes') and v.get('sr8_drafts', 0) >= v.get('outcomes', 0))}/{len(sr)}項目、推奨文案 {sum(1 for v in sr.values() if v.get('etd_draft') == '下書き')}/{len(sr)}項目"

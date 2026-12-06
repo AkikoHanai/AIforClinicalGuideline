@@ -142,6 +142,17 @@ items の各値は {{"v": 0|-1|-2|null, "evidence": ["段落ID"], "quote": "原�
 DESIGNS = ("RCT", "non_RCT", "meta_analysis", "other")
 
 
+def design_code(v):
+    """研究デザインを、選択肢(RCT / non_RCT / meta_analysis / other)にそろえる。AI が、選択肢でない語(例: randomized phase II study、後ろ向き観察研究)で返したときは、語から決める。空は、空のまま。"""
+    v = str(v or "").strip()
+    if v in DESIGNS or not v or v == "null": return v if v in DESIGNS else ""
+    t = v.lower()
+    if re.search(r"meta[- ]?analy|systematic review|メタ|システマティック", t): return "meta_analysis"
+    if re.search(r"non[- ]?random|非ランダム|非無作為|cohort|case[- ]control|single[- ]arm|retrospective|prospective|observational|cross[- ]sectional|コホート|症例対照|後ろ向き|前向き|観察|単群|横断", t): return "non_RCT"
+    if re.search(r"random|rct|ランダム化|無作為", t): return "RCT"
+    return "other"
+
+
 def draft(cq_title, population, intervention, outcome, paras, model_id=None):
     item_fields = ", ".join(f'"{k}": {{"v": null, "evidence": [], "quote": ""}}' for k in ITEM_KEYS)
     body = "\n".join(f"[{p['id']}] ({p['section']}, p.{p['page']}) {p['text']}" for p in paras)
@@ -172,11 +183,65 @@ def normalize(out, paras):
     out["items"] = items
     nb = out.get("numbers") or {}
     out["numbers"] = {"evidence": ids(nb.get("evidence")), "quote": str(nb.get("quote") or "")[:400]}
-    if out.get("design") not in DESIGNS: out["design"] = None if out.get("design") in (None, "") else "other"
+    out["design"] = design_code(out.get("design")) or None
     if isinstance(out.get("effect"), dict):
         lv = out["effect"].get("ci_level"); lv = re.sub(r"[^0-9.]", "", str(lv)) if lv not in (None, "") else ""
         out["effect"]["ci_level"] = (int(float(lv)) if lv and 50 <= float(lv) <= 99.9 else None)
     return out
+
+
+# ---------- 論文情報(研究特性)の抽出 ----------
+# 「論文」の表に出す情報(研究デザイン、がん種、化学療法、対象者数、介入、対照、評価時点)を、論文の段落(PDF の本文。登録の前は、抄録)から読み取る。
+# SR-5 の下書きが、同じ情報(study)を返したときは、それを使う。SR-5 の下書きに情報がないとき、下書きを作れなかったとき、委員が「抽出し直す」を押したときに、この抽出を行う。
+# 結果は下書きであり、委員が、論文と照らして確かめ、直す(欄ごとに、読み取った段落 ID と、原文の引用を付ける)。
+INFO_REV = "論文情報 1"
+INFO_KEYS = ("design", "cancer", "chemo_drugs", "chemo_class", "n_total", "n_int", "intervention_detail", "comparator_detail", "followup")
+INFO_SYSTEM = "あなたは、診療ガイドラインのシステマティックレビューで、論文から研究特性を読み取る。渡された段落に書かれていることだけを写し、書かれていない欄は空にする。推測で埋めない。指定の JSON だけを返す。"
+INFO_PROMPT = """CQ: {cq_title}
+対象(P): {population}
+介入(I): {intervention}
+
+次の論文の段落(段落 ID 付き)から、研究特性を読み取る。
+- design: 研究デザイン。RCT(ランダム化比較試験)、non_RCT(非ランダム化比較試験。コホート研究、症例対照研究、単群の介入研究、後ろ向き研究を含む)、meta_analysis(システマティックレビュー・メタアナリシス)、other(症例報告、基礎研究、総説、研究計画 など)のいずれか。
+- cancer: がん種(日本語で書く。2つ以上のときは、並べる)。
+- chemo_drugs: 化学療法の薬剤名・レジメン(本文の表記のまま)。
+- chemo_class: {chemo_classes} のいずれか(薬剤名から分類する。分類できないときは「不明」)。
+- n_total: 対象者数(ランダム化または登録された人数。数字だけ)。
+- n_int: 介入群の人数(数字だけ)。
+- intervention_detail: 介入の内容(薬剤・方法、用量、期間)。
+- comparator_detail: 対照の内容(プラセボ、無治療、通常のケア など)。
+- followup: 評価時点(評価した時期・期間)。
+各欄に、読み取った段落の ID(evidence)と、原文の短い引用(quote)を付ける。段落に書かれていない欄は、v を "" にし、quote を「記載なし」にする。
+
+JSON を 1つだけ返す:
+{{ {fields} }}
+
+--- 論文の段落 ---
+{paras}
+"""
+
+
+def extract_info(cq_title, population, intervention, paras, model_id=None):
+    """論文の段落から、研究特性を読み取る。戻り値: {{"chars": {{欄: 値}}, "src": {{欄: {{"evidence": [段落ID], "quote": 引用}}}}}}。全ての欄が空のときは、エラーにする(中身のない結果を、記録に残さない)。"""
+    fields = ", ".join(f'"{k}": {{"v": "", "evidence": [], "quote": ""}}' for k in INFO_KEYS)
+    body = "\n".join(f"[{p['id']}] ({p['section']}, p.{p['page']}) {p['text']}" for p in paras)
+    out = normalize_info(_ask_json(INFO_SYSTEM, INFO_PROMPT.format(cq_title=cq_title, population=population or "がん薬物療法を受ける患者", intervention=intervention, chemo_classes="/".join(CHEMO_CLASSES), fields=fields, paras=body), 2000, model_id), paras)
+    if not any(out["chars"].values()): raise ValueError("論文の段落から、研究特性を読み取れませんでした")
+    return out
+
+
+def normalize_info(out, paras):
+    """AI の出力を検査する。研究デザインと化学療法の分類を、選択肢に限る。人数は、数字だけにする。本文にない段落 ID は、捨てる。値は、文字列にそろえる(欄だけを返したとき(値を直接書いたとき)も、受け付ける)。"""
+    valid = {p["id"] for p in paras}; chars = {}; src = {}
+    for k in INFO_KEYS:
+        it = (out or {}).get(k); it = it if isinstance(it, dict) else {"v": it}
+        v = it.get("v"); v = "" if v in (None, "null", "記載なし", "不明な場合は空") else str(v).strip()
+        if k == "design": v = design_code(v)
+        elif k == "chemo_class": v = v if v in CHEMO_CLASSES else ("" if not v else "不明")
+        elif k in ("n_total", "n_int"): m = re.search(r"\d[\d,]*", v); v = m.group(0).replace(",", "") if m else ""
+        ev = it.get("evidence"); ev = re.split(r"[,、\s]+", ev) if isinstance(ev, str) else (ev or [])
+        chars[k] = v[:300]; src[k] = {"evidence": [e for e in dict.fromkeys(str(x).strip().strip("[]()()【】「」 ") for x in ev) if e in valid][:5], "quote": str(it.get("quote") or "")[:300]}
+    return {"chars": chars, "src": src}
 
 
 ETD_REV = "解説 2"   # 推奨文案・解説文案の下書きの作り方の版。変えると、作り直す(2: 2023年版の解説と同等の文章。引用は番号と PMID。内部の ID と記録の状態を、本文に書かない)

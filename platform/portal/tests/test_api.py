@@ -70,6 +70,8 @@ def make_pdf():
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setattr(H, "pubmed_meta", lambda pmids, **kw: {})   # テストは、PubMed に接続しない(書誌を使うテストは、各テストで置き換える)
+    import draft45 as _D
+    monkeypatch.setattr(_D, "extract_info", lambda cq_title, population, intervention, paras, model_id=None: {"chars": {k: ("RCT" if k == "design" else "") for k in _D.INFO_KEYS}, "src": {}})   # 論文情報の専用の抽出(SR-5 の下書きに研究特性がないとき)。テストでは、AI を呼ばない
     monkeypatch.setattr(H, "account_uid", lambda email: uid_of(email) if email else "")   # メールアドレスのアカウントの UID(本番では、Cognito に問い合わせる)
     with mock_aws():
         boto3.resource("dynamodb").create_table(TableName=H.TABLE, KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
@@ -381,7 +383,7 @@ def test_malformed_ai_output_is_repaired_once(monkeypatch, capsys):
     calls.clear(); monkeypatch.setattr(D, "converse", lambda system, prompt, max_tokens, model_id=None, **k: calls.append(system) or broken)
     with pytest.raises(J.JSONDecodeError): D.draft("牛車腎気丸", "p", "i", "CIPN", [{"id": "1-a001", "section": "abstract", "page": 0, "text": "t"}])
     assert calls == [D.SYSTEM, D.REPAIR_SYSTEM]                                                                                               # 直すのは 1回だけ
-    src = open(os.path.join(HERE, "..", "api", "draft45.py"), encoding="utf-8").read(); assert src.count("_ask_json(") == 4 and "_json(converse(TITLE_SYSTEM" in src   # SR-5、SR-8、推奨文案の下書きで使う
+    src = open(os.path.join(HERE, "..", "api", "draft45.py"), encoding="utf-8").read(); assert src.count("_ask_json(") == 5 and "_json(converse(TITLE_SYSTEM" in src   # SR-5、論文情報、SR-8、推奨文案の下書きで使う
     rs = open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read(); assert "下書きを作れなかった文献があります" in rs and 'r.get("transient", True)' in rs and "AI の応答が、決められた形式でない" in rs
 
 
@@ -1214,7 +1216,7 @@ def test_member_manuals_state_only_decided_facts():
     sr = docs["4_SR委員の手順書.docx"]; plan_ = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
     for h in ("手順1 一次スクリーニング(タイトルと抄録)", "手順2 判定が分かれた文献", "手順3 二次スクリーニング(全文)", "手順4 ハンドサーチで見つけた文献の追加", "手順5 採用した論文の登録", "手順6 研究特性の確認",
               "手順7 個別研究の評価(SR-5)", "手順8 エビデンス総体の評価(SR-8)", "4.1 文献を選ぶ基準", "4.2 個別研究の評価の基準", "4.3 エビデンス総体の評価の基準"): assert h in sr, h
-    assert "ほかの担当の先生の判定を見ずに" in sr and "担当の先生 2名の内容が同じになると、確定します" in sr and "-2 は使いません" in sr and len(sr.split("\n4.4 AI の一次スクリーニングの規則\n")[0]) < 4500, len(sr)   # 長さの上限は、規則の表(4.4。語の一覧)を除いて数える
+    assert "ほかの担当の先生の判定を見ずに" in sr and "担当の先生 2名の内容が同じになると、確定します" in sr and "-2 は使いません" in sr and len(sr.split("\n4.4 AI の一次スクリーニングの規則\n")[0]) < 4650, len(sr)   # 長さの上限は、規則の表(4.4。語の一覧)を除いて数える(2026-12-06: 登録の取り消しと、研究特性の編集の手順を加えたため、上限を 4500 から 4650 にした)
     # 統括委員長の指示(2026-11-29): 文献の検索と登録は、統括委員長の作業ではない。SR委員の仕事は、一次・二次スクリーニングの確認と、ハンドサーチの追加。Minds にない運用は、論文 PDF の取り寄せの依頼だけ
     assert "一次スクリーニングと二次スクリーニングの確認、ハンドサーチで見つけた文献の追加" in sr and "AI が、一次スクリーニングの下書き(採用候補、判定なし、除外)を付けて" in sr and "採用語の欠如または除外語の出現のみを根拠とした除外は行わない" in sr and "allodynia" in sr and "Charcot-Marie-Tooth" in sr and "その確認と修正をお願いします" in sr and "AI の結果は下書きです" in sr and "(A または (B かつ C)) かつ D" in sr and "統括委員長(華井)に取り寄せを依頼してください" in sr
     for n, t in members.items():
@@ -2050,7 +2052,7 @@ def test_sr8_screen_gets_every_sr5_item_of_each_study(env):
 def test_screens_show_where_a_record_was_saved():
     """「記録する」を押した後、記録の内容と、記録が残る場所(その画面の表、作成経過の記録)を、画面に出す(統括委員長の指摘 2026-12-02:「記録する、を押したらどこにログが残るのか不明」)。"""
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
-    assert js.count("${AUDIT_LINK}に残ります") == 3 and 'n.id = "savedNote"' in js and 'r.id === S.savedId ? "hl" : ""' in js
+    assert js.count("${AUDIT_LINK}に残ります") == 5 and 'n.id = "savedNote"' in js and 'r.id === S.savedId ? "hl" : ""' in js
     assert 'const AUDIT_LINK = \'<a href="#audit">作成経過の記録</a>\'' in js
 
 
@@ -2219,7 +2221,7 @@ def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, c
     assert out["rec_draft"] == "要約と課題" and "FRQ(Future Research Question)である。推奨は作らない" in seen["p"] and "エビデンスの総体をまとめること" in seen["s"] and out["rev"] == draft45.ETD_REV
     draft45.draft_etd({"title": "牛車腎気丸", "kind": "SR", "pico": {"P": "p", "I": "i", "C": "c", "O": "CIPN"}}, [], [], [], None); assert "FRQ(Future Research Question)" not in seen["p"] and "(記入なし)" in seen["p"] and "(2023年版に、この項目の記述はない)" in seen["p"]
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
-    assert 'p.chars_mine || p.chars_ai || {}' in js and "AI ${sc.ai}(委員の判定前)" in js and "下の本文は、抄録(PubMed)です" in js
+    assert 'has(p.chars_mine) ? [p.chars_mine, "自分の承認"] : has(p.chars_ai) ?' in js and "AI ${sc.ai}(委員の判定前)" in js and "下の本文は、抄録(PubMed)です" in js
 
 
 def test_etd_draft_is_written_like_the_2023_edition(env, monkeypatch):
@@ -2347,14 +2349,15 @@ def test_documents_are_prepared_after_member_actions(env, monkeypatch):
     for who in (R1, R2): c, r = call("PUT", "/screening/P1/41000002", {"stage": "s1", "decision": "除外", "reason": "がん患者でない"}, who)
     assert r["prep"] == "started" and run() == 1 and made[0][0] == "SR-8" and "41000002" not in made[0][1] and rows()["41000002"]["screen"]["s1"] == "除外"
     # (8) 下書きを作れなかった文献: 状態と理由を表示する。「AI下書きを作る」で、もう一度試みる
-    cand("41000005", "採用候補", ab="BACKGROUND: FAIL. METHODS: x."); H.kick_prepare("P1", {"name": "x"}); run(); p5 = rows()["41000005"]; assert p5["ai_state"] == "作成できず" and "応答が JSON でない" in p5["ai_error"]
+    monkeypatch.setattr(draft45, "extract_info", lambda cq_title, population, intervention, paras, model_id=None: (_ for _ in ()).throw(ValueError("応答が JSON でない")))   # 論文情報の専用の抽出も、作れない場合
+    cand("41000005", "採用候補", ab="BACKGROUND: FAIL. METHODS: x."); H.kick_prepare("P1", {"name": "x"}); run(); p5 = rows()["41000005"]; assert p5["ai_state"] == "作成できず" and "応答が JSON でない" in p5["ai_error"] and p5["sr5"]["ai"] == "失敗" and "応答が JSON でない" in p5["sr5"]["ai_error"]
     H.put("ABS", "P1#41000005", {"abstract": AB}); p = H.get("PAPER", "P1#41000005"); H.s3().put_object(Bucket=H.BUCKET, Key=p["text_key"], Body=json.dumps({"pmid": "41000005", "pages": 0, "source": H.ABS_SOURCE, "paragraphs": H.abstract_paragraphs("41000005", AB)}).encode())
     H.kick_prepare("P1", {"name": "x"}); run(); assert rows()["41000005"]["ai_state"] == "作成できず"                                              # 試みる回数の上限に達した文献は、自動では、もう試みない
     c, r = call("POST", "/papers/P1/0/prepare", {}, R1); assert c == 202 and r["prep"] == "started" and call("POST", "/papers/P1/0/prepare", {}, dict(email="x@example.org", groups=("SR委員",)))[0] == 403
-    run(); assert rows()["41000005"]["ai_state"] == "あり"
+    run(); assert rows()["41000005"]["ai_state"] == "あり" and rows()["41000005"]["sr5"]["ai"] == "下書き" and H.get("PAPER", "P1#41000005")["info"]["from"] == "SR-5 の下書き"
     # (9) SR-5 の下書きの作り直し(PDF の本文の抽出の後、または「AI下書きを作る」): 作り直しの間も、以前の下書きの内容を表示する。失敗したら、以前の下書きに戻す
     key = H.f45_key("P1", "41000001", o, "AI"); old = H.get("F45", key); c, r = call("POST", f"/f45/P1/41000001/{o}/draft", {}, R1); assert c == 202                # 抄録が本文の文献でも、依頼できる
-    cur = H.get("F45", key); assert cur["status"] == "作成中" and cur["prev"]["status"] == "下書き" and rows()["41000001"]["chars_ai"]["design"] == "RCT" and rows()["41000001"]["ai_state"] == "作成中"
+    cur = H.get("F45", key); assert cur["status"] == "作成中" and cur["prev"]["status"] == "下書き" and rows()["41000001"]["chars_ai"]["design"] == "RCT" and rows()["41000001"]["ai_state"] == "あり" and rows()["41000001"]["sr5"]["ai"] == "作成中"
     monkeypatch.setattr(draft45, "draft", lambda *a, **k: (_ for _ in ()).throw(ValueError("応答が JSON でない"))); assert sent[0]["task"] == "draft45" and run() == 1
     back = H.get("F45", key); assert back["status"] == "下書き" and back["items"] == old["items"] and "応答が JSON でない" in back["redo_error"] and "prev" not in back and rows()["41000001"]["ai_state"] == "あり"
     monkeypatch.setattr(draft45, "draft", fake); call("POST", f"/f45/P1/41000001/{o}/draft", {}, R1); assert [e["task"] for e in sent] == ["draft45"]
@@ -2367,3 +2370,97 @@ def test_documents_are_prepared_after_member_actions(env, monkeypatch):
     # 画面: 用意の状態、説明、ボタン
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); stack = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read()
     assert "AI下書きを作成中(" in js and 'id="prepBtn"' in js and "数分後に「論文」に入る(抄録から AI下書き)" in js and "s3deploy.CacheControl.no_cache()" in stack
+
+
+def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_cancelled(env, monkeypatch):
+    """「論文」の表の情報(研究特性)の抽出・編集と、登録の取り消し(統括委員長の指示 2026-12-06:「論文情報から論文情報抽出の箇所をデバッグして。その上で、それらの情報は編集可能な状態にして」
+    「誤って「論文」に登録した文献を取り消す操作を行う可能性が高い」)。
+    研究特性は、論文の記録の論文情報(info)に置く。SR-5 の下書きが読み取った内容を使い、ないときは、専用の抽出で読み取る。読み取れない文献は、理由を、表と設定の出力に出す。"""
+    import draft45
+    o = "CIPN"; AB = "BACKGROUND: x. METHODS: Sixty-five patients with lung cancer were randomized. RESULTS: 9 of 32 versus 17 of 33. CONCLUSIONS: y."
+    H.put("CQ", "P1", {**H.get("CQ", "P1"), "outcomes": [o]})
+    def cand(pm, ab=AB, ai="採用候補"):
+        H.put("CAND", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": "T" + pm, "authors": "Kono T, Hata T", "journal": "J", "year": "2024", "source": "検索(PubMed)", "ai_s1": {"decision": ai} if ai else {}, "has_abstract": True, "meta_fetched": "x"}); H.put("ABS", f"P1#{pm}", {"abstract": ab})
+    cand("41000001"); cand("41000002", AB + " NOSTUDY"); cand("41000003", AB + " NOSTUDY NOINFO")
+    seen = []
+    def fake(cq_title, population, intervention, outcome, paras, model_id=None):
+        txt = " ".join(p["text"] for p in paras)
+        return {"items": {k: {"v": 0, "evidence": [paras[0]["id"]], "quote": "x"} for k in H.ITEM_KEYS}, "design": None if "NOSTUDY" in txt else "open-label, randomized phase II study", "counts": {}, "effect": {}, "numbers": {},
+                "study": {} if "NOSTUDY" in txt else {"cancer": "肺癌", "chemo_class": "タキサン", "chemo_drugs": "paclitaxel", "n_total": 65, "n_int": 32, "intervention_detail": "牛車腎気丸", "comparator_detail": None, "followup": "null"}}
+    def fake_info(cq_title, population, intervention, paras, model_id=None):
+        txt = " ".join(p["text"] for p in paras); seen.append(paras[0]["id"].split("-")[0])
+        if "NOINFO" in txt: raise ValueError("論文の段落から、研究特性を読み取れませんでした")
+        return draft45.normalize_info({"design": {"v": "randomized trial", "evidence": [paras[1]["id"]], "quote": "were randomized"}, "cancer": {"v": "肺癌"}, "n_total": {"v": "65 patients", "evidence": f"[{paras[1]['id']}]", "quote": "Sixty-five patients"}}, paras)
+    monkeypatch.setattr(draft45, "draft", fake); monkeypatch.setattr(draft45, "extract_info", fake_info); basis = {}
+    monkeypatch.setattr(draft45, "draft_sr8", lambda c_, o_, rows, papers, cert, model_id=None: basis.update({p["pmid"]: p.get("chars") for p in papers}) or draft45.normalize_sr8({"rob": 0, "certainty": "B"}, cert))
+    monkeypatch.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None: {"rec_draft": "案", "considerations": {}, "narrative": "解説", "changes_from_2023": "", "rev": draft45.ETD_REV})
+    phases = []
+    def prepare():
+        for _ in range(20):
+            c, r = call("POST", "/admin/prepare", {"cq": "P1"}); assert c == 200; phases.append(r.get("phase"))
+            if r["status"] != "途中": return r
+    r = prepare(); order = [x for i, x in enumerate(phases) if x and (i == 0 or phases[i - 1] != x)]
+    assert r["status"] == "完了" and order == ["SR-5", "論文情報", "SR-8", "推奨文案"] and seen.count("41000002") == 1 and seen.count("41000003") == H.PREP_TRIES and "41000001" not in seen   # SR-5 の下書きに研究特性がある文献は、専用の抽出を行わない
+    pp = {p["pmid"]: p for p in H.query("PAPER", "P1#")}; i1, i2, i3 = (pp[k]["info"] for k in ("41000001", "41000002", "41000003"))
+    assert (i1["status"], i1["from"], i1["basis"], i1["chars"]["design"], i1["chars"]["n_total"], i1["chars"]["chemo_class"], i1["chars"]["comparator_detail"], i1["chars"]["followup"]) == ("抽出済", "SR-5 の下書き", "抄録", "RCT", "65", "不明", "", "")   # 選択肢にそろえ、null を空にする
+    assert (i2["status"], i2["from"], i2["chars"]["design"], i2["chars"]["n_total"], i2["src"]["n_total"]) == ("抽出済", "論文情報の抽出", "RCT", "65", {"evidence": ["41000002-a002"], "quote": "Sixty-five patients"})
+    assert (i3["status"], i3["tries"], i3["rev"]) == ("失敗", H.PREP_TRIES, draft45.INFO_REV) and "読み取れませんでした" in i3["error"]
+    assert basis["41000002"]["n_total"] == "65" and basis["41000001"]["cancer"] == "肺癌"                                              # SR-8・推奨文案の資料にも、同じ論文情報を使う
+    st = call("GET", "/admin/sr-status")[1]["P1"]; assert (st["paper_rows"], st["paper_rows_ai"], st["info_left"], st["prep_left"]) == (3, 2, 0, 0)
+    assert st["paper_rows_no_info"] == [{"pmid": "41000003", "why": "論文情報の抽出に失敗: ValueError: 論文の段落から、研究特性を読み取れませんでした"}]
+    import importlib; sys.path.insert(0, os.path.join(HERE, '..', 'scripts')); SP = importlib.import_module('setup_portal')
+    class Tok:
+        def call(self, method, path, data=None): return call(method, path, data)[1]
+    line = next((ok_, m) for ok_, m in SP.verify(Tok()) if m.startswith("「論文」の表の研究特性")); assert line[0] is False and "3行のうち 2行にあり。ない行 1行: 牛車腎気丸 PMID 41000003(論文情報の抽出に失敗" in line[1]   # 設定の最後の確認に、文献と理由を出す
+    rows = lambda who=R1: {p["pmid"]: p for p in call("GET", "/papers/P1", None, who)[1]}
+    v = rows(); assert (v["41000001"]["ai_state"], v["41000002"]["ai_state"], v["41000003"]["ai_state"]) == ("あり", "あり", "作成できず") and "読み取れませんでした" in v["41000003"]["ai_error"] and v["41000003"]["chars_ai"] is None
+    assert v["41000002"]["chars_ai"]["n_total"] == "65" and v["41000002"]["chars_src"]["n_total"]["quote"] == "Sixty-five patients" and v["41000002"]["info_from"] == "論文情報の抽出" and v["41000001"]["info_from"] == "SR-5 の下書き" and v["41000001"]["has_text"] is True
+    # ---- 編集。担当の委員: 自分の内容として承認する(2名が一致すると確定)。SR委員長・統括委員会: 下書きを直す(全員に表示)。氏名の登録がない統括委員会のアカウントでも、編集できる
+    ADM = dict(email="adm2@example.org", groups=("統括委員会",)); full = {"design": "RCT", "cancer": "肺癌", "chemo_class": "タキサン系", "chemo_drugs": "paclitaxel", "n_total": "55", "n_int": "27", "intervention_detail": "牛車腎気丸 7.5 g/日", "comparator_detail": "投与なし", "followup": "6 コースの終了時"}
+    assert call("GET", "/me", None, ADM)[1]["name"] == "" and call("PUT", "/papers/P1/41000001", {"chars": full, "mode": "draft"}, R1)[0] == 403                    # 下書きの修正は、SR委員長・統括委員会
+    c, r = call("PUT", "/papers/P1/41000001", {"chars": {k: "" for k in full}, "mode": "draft"}, ADM); assert c == 400 and "全ての欄が空です" in r["error"] and call("PUT", "/papers/P1/41000001", {"chars": {}}, R1)[0] == 400   # 空の内容を、記録しない
+    c, r = call("PUT", "/papers/P1/41000001", {"chars": full, "mode": "draft"}, ADM); assert c == 200 and r["chars_ai"] == full and r["chars_draft"]["by_name"] == "統括委員会"
+    v = rows(); assert v["41000001"]["chars_ai"] == full and v["41000001"]["chars_draft"]["by_name"] == "統括委員会" and v["41000001"]["chars_mine"] is None and "@" not in json.dumps(v["41000001"], ensure_ascii=False)   # メールアドレスを、ほかの委員の画面に出さない
+    assert any(a["action"] == "研究特性の下書きの修正" and "n_total=55" in a["detail"] for a in call("GET", "/audit")[1])
+    assert call("PUT", "/papers/P1/41000001", {"chars": full}, R1)[1]["chars_state"] == "" and call("PUT", "/papers/P1/41000001", {"chars": full}, R2)[1]["chars_state"] == "一致" and H.get("PAPER", "P1#41000001")["chars"] == full
+    c, r = call("PUT", "/papers/P1/41000002", {"chars": {**full, "n_total": "60"}}, ADM); assert c == 200 and H.get("PAPER", "P1#41000002")["chars_ok"][uid_of("adm2@example.org")]["name"] == "統括委員会"   # 承認も、氏名の登録がなくても記録できる
+    # ---- 抽出し直す(委員が押す)。失敗したら、以前の内容に戻す。SR委員長・統括委員会が直した下書きがある文献は、SR委員長・統括委員会だけ
+    assert call("POST", "/papers/P1/41000001/reextract", {}, R1)[0] == 409 and call("POST", "/papers/P1/41000003/reextract", {}, dict(email="x@example.org", groups=("SR委員",)))[0] == 403
+    c, r = call("POST", "/papers/P1/41000001/reextract", {}, LEAD); p1 = H.get("PAPER", "P1#41000001"); assert c == 202 and p1["info"]["from"] == "論文情報の抽出" and "chars_draft" not in p1 and rows()["41000001"]["chars_ai"]["n_total"] == "65"
+    monkeypatch.setattr(draft45, "extract_info", lambda *a, **k: (_ for _ in ()).throw(ValueError("応答が JSON でない"))); call("POST", "/papers/P1/41000002/reextract", {}, R1)
+    i2b = H.get("PAPER", "P1#41000002")["info"]; assert i2b["status"] == "抽出済" and i2b["chars"]["n_total"] == "65" and "応答が JSON でない" in i2b["redo_error"] and "prev" not in i2b
+    monkeypatch.setattr(draft45, "extract_info", fake_info)
+    # ---- 登録の取り消し
+    monkeypatch.setattr(H, "pubmed_meta", lambda pmids, **kw: {p: {"title": "Reg " + p, "authors": "Abe K", "journal": "J", "year": "2023", "abstract": AB} for p in pmids})
+    assert call("DELETE", "/papers/P1/41000003", None, R1)[0] == 404                                                               # 先に用意しただけの行(登録していない)は、取り消すものがない
+    assert call("POST", "/papers/P1/43000001/upload-url", {"title": ""}, R1)[0] == 200 and H.get("PAPER", "P1#43000001")["registered_by"] == "元雄良治" and H.get("ABS", "P1#43000001")
+    prepare(); assert rows()["43000001"]["ai_state"] == "あり" and H.get("F45", H.f45_key("P1", "43000001", o, "AI"))["status"] == "下書き"
+    assert call("DELETE", "/papers/P1/43000001", None, dict(email="x@example.org", groups=("SR委員",)))[0] == 403
+    c, r = call("DELETE", "/papers/P1/43000001", None, R1); assert c == 200 and r["kept"] is False and H.get("PAPER", "P1#43000001") is None and H.get("F45", H.f45_key("P1", "43000001", o, "AI")) is None and H.get("ABS", "P1#43000001") is None and "43000001" not in rows()
+    a = next(x for x in call("GET", "/audit")[1] if x["action"] == "論文の登録の取り消し"); assert "PMID 43000001" in a["target"] and "行を除いた" in a["detail"] and "登録者: 元雄良治" in a["detail"]
+    # PDF を登録した採用候補の文献: 取り消すと、PDF・本文・その本文から作った下書きを除き、行は残す(抄録から、用意し直す)
+    assert call("POST", "/papers/P1/41000003/upload-url", {"title": ""}, R1)[0] == 200; H.s3().put_object(Bucket=H.BUCKET, Key="papers/P1/41000003.pdf", Body=make_pdf())
+    c, r = call("POST", "/papers/P1/41000003/extract", {}, R1); assert c == 200 and r["status"].startswith("本文抽出済"); p3 = H.get("PAPER", "P1#41000003"); assert not p3.get("prepared") and p3["s3_key"] and p3["text_source"] == "pypdf"
+    call("PUT", "/papers/P1/41000003", {"chars": full}, R1)
+    c, r = call("DELETE", "/papers/P1/41000003", None, R1); p3 = H.get("PAPER", "P1#41000003"); assert c == 200 and r["kept"] is True and p3["prepared"] is True and p3["s3_key"] == "" and "text_key" not in p3 and "chars_ok" not in p3 and "info" not in p3
+    with pytest.raises(Exception): H.s3().get_object(Bucket=H.BUCKET, Key="papers/P1/41000003.pdf")
+    monkeypatch.setattr(draft45, "draft", lambda cq_title, population, intervention, outcome, paras, model_id=None: fake(cq_title, population, intervention, outcome, [{**x, "text": x["text"].replace("NOSTUDY", "").replace("NOINFO", "")} for x in paras]))
+    prepare(); a3 = H.get("F45", H.f45_key("P1", "41000003", o, "AI")); assert a3["status"] == "下書き" and a3["basis"] == "抄録" and rows()["41000003"]["ai_state"] == "あり" and rows()["41000003"]["info_basis"] == "抄録"
+    # 取り消せない場合: 確定した SR-5 がある文献。ほかの委員の記録がある文献は、SR委員長・統括委員会だけ
+    for pm in ("43000002", "43000003"): assert call("POST", f"/papers/P1/{pm}/upload-url", {"title": ""}, R1)[0] == 200
+    H.put("F45", H.f45_key("P1", "43000002", o, "確定"), {"cq": "P1", "pmid": "43000002", "outcome": o, "reviewer": "確定", "items": {}})
+    c, r = call("DELETE", "/papers/P1/43000002", None, LEAD); assert c == 409 and "確定した SR-5 がある文献は、登録を取り消せません" in r["error"] and H.get("PAPER", "P1#43000002")
+    call("PUT", "/papers/P1/43000003", {"chars": full}, R2); c, r = call("DELETE", "/papers/P1/43000003", None, R1); assert c == 409 and "ほかの委員の記録" in r["error"]
+    assert call("DELETE", "/papers/P1/43000003", None, LEAD)[0] == 200 and H.get("PAPER", "P1#43000003") is None
+    # ---- 画面
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    for t in ('data-act="chars" class="primary">研究特性を編集</button>', 'data-act="unreg">登録を取り消す</button>', 'data-save="draft" class="primary">下書きを修正する(SR委員長・統括委員会)</button>', 'data-save="reextract">論文情報を抽出し直す</button>',
+              'id="infoLine">表の ${list.length} 行のうち、研究特性がある行', 'tr.after(e); e.scrollIntoView(', "const has = (o) => Object.values(o || {}).some(Boolean);"): assert t in js, t
+    assert "charsBox" not in js   # 入力欄は、行のすぐ下に開く(以前は、表の下に開き、画面の外だった)
+    # ---- 研究デザインの語を、選択肢にそろえる。専用の抽出の応答の検査
+    assert [draft45.design_code(x) for x in ("RCT", "randomized phase II study", "非ランダム化比較試験", "後ろ向き観察研究", "meta-analysis", "in vitro study", "", None)] == ["RCT", "RCT", "non_RCT", "non_RCT", "meta_analysis", "other", "", ""]
+    monkeypatch.undo(); monkeypatch.setattr(draft45, "converse", lambda system, prompt, max_tokens, model_id=None, **k: seen.append(prompt) or '{"design": {"v": "RCT", "evidence": ["1-a001", "9-a009"], "quote": "randomized"}, "n_total": "65名", "chemo_class": {"v": "タキサン系"}}')
+    out = draft45.extract_info("牛車腎気丸", "p", "i", [{"id": "1-a001", "section": "methods", "page": 0, "text": "Sixty-five patients were randomized."}])
+    assert out["chars"]["design"] == "RCT" and out["chars"]["n_total"] == "65" and out["chars"]["chemo_class"] == "タキサン系" and out["src"]["design"] == {"evidence": ["1-a001"], "quote": "randomized"} and "[1-a001] (methods, p.0) Sixty-five patients were randomized." in seen[-1] and "推測で埋めない" in draft45.INFO_SYSTEM
+    monkeypatch.setattr(draft45, "converse", lambda system, prompt, max_tokens, model_id=None, **k: "{}")
+    with pytest.raises(ValueError, match="研究特性を読み取れませんでした"): draft45.extract_info("牛車腎気丸", "p", "i", [{"id": "1-a001", "section": "methods", "page": 0, "text": "t"}])

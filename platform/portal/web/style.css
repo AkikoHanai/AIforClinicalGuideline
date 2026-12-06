@@ -117,6 +117,8 @@ label { max-width:100%; }
 .fwide { grid-column: 1 / -1; }
 table.papers { table-layout:fixed; width:100%; min-width:720px; } table.papers td, table.papers th { overflow-wrap:anywhere; white-space:normal; } table.papers td.num { white-space:normal; }
 table.papers button { margin:1px 0; }
+table.papers tr.edit td { background:#f7f9fc; border:2px solid var(--accent); padding:10px 12px; }
+table.papers tr.edit .fld { display:inline-block; vertical-align:top; margin:2px 10px 6px 0; max-width:100%; } table.papers tr.edit .fld .small { max-width:24em; } table.papers tr.edit input { max-width:100%; }
 table.scr { table-layout:fixed; min-width:760px; } table.scr th:first-child { width:6.5em; } table.scr td { overflow-wrap:anywhere; }
 table.scr select { max-width:100%; }
 details summary { cursor:pointer; color:var(--accent); }
