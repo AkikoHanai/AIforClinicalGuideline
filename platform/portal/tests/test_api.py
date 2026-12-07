@@ -336,6 +336,13 @@ def test_web_style_rules():
     for gone in ("Cognito", "CORS", "check_site", "トークン", "etd_2023.json", "CQ・PICO", "OCR", "Claude", "承認: ", "2023年版の体裁", "論文×アウトカム", "癌腫", "がん腫", "下書きは出発点", "重要性(1〜9)", "取り込みのときに登録済み", "自分が未判定", "記録の合計"):
         assert gone not in shown, gone   # 委員に見せない語(仕組みの名前、内部のファイル名、廃止した画面名)と、削った説明
     assert not re.findall(r'<p class="(?:note|small)">[^<$]{90,}', js), "説明文は 90 字までにする(長い規則は、手順書へのリンクで示す)"
+    # 画面の文言は、肯定文で書く(統括委員長の指示 2026-12-07)。状態の語(「作成できず」)と、定義した用語(推奨の強さの「行わないことを…」)は、検査の対象に入れない
+    neg = []
+    for ln, line in enumerate(js.split("\n"), 1):
+        code = re.sub(r"/\*.*?\*/", "", re.sub(r"\s//.*$", "", line))
+        for w in ("作成できず", "行わないこと"): code = code.replace(w, "")
+        neg += [(ln, code[max(0, m.start() - 30):m.end() + 10]) for m in re.finditer(r"ません|(?<![少危])ない|(?<![少])なく|(?<![必まいは])ず(?![つれ])", code)]
+    assert not neg and not re.search(r"ません|ない[。、)]", html), neg
 
 
 def test_extract_does_not_stop_at_front_matter_or_references():
@@ -2153,7 +2160,7 @@ def test_paper_list_reflects_screening_records_and_bibliography(env, monkeypatch
     H.put("PAPER", H.paper_key("P1", "34304354"), {"cq": "P1", "pmid": "34304354", "title": "", "s3_key": "", "status": "登録", "chars": {}}); monkeypatch.setattr(H, "pubmed_meta", down)
     assert call("GET", "/papers/P1", who=R1)[0] == 200 and "biblio_tried" not in H.get("PAPER", H.paper_key("P1", "34304354"))             # PubMed に接続できなくても、一覧は表示する。次の表示で、もう一度試みる
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
-    assert '"一次を経ない" : p.s1.decision === "除外" ? "一次で除外" : "一次の結果なし"' in js and '"対象外"}</td>' not in js
+    assert '"二次に直接追加" : p.s1.decision === "除外" ? "一次で除外" : "一次の結果なし"' in js and '"対象外"}</td>' not in js
     assert "api(`/papers/${cqid}/adopted`)" in js and "二次で採用 ${n.s2_include} 件" in js and 'p.has_pdf ? \'<button data-act="pdf">PDF</button> \' : \'<span class="small">PDF 未登録</span> \'' in js and "data-fill=" in js and '<table class="papers"' in js and "<th>PMID・操作</th><th>文献</th>" in js
 
 
@@ -2320,7 +2327,7 @@ def test_etd_draft_is_written_like_the_2023_edition(env, monkeypatch):
     assert H.get("GL2023", "P1")["recs"][0]["pmids"] == ["33333333", "25627820"]
     assert H.refs_text({"refs": out["refs"]}).startswith("\n\n【引用文献】\n1) Oki E, et al. Int J Clin Oncol. 2015. PMID 11111111\n2) Kuriyama") and H.refs_text({}) == ""
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
-    assert "<b>引用文献</b>(本文の番号に対応)" in js and "根拠の ID: SR8=SR-8" not in js and "根拠(PMID)" in js and "【引用文献】" in js and "根拠に数えていない文献" in js
+    assert "<b>引用文献</b>(本文の番号に対応)" in js and "根拠の ID: SR8=SR-8" not in js and "根拠(PMID)" in js and "【引用文献】" in js and "根拠の件数の外の文献" in js
 
 
 def test_documents_are_prepared_after_member_actions(env, monkeypatch):
