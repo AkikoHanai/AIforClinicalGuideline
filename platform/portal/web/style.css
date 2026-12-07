@@ -145,3 +145,14 @@ td.now { font-weight:700; box-shadow:inset 0 0 0 2px var(--accent); }
 details.step { border:1px solid var(--line); border-radius:6px; padding:6px 10px; margin:8px 0; }
 details.step > summary { font-weight:700; color:var(--ink); }
 details.step[open] { border-color:var(--accent); }
+/* SR-5 の評価シート(Minds の様式の列の順。行は研究)。値の色: 0 緑、-1 黄、-2 赤。枠: AI下書きから直した欄 */
+table.sr5, table.sr5c { min-width:1700px; }
+table.sr5 td.v0 { background:var(--okbg); } table.sr5 td.v1 { background:var(--warnbg); } table.sr5 td.v2 { background:var(--badbg); }
+table.sr5 td.chg { box-shadow:inset 0 0 0 2px var(--accent); }
+table.sr5 .stick, table.sr5c .stick { position:sticky; left:0; background:var(--card); z-index:1; }
+table.sr5 tr.dirty td.stick { background:var(--tint); }
+table.sr5 input.half { width:44%; display:inline-block; }
+table.sr5 button.approve { margin-top:3px; } table.sr5 td[data-state] .tag { white-space:normal; }
+table.sr5c td { vertical-align:top; }
+table.sr5head { width:auto; margin:8px 0; } table.sr5head th { white-space:nowrap; }
+

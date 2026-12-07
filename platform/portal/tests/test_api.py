@@ -1044,6 +1044,45 @@ def test_assigned_members_write_and_submit_the_etd_draft_of_their_item(env):
     assert ("手順書_時期5", "SR委員", H.SR_READ) in H.DOCS                                                                                              # 時期⑤の手順書は、SR委員にも配る
 
 
+def test_sr5_sheet_lists_all_studies_of_an_outcome_for_edit_and_approval(env):
+    """SR-5 の評価シート(統括委員長の指摘 2026-12-07:「このテンプレのようなものが自動出力されて、修正・承認できるようにしてもらいたいのだけど、１つの論文にしか対応していない」。Minds【SR-5 評価シート 介入研究】)。
+    1つのアウトカムについて、全ての研究を 1回で返す(AI下書き、自分の評価、確定)。相手の評価は返さない。委員の結果が除外の文献は入れない。承認は、研究ごとに、これまでの API で行う。"""
+    outs = H.get("CQ", "P1")["outcomes"]; o = outs[0]; items = lambda v=0: {k: {"v": v, "evidence": ["x-a001"], "quote": "引用の文"} for k in H.ITEM_KEYS}
+    def paper(pm, prepared=False): H.put("PAPER", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": f"T{pm}", "authors": "Kono T, Hata T", "year": "2013", "chars": {}, **({"prepared": True} if prepared else {})})
+    def ai(pm, **kw): H.put("F45", H.f45_key("P1", pm, o, "AI"), {"cq": "P1", "pmid": pm, "outcome": o, "reviewer": "AI", "status": "下書き", "items": items(), "design": "RCT", "study": {"instrument": "CTCAE"}, "counts": {"ctrl_den": 58, "ctrl_num": 21, "int_den": 60, "int_num": 12},
+                                                              "effect": {"measure": "RR", "value": "0.55", "ci_low": "0.3", "ci_high": "1.01"}, "basis": "抄録", **kw})
+    paper("51000001"); paper("51000002"); paper("51000003", True); paper("51000004", True); paper("51000005", True); paper("51000006", True)
+    for pm in ("51000001", "51000002", "51000003", "51000004", "51000005"): ai(pm)
+    H.put("F45", H.f45_key("P1", "51000006", o, "AI"), {"cq": "P1", "pmid": "51000006", "outcome": o, "reviewer": "AI", "status": "失敗", "error": "ValueError: 応答が JSON でない"})
+    H.put("CAND", "P1#51000003", {"cq": "P1", "pmid": "51000003", "title": "T", "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}})                                             # 判定の前(AI 採用候補)
+    H.put("CAND", "P1#51000004", {"cq": "P1", "pmid": "51000004", "title": "T", "source": "検索(PubMed)", "final": {"s1": {"decision": "除外", "reason": "がん患者でない"}}})          # 委員の結果が除外
+    H.put("CAND", "P1#51000005", {"cq": "P1", "pmid": "51000005", "title": "T", "source": "検索(PubMed)", "final": {"s1": {"decision": "採用"}, "s2": {"decision": "採用"}}})          # 二次で採用(PDF の登録の前)
+    c, d = call("GET", "/f45/P1", who=R1); assert c == 200 and d["outcome"] == o and d["title"] == "牛車腎気丸による予防" and d["pico"] == {"P": "がん化学療法を受ける患者", "I": "牛車腎気丸", "C": "無治療", "O": "、".join(outs)} and d["outcomes"] == outs and d["can_edit"] and not d["lead"]
+    rows = {r["pmid"]: r for r in d["rows"]}; assert list(rows) == ["51000001", "51000002", "51000003", "51000005", "51000006"]                                         # 全ての研究。委員の結果が除外の文献(51000004)は、入れない
+    assert [r["stage3"] for r in d["rows"]] == [True, True, False, True, False] and rows["51000003"]["screen"]["ai"] == "採用候補" and rows["51000005"]["screen"]["s2"] == "採用"   # 時期③の対象: 登録した論文と、二次で採用の文献
+    r1 = rows["51000001"]; assert r1["code"] == "Kono 2013" and r1["design"] == "RCT" and r1["ai"]["items"]["randomization"] == {"v": 0, "evidence": ["x-a001"], "quote": "引用の文"} and r1["ai"]["counts"]["ctrl_den"] == 58 and r1["ai"]["instrument"] == "CTCAE" and r1["basis"] == "抄録"
+    assert r1["mine"] is None and r1["final"] is None and r1["submitted"] == 0 and not r1["reconcile"] and rows["51000006"]["ai"] is None and rows["51000006"]["ai_status"] == "失敗" and "JSON" in rows["51000006"]["ai_error"]
+    assert d["item_keys"] == H.ITEM_KEYS and call("GET", "/f45/P1?outcome=登録のないアウトカム", who=R1)[0] == 400 and call("GET", "/f45/ZZ", who=R1)[0] == 404
+    # 元雄が、1件目を直して承認、2件目を下書きのまま承認する(研究ごとに、これまでの API)
+    body = lambda it: {"items": it, "counts": {"ctrl_den": "58", "ctrl_num": "21", "int_den": "60", "int_num": "12"}, "effect": {"measure": "RR", "value": "0.55", "ci_low": "0.3", "ci_high": "1.01", "ci_level": ""}, "instrument": "CTCAE", "note": "", "submitted": True}
+    fixed = {**items(), "randomization": {"v": -1, "evidence": [], "quote": "封筒法"}}
+    assert call("PUT", f"/f45/P1/51000001/{o}", body(fixed), R1)[0] == 200 and call("PUT", f"/f45/P1/51000002/{o}", body(items()), R1)[0] == 200
+    d1 = {r["pmid"]: r for r in call("GET", "/f45/P1", who=R1)[1]["rows"]}; assert d1["51000001"]["mine"]["items"]["randomization"]["v"] == -1 and d1["51000001"]["submitted_me"] and d1["51000001"]["submitted"] == 1 and d1["51000002"]["submitted_me"]
+    # 菊池の表: 相手(元雄)の評価は、出ない。AI下書きと、提出した人数だけ
+    d2 = {r["pmid"]: r for r in call("GET", "/f45/P1", who=R2)[1]["rows"]}; r = d2["51000001"]; assert r["mine"] is None and not r["submitted_me"] and r["submitted"] == 1 and r["ai"]["items"]["randomization"]["v"] == 0 and "others" not in r and "封筒法" not in json.dumps(d2, ensure_ascii=False)
+    # 菊池が、2件とも下書きのまま承認する: 2件目は一致して確定、1件目は内容が違う(照合)
+    x2 = call("PUT", f"/f45/P1/51000002/{o}", body(items()), R2)[1]; assert x2.get("final") is True and call("PUT", f"/f45/P1/51000001/{o}", body(items()), R2)[1].get("final") is None
+    d3 = {r["pmid"]: r for r in call("GET", "/f45/P1", who=R2)[1]["rows"]}; assert d3["51000002"]["final"]["fixed_by"] == "2名の承認が一致" and not d3["51000002"]["reconcile"] and d3["51000001"]["reconcile"] and d3["51000001"]["final"] is None and d3["51000001"]["submitted"] == 2
+    # 担当でない委員(作成グループ)は、読める。保存はできない。SR委員長は、修正できる
+    G = dict(email="g@example.org", groups=("作成グループ",)); assert reg(G, "古川孝広")[0] == 200; c, dg = call("GET", "/f45/P1", who=G); assert c == 200 and dg["can_edit"] is False and len(dg["rows"]) == 5 and call("PUT", f"/f45/P1/51000005/{o}", body(items()), G)[0] == 403
+    dl = call("GET", "/f45/P1", who=LEAD)[1]; assert dl["can_edit"] is True and dl["lead"] is True
+    # 画面: 「SR-5」を開くと、評価シート(様式の列の順)。研究コードから、1つの研究の本文と根拠の画面
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); css = open(os.path.join(HERE, "..", "web", "style.css"), encoding="utf-8").read()
+    for must in ("if (!q.pmid) return sr5Sheet(m, cqid, c,", '<th colspan="2" class="stick">個別研究</th>', "リスク人数(アウトカム率)", "選択バイアス", "実行バイアス", "検出バイアス", "症例減少バイアス", "コメント(該当するセルに記入)", 'placeholder="修正の理由"', 'data-approve="${pm}">承認する</button>',
+                 "直した行を一時保存する", "評価シート(全ての研究)に戻る", "SR-5 の評価シートで修正・承認する", "Minds の様式(Excel)を出力", "スクリーニングの途中の文献(時期①②)"): assert must in js, must
+    assert "table.sr5 td.v0" in css and "table.sr5 td.chg" in css and "position:sticky" in css
+
+
 def test_docs_missing_list_and_setup_verify(env):
     """手順書の画面は、登録されていないものを統括委員会・事務局にだけ示す。setup_portal.py の確認は、登録された件数を示し、足りないものを [NG] にする。"""
     import importlib; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SP = importlib.import_module("setup_portal")
@@ -1325,7 +1364,7 @@ def test_member_manuals_state_only_decided_facts():
     for n, t in members.items():
         for q_ in re.findall(r"「([^」]+)」", t): assert q_ in web or q_ in outside or q_ in t.replace("「" + q_ + "」", ""), (n, q_)
     # 各画面の「手順書」は、手順書の該当の見出しを開く
-    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); hs = re.findall(r'manual\("([^"]+)", (\d)', js); assert len(hs) == 8 and {int(k) for _, k in hs} == {1, 2, 3, 4, 5, 6}
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); hs = re.findall(r'manual\("([^"]+)", (\d)', js); assert len(hs) == 9 and {int(k) for _, k in hs} == {1, 2, 3, 4, 5, 6}
     for h, k in hs: assert h in PD[int(k)], (h, k)   # 画面の「手順書」は、その画面の時期の手順書の、該当の見出しを開く
     assert 'manual("3. 手順", "総説執筆者の手順書")' in js and "\n3. 手順\n" in docs["5_総説執筆者の手順書.docx"] and "ガイドライン_Update版" in docs["5_総説執筆者の手順書.docx"]
     plan = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8")); dec = "\n".join(plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"])

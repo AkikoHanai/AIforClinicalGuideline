@@ -1297,11 +1297,45 @@ def f45_key(cqid, pmid, outcome, reviewer):
     return f"{cqid}#{pmid}#{outcome}#{reviewer}"
 
 
+def f45_sheet(cqid, outcome, user):
+    """SR-5 の評価シート(Minds の様式【SR-5 評価シート 介入研究】: 1つのアウトカムについて、全ての研究を行に並べる。統括委員長の指摘 2026-12-07)。
+    研究ごとに、AI下書き、自分の評価、確定の記録を返す。相手の評価は返さない(担当の委員が、それぞれ承認する)。
+    対象: 「論文」の表の文献のうち、委員の結果が除外でない文献。stage3: 時期③の対象(二次スクリーニングで採用の文献と、登録した論文)。それ以外は、AI 採用候補として先に用意した文献。"""
+    c = get("CQ", cqid)
+    if not c: return resp(404, {"error": "CQ がありません"})
+    outs = c.get("outcomes") or []; outcome = outcome or (outs[0] if outs else "")
+    if outcome not in outs: return resp(400, {"error": "この CQ のアウトカムではありません"})
+    cands, recs = screen_data(cqid); bib = {cd["pmid"]: cd for cd in cands}
+    res = lambda cd, st_: stage_result(cd, recs.get(cd["pmid"], []), st_)["decision"] if cd else ""
+    by = {}
+    for r in query("F45", f"{cqid}#"):
+        base, reviewer = r["sk"].rsplit("#", 1); _, pm, o = base.split("#", 2)
+        if o == outcome: by.setdefault(pm, {})[reviewer] = r
+    lead = bool(set(user["groups"]) & ROLE_LEAD); me = user["pid"]; first = __import__("draft45").first_author; rows = []
+    for p in sorted(query("PAPER", f"{cqid}#"), key=lambda p_: p_["pmid"]):
+        pm = p["pmid"]; cd = bib.get(pm) or {}; f = by.get(pm, {}); s1, s2 = res(cd, "s1"), res(cd, "s2")
+        subs = [k for k, r in f.items() if k not in ("AI", "確定") and r.get("submitted")]
+        if "除外" in (s1, s2) and "確定" not in f and not subs: continue   # 委員の結果が除外の文献は、評価の対象に入れない(SR-8 の根拠と同じ)
+        a = f.get("AI") or {}; ai = a if a.get("status") == "下書き" and a.get("items") else None
+        ch = p.get("chars") if any((p.get("chars") or {}).values()) else (info_chars(p, {"design": a.get("design") or "", **{k: ("" if v is None else str(v)) for k, v in (a.get("study") or {}).items()}} if a else None)[0] or {})
+        au = p.get("authors") or cd.get("authors", ""); yr = str(p.get("year") or cd.get("year", "") or "")
+        rows.append({"pmid": pm, "code": " ".join(x for x in (first(au), yr) if x), "title": p.get("title") or cd.get("title", ""), "design": ch.get("design", ""),
+                     "stage3": (not p.get("prepared")) or s2 == "採用", "screen": {"ai": (cd.get("ai_s1") or {}).get("decision", ""), "s1": s1, "s2": s2}, "basis": a.get("basis", "") if ai else "",
+                     "ai": {"items": ai["items"], "counts": ai.get("counts") or {}, "effect": ai.get("effect") or {}, "instrument": (ai.get("study") or {}).get("instrument") or ""} if ai else None,
+                     "ai_status": a.get("status", ""), "ai_error": str(a.get("error", ""))[:120], "mine": f.get(me), "final": f.get("確定"),
+                     "submitted": len(subs), "submitted_me": me in subs, "reconcile": len(subs) >= 2 and "確定" not in f})
+    plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8"))
+    return resp(200, {"cq": cqid, "title": c["title"], "guideline": plan["タイトル"], "outcome": outcome, "outcomes": outs, "pico": pico_of(c), "rows": rows, "item_keys": ITEM_KEYS, "item_ja": ITEM_JA,
+                      "can_edit": is_assignee(user, c) or lead, "lead": lead})
+
+
 def f45(method, parts, body, user):
+    # GET  /f45/<cq>?outcome=<outcome>           評価シート(1つのアウトカムの、全ての研究。AI下書き、自分の評価、確定)
     # GET  /f45/<cq>/<pmid>/<outcome>            自分の評価、AI下書き、照合(2名が提出済みのときだけ相手の評価と確定欄)
     # PUT  /f45/<cq>/<pmid>/<outcome>            自分の評価の保存(submitted=true で提出)
     # PUT  /f45/<cq>/<pmid>/<outcome>/final      照合の確定(提出済みの2名、またはSR委員長以上)
     # POST /f45/<cq>/<pmid>/<outcome>/draft      AI下書きの作成(本文抽出済みの論文に限る。非同期)
+    if method == "GET" and len(parts) == 2: return f45_sheet(parts[1], (body.get("_query") or {}).get("outcome", ""), user)
     if len(parts) < 4: return resp(400, {"error": "CQ、PMID、アウトカムが必要です"})
     cqid, pmid, outcome = parts[1], parts[2], parts[3]
     sub = parts[4] if len(parts) > 4 else ""
