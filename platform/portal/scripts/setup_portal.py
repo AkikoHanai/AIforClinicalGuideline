@@ -13,7 +13,7 @@ import json, os, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ETD_REV = __import__("re").search(r'^ETD_REV = "([^"]+)"', open(os.path.join(ROOT, "portal", "api", "draft45.py"), encoding="utf-8").read(), __import__("re").M).group(1)   # 推奨文案の下書きの、今の書き方の版
-EXPECT_DOCS = ["操作マニュアル", "SR委員の手順書", "SR委員長の業務手順", "論文PDFの入手", "総説執筆者の手順書", "用語の定義", "統括委員会の検討事項"]
+EXPECT_DOCS = ["操作マニュアル", "手順書_時期1", "手順書_時期2", "手順書_時期3", "手順書_時期4", "手順書_時期5", "手順書_時期6", "SR委員長の業務手順", "論文PDFの入手", "総説執筆者の手順書", "用語の定義", "統括委員会の検討事項"]
 
 
 def verify(tok):

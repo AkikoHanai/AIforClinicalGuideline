@@ -8,7 +8,7 @@ RULES = json.load(open(os.path.join(GOV, "claim_sources.json"), encoding="utf-8"
 
 def test_every_sentence_has_a_basis_that_matches_its_source():
     rows, errs = CA.audit(); assert not errs, errs[:5]
-    assert len(rows) > 500 and len({name for name, _, _ in rows}) == 26   # 手順書 6件、用語の定義、総論の依頼書 19件
+    assert len(rows) > 500 and len({name for name, _, _ in rows}) == 31   # 手順書 11件(時期ごとの 6件を含む)、用語の定義、総論の依頼書 19件
     for name, u, res in rows: assert res, (name, u)   # 根拠が 0件の文はない
 
 

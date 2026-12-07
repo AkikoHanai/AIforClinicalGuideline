@@ -49,6 +49,9 @@ def pico_of(c):
 
 
 DEFAULT_OUTCOME = "CIPN"  # 統括委員長の決定(2026-11-16): 今回の改訂では、全CQ・FRQのアウトカムを CIPN とする
+# 作業の時期(統括委員長の決定 2026-12-07): 6つ。画面は全て出したまま、ホームに、項目ごとに、いま行う作業(残りがある最初の時期の作業)を 1つだけ示す
+PERIODS = [("1", "一次スクリーニング"), ("2", "二次スクリーニング・ハンドサーチ"), ("3", "論文の登録・研究特性・SR-5"), ("4", "SR-8"), ("5", "EtD"), ("6", "推奨の投票")]
+PERIOD_MARK = dict(zip("123456", "①②③④⑤⑥"))
 CQ_STAGES = ["CQ確定", "検索", "スクリーニング", "論文登録", "SR-5", "SR-8", "EtD"]  # 表示は記録された件数だけ。推測の状態は出さない
 SORON_STATES = ["原稿未提出", "執筆中", "査読中", "修正中", "完了"]  # 記録に基づく状態だけ
 PHASES = ["STEP 1 Scope・体制", "STEP 2 検索・スクリーニング", "STEP 3 システマティックレビュー実施中", "STEP 4 推奨作成", "STEP 5 解説・総論執筆", "STEP 6 外部評価・パブリックコメント", "STEP 7 公開"]
@@ -305,13 +308,20 @@ def dashboard(user):
     """進捗ボード。記録された件数、自分の作業、承認(確定)の記録がない件を返す。SR の流れと総説の流れは、役割で分ける。"""
     g = set(user["groups"]); name = user["name"]; me = user["pid"]; lead = bool(g & ROLE_LEAD)
     sr_view = bool(g & (ROLE_LEAD | {"SR委員", "作成グループ"})); soron_view = bool(g & (ROLE_ADMIN | {"総説執筆者"}))
-    out_cq, todo, approvals, my_work = [], [], [], []
+    out_cq, todo, approvals, my_work, now_ = [], [], [], [], []
+    rounds = vote_rounds() if (sr_view or g & ROLE_GROUP) else []; live = rounds[-1] if rounds and rounds[-1]["status"] == "受付中" else None
+    decided = {it["cq"] for r in rounds for it in r["items"] if (it.get("result") or {}).get("passed") or (it.get("result") or {}).get("final_none")}   # 投票で、推奨の強さが決まった CQ
     for c in (in_plan_order(query("CQ")) if sr_view else []):
         n, units, papers = cq_records(c); st = stage_text(n); mine = is_assignee(user, c)
         wait = n.pop("f45_wait"); n["f45_wait"] = len(wait)
-        out_cq.append({**c, "stages": st, "progress": progress(st), "counts": n, "mine": mine})
+        f = n["flow"]; cid = c["id"]; frq = c.get("kind") == "FRQ"; o1 = o2 = kc = kc2 = ks = ks2 = 0
+        # 時期ごとの、この項目の残り(記録から数える)。いまの時期は、残りがある最初の時期
+        rem = {"1": f["s1_open"] + f["s1_conflict"], "2": f["s2_open"] + f["s2_conflict"], "3": max(0, f["s2_include"] - f["registered"]) + max(0, n["f45_need"] - n["f45_fixed"]),
+               "4": max(0, n["outcomes"] - n["sr8"]), "5": 0 if n["etd_status"] in (ETD_SUBMITTED, "確定") else 1, "6": 0 if n["etd_status"] == "確定" else 1}
+        cur = next((k for k, _ in PERIODS if rem[k]), "")
+        out_cq.append({**c, "stages": st, "progress": progress(st), "counts": n, "mine": mine, "now": cur, "remain": rem.get(cur, 0)})
         if mine:
-            cands, recs = screen_data(c["id"]); o1 = o2 = 0
+            cands, recs = screen_data(c["id"])
             for cd in cands:
                 rs = recs.get(cd["pmid"], []); mine_done = lambda st: any(r["reviewer"] == me and (r.get(st) or {}).get("decision") for r in rs)
                 r1 = stage_result(cd, rs, "s1")
@@ -329,34 +339,57 @@ def dashboard(user):
                 approvals.append({"kind": "SR-5の照合・確定", "target": f"{c['title']} PMID {w['pmid']} / {w['outcome']}", "record": "2名が提出済(" + "・".join(labels(w["submitted"]).values()) + ")。確定の記録なし",
                                   "approver": "評価した2名、またはSR委員長", "can": lead or me in w["submitted"], "page": "f45", "q": {"cq": c["id"], "pmid": w["pmid"], "outcome": w["outcome"]}})
         if mine:
-            k = sum(1 for p in papers if me not in (p.get("chars_ok") or {}) and not p.get("chars_agreed_by"))   # 2名の承認が一致した論文は、残りの担当に求めない(担当が 3名の CQ)
+            k = kc = sum(1 for p in papers if me not in (p.get("chars_ok") or {}) and not p.get("chars_agreed_by"))   # 2名の承認が一致した論文は、残りの担当に求めない(担当が 3名の CQ)
             if k: approvals.append({"kind": "研究特性の承認", "target": c["title"], "count": k, "record": "", "approver": "担当の委員が、それぞれ", "can": True, "page": "papers", "q": {"cq": c["id"]}})
-            k = sum(1 for p in papers if len(p.get("chars_ok") or {}) >= 2 and not p.get("chars_agreed_by"))
+            k = kc2 = sum(1 for p in papers if len(p.get("chars_ok") or {}) >= 2 and not p.get("chars_agreed_by"))
             if k: approvals.append({"kind": "研究特性の不一致", "target": c["title"], "count": k, "record": "", "approver": "担当の委員", "can": True, "page": "papers", "q": {"cq": c["id"]}})
             fo = {r["outcome"] for r in query("F45", f"{c['id']}#") if r["sk"].endswith("#確定")}; oks = query("SR8OK", f"{c['id']}#")
-            k = sum(1 for o in fo if not any(r["outcome"] == o and r["by"] == me for r in oks) and not get("SR8", f"{c['id']}#{o}"))
+            k = ks = sum(1 for o in fo if not any(r["outcome"] == o and r["by"] == me for r in oks) and not get("SR8", f"{c['id']}#{o}"))
             if k: approvals.append({"kind": "SR-8 の承認", "target": c["title"], "count": k, "record": "", "approver": "担当の委員が、それぞれ", "can": True, "page": "sr8", "q": {"cq": c["id"]}})
-            k = sum(1 for o in fo if len([r for r in oks if r["outcome"] == o]) >= 2 and not get("SR8", f"{c['id']}#{o}"))
+            k = ks2 = sum(1 for o in fo if len([r for r in oks if r["outcome"] == o]) >= 2 and not get("SR8", f"{c['id']}#{o}"))
             if k: approvals.append({"kind": "SR-8 の不一致", "target": c["title"], "count": k, "record": "", "approver": "担当の委員", "can": True, "page": "sr8", "q": {"cq": c["id"]}})
         nc = n["flow"]["s1_conflict"] + n["flow"]["s2_conflict"]
         if nc and (lead or mine):
             approvals.append({"kind": "スクリーニングの協議の結論", "target": f"{c['title']}", "record": f"2名の判定が不一致の文献 {nc}件(一次 {n['flow']['s1_conflict']}件、二次 {n['flow']['s2_conflict']}件)。協議の結論の記録なし",
                               "approver": "担当委員2名の協議と、第三者の意見(SR委員長への報告)", "can": True, "page": "screening", "q": {"cq": c["id"], "show": "conflict"}})
+        # いま行う作業: この利用者の作業を、時期ごとに数え、残りがある最初の時期の作業だけを返す
+        mineit = {k: [] for k, _ in PERIODS}
+        def add(k, label, cnt, page, q=None):
+            if cnt and cnt > 0: mineit[k].append({"label": label, "n": int(cnt), "page": page, "q": {"cq": cid, **(q or {})}})
+        if mine: add("1", "未判定", o1, "screening", {"show": "my1"}); add("2", "未判定", o2, "screening", {"show": "my2"})
+        if mine or lead: add("1", "判定が分かれた文献", f["s1_conflict"], "screening", {"show": "conflict"}); add("2", "判定が分かれた文献", f["s2_conflict"], "screening", {"show": "conflict"})
+        if mine:
+            add("3", "PDF の登録を待つ採用文献", f["s2_include"] - f["registered"], "papers"); add("3", "研究特性の承認", kc, "papers"); add("3", "研究特性の不一致", kc2, "papers")
+            add("3", "SR-5 未提出", n["f45_need"] - my_work[-1]["f45_submitted_mine"], "f45")
+        if mine or lead:
+            ws = [w for w in wait if lead or me in w["submitted"]]
+            if ws: add("3", "SR-5 の照合・確定", len(ws), "f45", {"pmid": ws[0]["pmid"], "outcome": ws[0]["outcome"]})
+        if mine: add("4", "SR-8 の承認", ks, "sr8"); add("4", "SR-8 の不一致", ks2, "sr8")
+        if g & (ROLE_GROUP | ROLE_LEAD) and cur == "5": add("5", "EtD の下書きの提出", 1, "etd")
+        if "統括委員会" in g and cur == "6" and (frq or cid in decided): add("6", "EtD・推奨の確定", 1, "etd")
+        up = next((k for k, _ in PERIODS if mineit[k]), "")
+        if up: now_.append({"cq": cid, "title": c["title"], "period": up, "items": mineit[up]})
         if n["etd_status"] == "協議中":
             approvals.append({"kind": "EtD・推奨の確定", "target": f"{c['title']}", "record": "状態 協議中。" + (f"投票 合意率 {n['etd_agreement']}%" if n["etd_agreement"] is not None else "投票の記録なし"),
                               "approver": "統括委員会", "can": "統括委員会" in g, "page": "etd", "q": {"cq": c["id"]}})
     my_votes = []
     if g & (ROLE_GROUP | ROLE_ADMIN):
-        r = (vote_rounds() or [None])[-1]
-        if r and r["status"] == "受付中" and me in r["voters"] and not get("VOTED", f"ALL#{r['round']}#{me}"):
+        r = live
+        if r and me in r["voters"] and not get("VOTED", f"ALL#{r['round']}#{me}"):
             my_votes.append({"round": int(r["round"]), "deadline": r.get("deadline", ""), "items": sum(1 for it in r["items"] if me in it["eligible"])})
+            now_.insert(0, {"cq": "", "title": "全ての CQ", "period": "6", "items": [{"label": f"第{int(r['round'])}回の投票" + (f"(締切 {r['deadline']})" if r.get("deadline") else ""), "n": my_votes[0]["items"], "unit": "項目", "page": "vote", "q": {}}]})
+    if g & ROLE_ADMIN and sr_view:   # 投票の運営(統括委員会): 受付中は終了と集計、全ての CQ の EtD の下書きが提出済みなら開始
+        tgt = [x for x in out_cq if x.get("kind") != "FRQ"]
+        if live: now_.insert(0, {"cq": "", "title": "全ての CQ", "period": "6", "items": [{"label": f"第{int(live['round'])}回の投票の終了と集計(投票済み {len(query('VOTED', 'ALL#' + str(live['round']) + '#'))} / {len(live['voters'])} 名)", "page": "vote", "q": {}}]})
+        elif tgt and all(x["counts"]["etd_status"] == ETD_SUBMITTED for x in tgt if x["id"] not in decided) and any(x["id"] not in decided for x in tgt) and vote_next(rounds, tgt)[0]:
+            now_.insert(0, {"cq": "", "title": "全ての CQ", "period": "6", "items": [{"label": "投票の開始(対象の CQ の EtD の下書きが、全て提出済み)", "page": "vote", "q": {}}]})
     soron = sorted(query("SORON"), key=lambda s: s["key"]) if soron_view else []
     my_soron = [s for s in soron if is_author(user, s)]
     for s in soron:
         if s.get("status") == "査読中" and (g & ROLE_ADMIN or is_author(user, s)):
             approvals.append({"kind": "総論の査読・完了", "target": f"総論{s['label']} {s['title']}", "record": "状態 査読中。" + (f"原稿 {s['file']}" if s.get("file") else "原稿の記録なし"),
                               "approver": "統括委員会", "can": bool(g & ROLE_ADMIN), "page": "soron", "q": {}})
-    return {"user": user, "my_work": my_work, "cq": out_cq, "my_cq": [{"id": c["id"], "title": c["title"], "progress": c["progress"]} for c in out_cq if c["mine"]],
+    return {"user": user, "now": now_, "periods": [{"no": k, "mark": PERIOD_MARK[k], "name": v} for k, v in PERIODS], "my_work": my_work, "cq": out_cq, "my_cq": [{"id": c["id"], "title": c["title"], "progress": c["progress"]} for c in out_cq if c["mine"]],
             "my_votes": my_votes, "my_f45_todo": todo[:50], "my_f45_todo_count": len(todo), "approvals": approvals[:200], "approvals_count": len(approvals),
             "my_soron": [{"key": s["key"], "label": s["label"], "title": s["title"], "status": s["status"]} for s in my_soron],
             "soron_summary": {st: sum(1 for s in soron if s.get("status") == st) for st in SORON_STATES}}
@@ -423,7 +456,7 @@ def route(method, parts, body, user):
         return resp(200, user)
     if head == "meta":
         return resp(200, {"stages": CQ_STAGES, "soron_states": SORON_STATES, "phases": PHASES, "groups": GROUPS, "item_keys": ITEM_KEYS, "item_ja": ITEM_JA,
-                          "chemo_classes": CHEMO_CLASSES, "sr8_keys": SR8_KEYS, "sr8_ja": SR8_JA, "etd_considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT})
+                          "chemo_classes": CHEMO_CLASSES, "sr8_keys": SR8_KEYS, "sr8_ja": SR8_JA, "etd_considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT, "periods": [{"no": k, "mark": PERIOD_MARK[k], "name": v} for k, v in PERIODS]})
     if head == "dashboard":
         return resp(200, dashboard(user))
     if head == "admin" and parts[1:2] == ["seed"] and method == "POST":
@@ -1918,10 +1951,13 @@ def update(method, parts, body, user):
 
 # ---------- 手順書(委員がポータルから受け取る。個別に送らない) ----------
 # (ファイル名に含む語, 対象, 閲覧できる役割。None は全員)
-DOCS = [("操作マニュアル", "全委員", None), ("SR委員の手順書", "SR委員", {"統括委員会", "事務局", "SR委員長", "SR委員", "作成グループ"}), ("SR委員長の業務手順", "SR委員長", ROLE_LEAD),
-        ("論文PDFの入手", "SR委員", {"統括委員会", "事務局", "SR委員長", "SR委員"}), 
+# 手順書は、作業の時期ごとの文書(統括委員長の決定 2026-12-07)。一覧は、時期の順に並べる
+SR_READ = {"統括委員会", "事務局", "SR委員長", "SR委員", "作成グループ"}; ETD_READ = {"統括委員会", "事務局", "SR委員長", "作成グループ"}
+DOCS = [("操作マニュアル", "全委員", None), ("手順書_時期1", "SR委員", SR_READ), ("手順書_時期2", "SR委員", SR_READ), ("SR委員長の業務手順", "SR委員長", ROLE_LEAD),
+        ("論文PDFの入手", "SR委員", {"統括委員会", "事務局", "SR委員長", "SR委員"}), ("手順書_時期3", "SR委員", SR_READ), ("手順書_時期4", "SR委員", SR_READ),
+        ("手順書_時期5", "作成グループ", ETD_READ), ("手順書_時期6", "作成グループ", {"統括委員会", "事務局", "作成グループ"}),
         ("総説執筆者の手順書", "総論の執筆者", {"統括委員会", "事務局", "総説執筆者"}), ("用語の定義", "全委員", None), ("統括委員会の検討事項", "統括委員会", ROLE_ADMIN)]
-DOC_OLD_NAMES = {"統括委員会の検討事項": ["2_統括委員会へのお願い_スケジュールとアプリの精査.docx"]}   # 名前を変えた文書の、以前のファイル名(共有ドライブのファイルを、新しい名前に変えるため)
+DOC_OLD_NAMES = {"統括委員会の検討事項": ["2_統括委員会へのお願い_スケジュールとアプリの精査.docx"], "手順書_時期1": ["4_SR委員の手順書.docx"]}   # 名前を変えた文書の、以前のファイル名(共有ドライブのファイルを、新しい名前に変えるため)
 
 
 def doc_list(g, kind, show_missing):

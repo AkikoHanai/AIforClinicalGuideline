@@ -139,3 +139,9 @@ table.vote td.num, table.vote th { white-space:nowrap; }
 table.coi td:nth-child(1), table.coi td:nth-child(2), table.coi td:nth-child(3) { white-space:nowrap; }
 table.coi td:nth-child(4) { min-width:9em; }
 table.coi input.cWhy { width:100%; min-width:8em; box-sizing:border-box; }
+/* ホームの一覧: いまの時期の欄を、太字と枠で示す */
+td.now { font-weight:700; box-shadow:inset 0 0 0 2px var(--accent); }
+/* 手順(開閉): いま行う手順を開く */
+details.step { border:1px solid var(--line); border-radius:6px; padding:6px 10px; margin:8px 0; }
+details.step > summary { font-weight:700; color:var(--ink); }
+details.step[open] { border-color:var(--accent); }
