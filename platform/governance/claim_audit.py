@@ -7,6 +7,8 @@
  3. 文中の「 」の語(画面のボタン名・欄名)は、画面のプログラムに、その文字のまま存在する(存在しなければ NG)。
  4. 担当表の氏名と項目名は、企画書の機械可読版(approved_plan.json)に存在する(存在しなければ NG)。
  5. AI の一次スクリーニングの規則の表の語は、規則のファイル(title_filter.json)にあり、A〜C 群は統括委員長の指示の文に、D 群は検索式(現在の式と、以前の式)にある。
+ 6. 文は、肯定文で書く(否定の表現「〜ません」「〜ない」「〜ず」を使わない。統括委員長の指示 2026-12-07)。出典の文をそのまま載せる文(前回Scope、統括委員長の指示・決定の文)だけ、
+    claim_sources.json の「否定文」に、その理由を書いて載せる。「 」の中の語(画面のボタン名・欄名)と、定義した用語(推奨の強さの「行わないことを…」)は、検査の対象に入れない。
 このリポジトリの中で照合できない根拠(Minds のマニュアル、ログイン画面の表記など)は、「照合できない」として一覧に出す。"""
 import glob, html, json, os, re, sys, unicodedata, zipfile
 import xml.etree.ElementTree as ET
@@ -31,6 +33,17 @@ def docx_units(path, stop=None):
 
 
 def norm(s): return re.sub(r"\s+", "", unicodedata.normalize("NFKC", s))
+
+
+NEG = re.compile(r"ません|(?<![少危])ない|(?<![少])なく|(?<![必まいは])ず(?![つれ])")   # 否定の表現。「少ない」「必ず」「まず」「いずれ」「はず」「ずつ」は、否定ではない
+NEG_TERMS = ("行わないことを弱く推奨", "行わないことを強く推奨")   # 定義した用語(推奨の強さ)
+
+
+def negative(u):
+    """文の中の、否定の表現の一覧。「 」の中の語(画面のボタン名・欄名)と、定義した用語は、除いて調べる。"""
+    t = re.sub(r"「[^「」]*」", "", u)
+    for w in NEG_TERMS: t = t.replace(w, "")
+    return NEG.findall(t)
 
 
 def documents():
@@ -130,6 +143,8 @@ def audit(docs=None, rules=None):
                 if not (norm(lab) in norm(C["画面"]) or norm(lab) in norm(C["handler"]) or any(norm(lab) in norm(o) for o in others)):
                     errs.append(f"「{lab}」が、画面にも文書にもない({name}): {u[:40]}"); res.append(("NG", "「 」の語", lab))
             if all(st == "対象外" for st, _, _ in res) and re.search(r"[。]", u) and not r.get("記入欄"): errs.append(f"文(句点がある)に、根拠が「見出し」だけ({name}): {u[:40]}")
+            if negative(u) and not r.get("否定文"): errs.append(f"否定の表現「{'」「'.join(sorted(set(negative(u))))}」がある({name}): {u[:50]}"); res.append(("NG", "否定の表現", "、".join(sorted(set(negative(u))))))
+            if r.get("否定文") and not r.get("型") and not negative(u): errs.append(f"claim_sources.json の「否定文」の理由が、否定の表現のない文に付いている({name}): {u[:40]}")
             rows.append((name, u, res))
     for r in rules:
         if r["文"] not in used and not r.get("型"): errs.append("claim_sources.json に、文書にない文があります: " + r["文"][:50])

@@ -1212,18 +1212,28 @@ def test_member_manuals_state_only_decided_facts():
     members = {n: t for n, t in docs.items() if not n.startswith("2_")}; assert len(members) == 5
     for n, t in members.items():   # 仕組みの説明、根拠の注記、統括委員長の操作を書かない
         for ng in ("統括委員長の決定", "根拠:", "企画書", "前回Scope", "ポータルが行うこと", "python3", "fetch.sh", "Cognito", "DynamoDB", "である。"): assert ng not in t, (n, ng)
-        assert "統括委員長(華井)に連絡してください" in t and "委員以外の方に見せないでください" in t and ("統括委員長からのメールにあるアドレス" in t or n.startswith("6_")), n   # 論文PDFの手順は、SR委員の手順書の一部の詳細
+        assert "統括委員長(華井)に連絡してください" in t and "委員の間だけで扱ってください" in t and ("統括委員長からのメールにあるアドレス" in t or n.startswith("6_")), n   # 論文PDFの手順は、SR委員の手順書の一部の詳細
     sr = docs["4_SR委員の手順書.docx"]; plan_ = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
     for h in ("手順1 一次スクリーニング(タイトルと抄録)", "手順2 判定が分かれた文献", "手順3 二次スクリーニング(全文)", "手順4 ハンドサーチで見つけた文献の追加", "手順5 採用した論文の登録", "手順6 研究特性の確認",
               "手順7 個別研究の評価(SR-5)", "手順8 エビデンス総体の評価(SR-8)", "4.1 文献を選ぶ基準", "4.2 個別研究の評価の基準", "4.3 エビデンス総体の評価の基準"): assert h in sr, h
-    assert "ほかの担当の先生の判定を見ずに" in sr and "担当の先生 2名の内容が同じになると、確定します" in sr and "-2 は使いません" in sr and len(sr.split("\n4.4 AI の一次スクリーニングの規則\n")[0]) < 4650, len(sr)   # 長さの上限は、規則の表(4.4。語の一覧)を除いて数える(2026-12-06: 登録の取り消しと、研究特性の編集の手順を加えたため、上限を 4500 から 4650 にした)
+    assert "担当の先生が、それぞれ独立に行います" in sr and "担当の先生 2名の判定が同じとき、その判定が結果になります" in sr and "担当の先生 2名の承認の内容が同じとき、確定します" in sr and "0 と -1 の 2 段階で評価します" in sr
+    assert len(sr.split("\n4.4 AI の一次スクリーニングの規則\n")[0]) < 5100, len(sr)   # 長さの上限は、規則の表(4.4。語の一覧)を除いて数える(2026-12-07: 誰が行い、結果がどう決まるかの表と、各手順の結果を加えたため、上限を 4650 から 5100 にした)
     # 統括委員長の指示(2026-11-29): 文献の検索と登録は、統括委員長の作業ではない。SR委員の仕事は、一次・二次スクリーニングの確認と、ハンドサーチの追加。Minds にない運用は、論文 PDF の取り寄せの依頼だけ
     assert "一次スクリーニングと二次スクリーニングの確認、ハンドサーチで見つけた文献の追加" in sr and "AI が、一次スクリーニングの下書き(採用候補、判定なし、除外)を付けて" in sr and "採用語の欠如または除外語の出現のみを根拠とした除外は行わない" in sr and "allodynia" in sr and "Charcot-Marie-Tooth" in sr and "その確認と修正をお願いします" in sr and "AI の結果は下書きです" in sr and "(A または (B かつ C)) かつ D" in sr and "統括委員長(華井)に取り寄せを依頼してください" in sr
     for n, t in members.items():
         for ng in ("統括委員長が行い", "検索を実行", "推奨文案と解説の下書き", "タイトルの選別", "タイトルフィルタ", "COI 申告書", "メールでお知らせ", "状況を聞き", "アウトカムを理由に"): assert ng not in t, (n, ng)   # 根拠のない記載を書かない
     assert "SR-5" not in docs["3_SR委員長の業務手順.docx"] and "第三者としてのご意見" in docs["3_SR委員長の業務手順.docx"]
     for it in plan_["SR項目"] + plan_["FRQ項目"]: assert it["名称"] in sr and "・".join(it["担当"] + (["公募"] if it.get("公募") else [])) in sr, it["名称"]     # 誰が担当かを、氏名で示す
-    assert all(len(t) < 1700 for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}                            # 長くしない
+    assert all(len(t) < (1900 if n.startswith("1_") else 1700) for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}   # 長くしない(操作マニュアルは、投票の流れ・成立の条件を加えたため、1900 まで。2026-12-07)
+    # 投票の節は、誰が開始し、誰が投票し、誰が終了し、何が決まるかを書く(統括委員長の指摘 2026-12-07)。「会議は開きません」は誤り
+    op = docs["1_操作マニュアル.docx"]
+    for must in ("統括委員会が、全ての CQ の EtD の下書きの提出と、委員の COI を確認して、投票を開始します", "投票者は、統括委員会が COI を確認した、統括委員会と作成グループの委員です", "統括委員会が、投票を終了します", "ポータルが、CQ ごとに票を集計し、推奨の強さの成立を判定します",
+                 "最多の選択肢が、棄権を除いた票の 80% 以上", "不成立の CQ は、統括委員会が、次の回の投票を開始します", "投票の後に問題があるときは、会議を開きます", "FRQ の 5 項目は、投票の対象外です"): assert must in op, must
+    assert "会議は開きません" not in op
+    # 委員に渡す文書は、肯定文で書く(統括委員長の指示 2026-12-07)。否定の表現は、出典の文(前回Scope、統括委員長の指示・決定)をそのまま載せた文だけ
+    sys.path.insert(0, os.path.join(HERE, "..", "..", "governance")); import claim_audit as CA
+    neg = [u for _, us in CA.documents() for u in us if CA.negative(u)]
+    assert len(neg) <= 8 and all(any(k in u for k in ("保険適応の有無は問わない", "推奨の根拠にしない", "介入試験がない場合に採用", "採用基準 |", "除外基準 3 |", "選別規則 |")) for u in neg), neg
     # 手順書の「」の中のボタン名・欄名は、画面に実在する(画面の外の語は、下の一覧だけ)
     web = "".join(open(os.path.join(HERE, "..", f), encoding="utf-8").read() for f in ("web/app.js", "web/index.html", "api/handler.py"))
     outside = {"Forgot your password?", "総説(総論)執筆者の手順書", "2. 2023年版の全文", "CIPNガイドライン作成", "ポータル出力/ガイドライン_Update版", "変更履歴の記録", "Full text links"}
@@ -1449,7 +1459,7 @@ def test_account_is_registered_when_a_name_is_selected_at_first_login(env, monke
         N = dict(email="new@example.org", groups=()); S2 = dict(email="second@example.org", groups=()); UN = uid_of("new@example.org"); US = uid_of("second@example.org"); W = mid("渡辺大地")
         # 登録のないアカウント: ポータルの内容は、何も見えない。選べる委員の一覧(番号と氏名だけ)を返す。統括委員会の役割がある委員は、一覧にない
         assert call("GET", "/me", who=N)[0] == 200
-        for path in ("/cq", "/dashboard", "/papers/P1", "/screening/P1", "/soron", "/audit", "/users", "/docs", "/gl2023", "/etd/P1", "/vote/P1"):
+        for path in ("/cq", "/dashboard", "/papers/P1", "/screening/P1", "/soron", "/audit", "/users", "/docs", "/gl2023", "/etd/P1", "/vote"):
             assert call("GET", path, who=N)[0] == 403, path
         c, r = call("POST", "/access/register", {}, N); names = [x["name"] for x in r["members"]]
         assert c == 200 and (r["registered"], r["email"]) == (False, "new@example.org") and all(set(x) == {"id", "name"} for x in r["members"]) and len(names) == len(H.roster()) - 2
@@ -1504,48 +1514,84 @@ def test_account_is_registered_when_a_name_is_selected_at_first_login(env, monke
 
 
 def test_electronic_vote(env):
-    """電子投票: 投票者は統括委員会・作成グループからSR担当と投票除外を除いた人。1人1票・変更不可・無記名。終了まで集計は見えない。75%参加・80%一致で成立。最大3回"""
+    """電子投票(統括委員長の指示 2026-12-07): 全ての CQ(推奨を作る 10項目。FRQ は対象に入れない)を 1回で投票する。開始は、統括委員会が、全ての CQ の EtD の下書きの提出と、委員の COI を確認した後。
+    投票者は、COI を確認した統括委員会・作成グループの委員(項目ごとに、SR担当と COI を除く)。1人 1回・投票の後は確定・無記名。終了まで集計は見えない。
+    成立(項目ごと): 投票した委員が投票者の 75%以上、最多の選択肢が、棄権を除いた票の 80%以上。最大 3回"""
     G = lambda i: dict(email=f"g{i}@example.org", groups=("作成グループ",))
     for i, nm in enumerate(["荒尾晴惠", "神林祐子", "内藤陽一", "中島寿久", "縄田修一"], 1): assert reg(G(i), nm, cqs=["P1"] if i == 5 else [])[0] == 200   # g5 は、P1 の記録を変更できる(SR担当)
     reg(dict(email="jimu@example.org", groups=("事務局",)), "事務")
-    assert call("POST", "/vote/P1/open", {}, G(1))[0] == 403 and call("GET", "/vote/P1", who=R1)[0] == 403                                           # 投票は、統括委員会・作成グループ
-    assert call("POST", "/vote/P1/open", {})[0] == 409                                                                                             # 推奨文案が未記入
-    call("PUT", "/etd/P1", {"rec_draft": "タキサン系薬剤によるCIPNの予防に冷却療法を提案する", "status": "協議中"}, G(1))
-    assert call("PUT", "/vote/P1/exclusions", {"items": [{"email": "g4@example.org"}]})[0] == 400
-    assert call("PUT", "/vote/P1/exclusions", {"items": [{"email": "g4@example.org", "reason": "直接評価した論文の筆頭著者"}]})[0] == 200
-    c, o = call("POST", "/vote/P1/open", {"deadline": "2027-05-31"}); assert c == 200 and o["round"] == 1 and o["eligible"] == 4                      # 統括委員長 + g1,g2,g3(g4は COI、g5 は P1 のSR担当)
-    assert call("POST", "/vote/P1/open", {})[0] == 409                                                                                             # 受付中は、重ねて開始できない
-    v = call("GET", "/vote/P1", who=G(1))[1]; assert v["me"] == {"eligible": True, "round_open": 1, "voted": False} and v["rounds"][0]["result"] is None and "admin" not in v
-    assert call("GET", "/vote/P1", who=G(4))[1]["me"]["eligible"] is False and call("POST", "/vote/P1/cast", {"round": 1, "choice": "2"}, G(4))[0] == 403 and call("POST", "/vote/P1/cast", {"round": 1, "choice": "2"}, G(5))[0] == 403
-    assert call("POST", "/vote/P1/cast", {"round": 1, "choice": "9"}, G(1))[0] == 400 and call("POST", "/vote/P1/cast", {"round": 2, "choice": "2"}, G(1))[0] == 409
-    assert any(a["cq"] == "P1" for a in call("GET", "/dashboard", who=G(1))[1]["my_votes"])
-    assert call("POST", "/vote/P1/cast", {"round": 1, "choice": "2"}, G(1))[0] == 200 and call("POST", "/vote/P1/cast", {"round": 1, "choice": "1"}, G(1))[0] == 409   # 変更できない
+    ids = [c["id"] for c in H.in_plan_order(H.query("CQ")) if c.get("kind") != "FRQ"]; M = {i: mid(nm) for i, nm in enumerate(["荒尾晴惠", "神林祐子", "内藤陽一", "中島寿久", "縄田修一"], 1)}; MC = mid("華井明子"); assert len(ids) == 10 and ids[:2] == ["P1", "P2"] and len(H.query("CQ")) == 15
+    assert call("POST", "/vote/open", {"etd_checked": True}, G(1))[0] == 403 and call("GET", "/vote", who=R1)[0] == 403 and call("PUT", "/vote/coi", {"items": []}, G(1))[0] == 403   # 運営は統括委員会。画面は、統括委員会・作成グループ
+    # 開始の条件 1: 全ての項目の EtD の下書きの提出(推奨文案の記入、状態「協議中」)
+    c, r = call("POST", "/vote/open", {"etd_checked": True}); assert c == 409 and "EtD の下書きの提出を待つ項目が 10件" in r["error"]
+    for k in ids[1:]: call("PUT", f"/etd/{k}", {"rec_draft": f"{k} の推奨文案", "status": "協議中"}, G(1))
+    call("PUT", "/etd/P1", {"rec_draft": "タキサン系薬剤によるCIPNの予防に冷却療法を提案する"}, G(1))                                              # 記入だけ(状態は、下書き)
+    c, r = call("POST", "/vote/open", {"etd_checked": True}); assert c == 409 and "EtD の下書きの提出を待つ項目が 1件" in r["error"] and "牛車腎気丸" in r["error"]
+    call("PUT", "/etd/P1", {"status": "協議中"}, G(1))
+    # 開始の条件 2: COI を確認した委員が、投票者になる
+    c, r = call("POST", "/vote/open", {"etd_checked": True}); assert c == 409 and "投票者が 2名以下の項目が 10件" in r["error"]
+    adm = call("GET", "/vote")[1]["admin"]; assert adm["next_round"] == 1 and len(adm["etd"]) == 10 and all(x["rec"] is True and x["status"] == "協議中" and x["next"] and x["voters"] == 0 for x in adm["etd"]) and len(adm["blockers"]) == 1
+    row = {x["id"]: x for x in adm["members"]}; assert row[M[5]]["sr"] == ["牛車腎気丸"] and row[M[1]]["accounts"] == 1 and not row[M[1]]["confirmed"] and all(set(x["roles"]) <= {"統括委員会", "作成グループ"} and x["roles"] for x in adm["members"])
+    assert call("PUT", "/vote/coi", {"items": [{"id": mid("元雄良治"), "confirmed": True}]})[0] == 400 if not (set(H.member(mid("元雄良治")).get("roles") or []) & H.ROLE_GROUP) else True   # 投票権のある役割の委員だけ
+    assert call("PUT", "/vote/coi", {"items": [{"id": "X999", "confirmed": True}]})[0] == 400
+    assert call("PUT", "/vote/coi", {"items": [{"id": M[4], "confirmed": True, "exclude": ["P1"]}]})[0] == 400                                     # 除く項目には、理由が必要
+    assert call("PUT", "/vote/coi", {"items": [{"id": M[4], "confirmed": True, "exclude": ["NONE"], "reason": "x"}]})[0] == 400
+    coi = [{"id": MC, "confirmed": True}] + [{"id": M[i], "confirmed": True} for i in (1, 2, 3, 5)] + [{"id": M[4], "confirmed": True, "exclude": ["P1"], "reason": "直接評価した論文の筆頭著者"}]
+    r = call("PUT", "/vote/coi", {"items": coi})[1]; assert r == {"changed": 6, "confirmed": 6} and call("PUT", "/vote/coi", {"items": coi})[1]["changed"] == 0
+    other = next(m for m in H.vote_members() if not H.accounts(m)); G6 = dict(email="g6@example.org", groups=("作成グループ",)); assert reg(G6, other["name"], roles=["作成グループ"])[0] == 200   # アカウントはあるが、COI の確認の印がない委員
+    adm = call("GET", "/vote")[1]["admin"]; v = {x["cq"]: x["voters"] for x in adm["etd"]}; assert v["P1"] == 4 and v["P2"] == 6 and adm["blockers"] == []    # P1: 統括委員長 + g1,g2,g3(g4 は COI、g5 は SR担当)
+    assert call("POST", "/vote/open", {"deadline": "2027-05-31"})[0] == 400                                                                           # EtD の下書きを確認した印が必要
+    assert call("POST", "/vote/open", {"deadline": "5月末", "etd_checked": True})[0] == 400
+    c, o = call("POST", "/vote/open", {"deadline": "2027-05-31", "etd_checked": True}); assert c == 200 and o == {"round": 1, "items": 10, "voters": 6}
+    assert call("POST", "/vote/open", {"etd_checked": True})[0] == 409 and call("PUT", "/vote/coi", {"items": coi})[0] == 409                           # 受付中は、重ねて開始できない。COI の確認も変更できない
+    v = call("GET", "/vote", who=G(1))[1]; assert v["me"]["voter"] and v["me"]["round_open"] == 1 and not v["me"]["voted"] and all(x["can"] for x in v["me"]["items"]) and len(v["me"]["items"]) == 10 and v["targets"] == 10 and "admin" not in v
+    assert all(it["result"] is None for it in v["rounds"][0]["items"]) and v["rounds"][0]["items"][0]["rec"] == "タキサン系薬剤によるCIPNの予防に冷却療法を提案する" and v["rounds"][0]["voters"] == 6
+    why = lambda who: {x["cq"]: (x["can"], x["why"]) for x in call("GET", "/vote", who=who)[1]["me"]["items"]}
+    assert why(G(4))["P1"] == (False, "COI") and why(G(4))["P2"] == (True, "") and why(G(5))["P1"] == (False, "SR担当")
+    assert call("GET", "/vote", who=G6)[1]["me"] == {"voter": False, "round_open": 1, "voted": False, "items": []} and call("POST", "/vote/cast", {"round": 1, "choices": {k: "2" for k in ids}}, G6)[0] == 403
+    # 投票: 投票できる全ての項目を、1回で
+    all2 = {k: "2" for k in ids}; rest = {k: "2" for k in ids[1:]}
+    assert call("POST", "/vote/cast", {"round": 1, "choices": rest}, G(1))[0] == 400 and call("POST", "/vote/cast", {"round": 1, "choices": {**all2, "P1": "9"}}, G(1))[0] == 400 and call("POST", "/vote/cast", {"round": 2, "choices": all2}, G(1))[0] == 409
+    assert call("POST", "/vote/cast", {"round": 1, "choices": {**all2, "F1": "2"}}, G(1))[0] == 400 and call("PUT", "/vote/coi", {"items": [{"id": M[4], "confirmed": True, "exclude": ["F1"], "reason": "x"}]})[0] == 409   # FRQ は、投票の対象に入らない
+    assert call("POST", "/vote/cast", {"round": 1, "choices": all2}, G(4))[0] == 400 and call("POST", "/vote/cast", {"round": 1, "choice": "2"}, G(1))[0] == 400   # 対象外の項目を含む票、項目ごとの票は、受け付けない
+    assert not H.query("BALLOT") and not H.query("VOTED")
+    assert call("GET", "/dashboard", who=G(1))[1]["my_votes"] == [{"round": 1, "deadline": "2027-05-31", "items": 10}] and call("GET", "/dashboard", who=G(4))[1]["my_votes"][0]["items"] == 9 and not call("GET", "/dashboard", who=G6)[1]["my_votes"]
+    assert call("POST", "/vote/cast", {"round": 1, "choices": all2}, G(1))[1] == {"ok": True, "items": 10} and call("POST", "/vote/cast", {"round": 1, "choices": {k: "1" for k in ids}}, G(1))[0] == 409   # 投票の後は、確定
     assert not call("GET", "/dashboard", who=G(1))[1]["my_votes"]
     G1b = dict(email="g1-second@example.org", groups=("作成グループ",)); assert reg(G1b, "荒尾晴惠", roles=["作成グループ"])[0] == 200          # 同じ委員の 2つ目のアカウント
-    assert call("GET", "/vote/P1", who=G1b)[1]["me"] == {"eligible": True, "round_open": 1, "voted": True} and call("POST", "/vote/P1/cast", {"round": 1, "choice": "1"}, G1b)[0] == 409   # 1人 1票(アカウントごとではない)
-    call("POST", "/vote/P1/cast", {"round": 1, "choice": "2"}, G(2)); call("POST", "/vote/P1/cast", {"round": 1, "choice": "棄権"}, G(3))
-    adm = call("GET", "/vote/P1")[1]["admin"]; assert adm["not_voted"] == ["華井明子"] and adm["sr_excluded"] == ["縄田修一"] and call("GET", "/vote/P1")[1]["rounds"][0]["voted"] == 3
-    # 無記名: 票(BALLOT)に、メールアドレス・時刻がない。API は、個別の票を返さない
-    ballots = H.query("BALLOT", "P1#1#"); assert sorted(b["choice"] for b in ballots) == ["2", "2", "棄権"] and all(set(b) == {"pk", "sk", "choice"} for b in ballots)
-    assert '"choice"' not in json.dumps(call("GET", "/vote/P1")[1], ensure_ascii=False) and "g1@example.org" not in json.dumps(call("GET", "/vote/P1", who=G(2))[1], ensure_ascii=False)
-    assert call("POST", "/vote/P1/close", {}, G(1))[0] == 403
-    res = call("POST", "/vote/P1/close", {})[1]; assert res["counts"] == [0, 2, 0, 0, 0] and res["abstain"] == 1 and res["participants"] == 3 and res["eligible"] == 4 and res["participation_pct"] == 75.0 and res["agreement_pct"] == 66.7 and res["passed"] is False
-    assert call("POST", "/vote/P1/cast", {"round": 1, "choice": "2"}, dict(email="g1@example.org", groups=("作成グループ",)))[0] == 409
-    e = call("GET", "/etd/P1")[1]["etd"]; assert e["vote"]["counts"] == [0, 2, 0, 0, 0] and e["vote"]["denominator"] == 3 and e["vote"]["eligible"] == 4 and "電子投票" in e["vote"]["note"] and e.get("strength", "") != "2 弱く推奨"
-    # 第2回: 参加 100%、全員が 2 → 成立。推奨の強さが投票で決まる
-    assert call("POST", "/vote/P1/open", {})[1]["round"] == 2
-    for who in (G(1), G(2), G(3), CHAIR): assert call("POST", "/vote/P1/cast", {"round": 2, "choice": "2"}, who)[0] == 200
-    res = call("POST", "/vote/P1/close", {})[1]; assert res["passed"] is True and res["strength"] == 2 and res["agreement_pct"] == 100.0
-    e = call("GET", "/etd/P1")[1]["etd"]; assert e["strength"] == "2 弱く推奨" and e["vote"]["round"] == 2
+    assert call("GET", "/vote", who=G1b)[1]["me"]["voted"] is True and call("POST", "/vote/cast", {"round": 1, "choices": all2}, G1b)[0] == 409       # 1人 1回(アカウントごとではない)
+    assert call("POST", "/vote/cast", {"round": 1, "choices": all2}, G(2))[0] == 200 and call("POST", "/vote/cast", {"round": 1, "choices": {k: "棄権" for k in ids}}, G(3))[0] == 200
+    assert call("POST", "/vote/cast", {"round": 1, "choices": {**rest, "P2": "1"}}, G(4))[0] == 200 and call("POST", "/vote/cast", {"round": 1, "choices": rest}, G(5))[0] == 200
+    g = call("GET", "/vote")[1]; assert g["admin"]["not_voted"] == ["華井明子"] and g["rounds"][0]["voted"] == 5 and all(it["result"] is None for it in g["rounds"][0]["items"])
+    # 無記名: 票(BALLOT)に、委員の番号・メールアドレス・時刻がない。API は、個別の票を返さない
+    ballots = H.query("BALLOT", "P1#1#"); assert sorted(b["choice"] for b in ballots) == ["2", "2", "棄権"] and all(set(b) == {"pk", "sk", "choice"} for b in H.query("BALLOT")) and len(H.query("BALLOT")) == 10 * 5 - 2
+    assert sorted(x["sk"] for x in H.query("VOTED")) == sorted(f"ALL#1#{M[i]}" for i in M)
+    assert '"choice"' not in json.dumps(call("GET", "/vote")[1], ensure_ascii=False) and "g1@example.org" not in json.dumps(call("GET", "/vote", who=G(2))[1], ensure_ascii=False)
+    # 終了と集計(統括委員会)。棄権は、一致の割合の分母から除く
+    assert call("POST", "/vote/close", {}, G(1))[0] == 403
+    res = call("POST", "/vote/close", {})[1]; assert (res["round"], res["passed"], res["next"], res["final_none"]) == (1, 9, 1, 0)
+    p1, p2 = res["items"][0], res["items"][1]; assert p1["cq"] == "P1" and p1["counts"] == [0, 2, 0, 0, 0] and p1["abstain"] == 1 and p1["participants"] == 3 and p1["valid"] == 2 and p1["eligible"] == 4 and p1["participation_pct"] == 75.0 and p1["agreement_pct"] == 100.0 and p1["passed"] is True and p1["strength"] == 2
+    assert p2["counts"] == [1, 3, 0, 0, 0] and p2["abstain"] == 1 and p2["participants"] == 5 and p2["eligible"] == 6 and p2["agreement_pct"] == 75.0 and p2["passed"] is False and p2["final_none"] is False
+    assert call("POST", "/vote/cast", {"round": 1, "choices": all2})[0] == 409 and call("POST", "/vote/close", {})[0] == 409                              # 終了の後は、投票を受け付けない
+    e = call("GET", "/etd/P1")[1]["etd"]; assert e["strength"] == "2 弱く推奨" and e["vote"]["counts"] == [0, 2, 0, 0, 0] and e["vote"]["denominator"] == 2 and e["vote"]["participants"] == 3 and e["vote"]["eligible"] == 4 and e["vote"]["abstain"] == 1
+    assert e["vote"]["agreement"] == 100 and "棄権を除いた" in e["vote"]["note"] and e["vote"]["coi_excluded"] == 1 and e["vote"]["sr_excluded"] == 1 and call("GET", "/etd/P2")[1]["etd"].get("strength", "") == ""
     assert call("PUT", "/etd/P1", {"strength": "5 行わないことを強く推奨"}, G(1))[1]["strength"] == "2 弱く推奨"                                      # 投票の後は、手で変えられない
-    assert call("POST", "/vote/P1/open", {})[0] == 409                                                                                             # 成立済み
-    # 3回で成立しない → 推奨なし
-    call("PUT", "/etd/P2", {"rec_draft": "案", "status": "協議中"}, G(1))
-    for n in (1, 2, 3):
-        assert call("POST", "/vote/P2/open", {})[1]["round"] == n
-        for i, who in enumerate((G(1), G(2), G(3), G(4), G(5), CHAIR)): call("POST", "/vote/P2/cast", {"round": n, "choice": str(1 + i % 4)}, who)
-        r3 = call("POST", "/vote/P2/close", {})[1]
-    assert r3["passed"] is False and r3["final_none"] is True and call("GET", "/etd/P2")[1]["etd"]["strength"] == "3 推奨なし" and call("POST", "/vote/P2/open", {})[0] == 409
+    g = call("GET", "/vote", who=G(2))[1]; assert g["rounds"][0]["status"] == "終了" and g["rounds"][0]["items"][0]["result"]["passed"] is True and g["me"]["round_open"] is None
+    # 第2回・第3回: 成立に至らなかった項目だけ。3回目も成立に至らない項目は「推奨なし」
+    adm = call("GET", "/vote")[1]["admin"]; assert adm["next_round"] == 2 and [x["cq"] for x in adm["etd"] if x["next"]] == ["P2"] and adm["etd"][0]["last"] == {"round": 1, "passed": True, "strength": 2, "final_none": False}
+    for n in (2, 3):
+        assert call("POST", "/vote/open", {"etd_checked": True})[1] == {"round": n, "items": 1, "voters": 6}
+        assert call("POST", "/vote/cast", {"round": n, "choices": all2}, G(1))[0] == 400
+        for i, who in enumerate((G(1), G(2), G(3), G(4), G(5), CHAIR)): assert call("POST", "/vote/cast", {"round": n, "choices": {"P2": str(1 + i % 4)}}, who)[0] == 200
+        r3 = call("POST", "/vote/close", {})[1]
+    assert r3["items"][0]["passed"] is False and r3["final_none"] == 1 and call("GET", "/etd/P2")[1]["etd"]["strength"] == "3 推奨なし" and call("POST", "/vote/open", {"etd_checked": True})[0] == 409
+    assert call("GET", "/vote")[1]["admin"]["next_round"] is None
+    acts = [a["action"] for a in call("GET", "/audit")[1]]; assert acts.count("投票の開始") == 3 and acts.count("投票の終了") == 3 and acts.count("投票") == 5 + 6 + 6 and "COI の確認の登録" in acts
+    assert not any(a["action"] == "COI の確認の登録" for a in call("GET", "/audit", who=G(1))[1])                                                  # COI の記録は、統括委員会だけ
+    # 集計の規則
+    T = H.vote_tally
+    assert T(["2"] * 8 + ["1"] * 2, 10)["passed"] and not T(["2"] * 7 + ["1"] * 2 + ["棄権"], 10)["passed"] and T(["2"] * 8 + ["棄権"] * 2, 10)["agreement_pct"] == 100.0 and T(["2"] * 8 + ["棄権"] * 2, 10)["passed"]
+    assert not T(["2"] * 7, 10)["passed"] and T(["2"] * 7, 10)["participation_pct"] == 70.0 and not T(["棄権"] * 4, 4)["passed"] and T(["棄権"] * 4, 4)["agreement_pct"] == 0 and not T(["1", "1", "2", "2"], 4)["passed"] and not T([], 0)["passed"]
 
 
 def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
@@ -1632,7 +1678,7 @@ def test_authentication_and_personal_information(env):
     """認証と個人情報(統括委員長の指示 2026-11-30 の再確認): 承認の前は何も見えない。メールアドレスが確認されていないログイン、別のアカウントが同じメールアドレスを名乗るログインを、認めない。
     利用者の一覧(メールアドレス)と、利用者の管理・COI の記録は、統括委員会だけが見る。登録を除いたアカウントは、直ちに役割を失う。1つのアカウントを、2件の委員の記録に登録しない。"""
     N = dict(email="newcomer@example.org", groups=()); UN = uid_of("newcomer@example.org")
-    for path in ("/cq", "/users", "/audit", "/dashboard", "/docs", "/screening/P1", "/vote/P1", "/soron", "/search/P1", "/papers/P1", "/export/P1/forms"):
+    for path in ("/cq", "/users", "/audit", "/dashboard", "/docs", "/screening/P1", "/vote", "/soron", "/search/P1", "/papers/P1", "/export/P1/forms"):
         assert call("GET", path, who=N)[0] == 403, path                                                        # 委員の記録に登録がないアカウントには、何も見せない
     assert call("GET", "/me", who=N)[0] == 200 and call("POST", "/access/register", {}, N)[1]["registered"] is False and call("GET", "/access", who=N)[0] == 404
     assert call("GET", "/cq", who=dict(email="chair@example.org", groups=("統括委員会",), email_verified="false"))[0] == 401   # 確認されていないメールアドレスは、統括委員会の役割があっても認めない
@@ -1643,15 +1689,15 @@ def test_authentication_and_personal_information(env):
         assert call("GET", "/users", who=who)[0] == 403 and call("POST", "/users", {"email": "x@example.org", "name": "x", "roles": ["統括委員会"]}, who)[0] == 403
     assert any(a["email"] == "motoo@example.org" for u in call("GET", "/users")[1] for a in u["accounts"])
     W = mid("渡辺大地"); assert call("POST", "/access/register", {"member": W}, N)[1]["registered"] is True   # 初回のログインで、氏名を選んで登録する
-    assert call("PUT", "/vote/P1/exclusions", {"items": [{"email": "secret@example.org", "reason": "講演料"}]})[0] == 400                 # 委員の記録に登録がないメールアドレスは、投票除外に登録できない(投票者は UID で扱う)
+    assert call("PUT", "/vote/coi", {"items": [{"id": "secret@example.org", "confirmed": True}]})[0] == 400                                 # COI の確認は、委員の記録の番号で登録する(メールアドレスでは扱わない)
     assert reg(dict(email="secret@example.org", groups=("作成グループ",)), "荒尾晴惠")[0] == 200
-    assert call("PUT", "/vote/P1/exclusions", {"items": [{"email": "secret@example.org", "reason": "講演料"}]})[1]["items"][0]["member"] == mid("荒尾晴惠")
-    full = call("GET", "/audit")[1]; assert any(a["action"] == "アカウントの登録" and "newcomer@example.org" in a["detail"] for a in full) and any("secret@example.org" in a["detail"] for a in full) and all("email" in a for a in full)
+    assert call("PUT", "/vote/coi", {"items": [{"id": mid("荒尾晴惠"), "confirmed": True, "exclude": ["P1"], "reason": "講演料"}]})[1]["changed"] == 1
+    full = call("GET", "/audit")[1]; assert any(a["action"] == "アカウントの登録" and "newcomer@example.org" in a["detail"] for a in full) and any("secret@example.org" in a["detail"] for a in full) and any("講演料" in a["detail"] for a in full) and all("email" in a for a in full)
     for who in (R1, LEAD, dict(email="g@example.org", groups=("作成グループ",)), dict(email="w@example.org", groups=("総説執筆者",))):
         c, rows = call("GET", "/audit", who=who); txt = json.dumps(rows, ensure_ascii=False); assert c == 200
         assert "@" not in txt and "newcomer" not in txt and "講演料" not in txt and not any("email" in a for a in rows) and not any(a["action"] in H.AUDIT_ADMIN_ONLY for a in rows), who
     d = call("GET", "/dashboard", who=R1)[1]; assert "newcomer" not in json.dumps(d, ensure_ascii=False)
-    assert "admin" not in call("GET", "/vote/P1", who=dict(email="g@example.org", groups=("作成グループ",)))[1]            # 投票除外(COI)と未投票者は、統括委員会だけ
+    assert "admin" not in call("GET", "/vote", who=dict(email="g@example.org", groups=("作成グループ",)))[1]            # 投票除外(COI)と未投票者は、統括委員会だけ
     # 委員の記録に、アカウントの UID が登録されている。1つのアカウントを、2件の委員の記録に登録しない
     assert H.people()[UN]["sk"] == W and [a["email"] for a in H.accounts(H.people()[UN])] == ["newcomer@example.org"]
     assert call("POST", "/users", {"id": mid("元雄良治"), "email": "newcomer@example.org"})[0] == 409
@@ -1895,7 +1941,7 @@ def test_writer_only_and_external_reviewer_can_open_their_screens(env):
     for who in (W, E):
         for path in ("/me", "/meta", "/dashboard", "/soron", "/docs", "/docs?kind=scope", "/audit"):   # 画面が、起動の時と、この利用者のメニューの画面で呼ぶもの
             assert call("GET", path, who=who)[0] == 200, (who["groups"], path)
-        for path in ("/cq", "/screening/P1", "/search/P1", "/papers/P1", "/sr8/P1", "/etd/P1", "/vote/P1", "/users"):   # SR の流れと管理は、利用できない
+        for path in ("/cq", "/screening/P1", "/search/P1", "/papers/P1", "/sr8/P1", "/etd/P1", "/vote", "/users"):   # SR の流れと管理は、利用できない
             assert call("GET", path, who=who)[0] == 403, (who["groups"], path)
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
     assert 'if (!S.cqs.length && sr) S.cqs = await api("/cq");' in js and 'if (!S.cqs.length) S.cqs = await api("/cq")' not in js   # 画面は、SR の流れを利用できる利用者のときだけ、CQ の一覧を読む
@@ -1918,7 +1964,7 @@ def test_title_screening_gives_ai_the_scope_criteria_and_rescreens_when_the_rule
     ok = title_filter.check_title_result("Acupuncture for chemotherapy-induced peripheral neuropathy: a case series", {"decision": "除外", "criterion": 5, "basis": "a case series"})
     assert ok["decision"] == "除外" and ok["reason"] == T["除外基準"][4] and ok["reason"] in H.SCREEN_REASONS
     man4 = open(os.path.join(HERE, "..", "..", "manuals", "build_manuals.js"), encoding="utf-8").read()
-    assert "記述研究(症例報告、ケースシリーズ)と英語の総説は、SR に使いません。解説(総論)でだけ紹介します。" in man4 and "介入試験を優先します。観察研究は、介入試験がない場合に採用します。" in man4 and "総説を、スクリーニングで除外するか" not in man4
+    assert "記述研究(症例報告、ケースシリーズ)と英語の総説は、解説(総論)で紹介する文献です。スクリーニングでは、除外理由「研究デザインが対象外(総説・症例報告など)」を選んで、除外してください。" in man4 and "介入試験を優先します。観察研究は、介入試験がない場合に採用します。" in man4 and "総説を、スクリーニングで除外するか" not in man4
     # D群(介入関連用語)は、全ての CQ・FRQ にある。語は、検索式(現在の式と、以前の式)にある語
     sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); qs = " ".join(x["query"] for x in sp["searches"] + sp["replaced"]).lower()
     assert set(R["D"]) == {c["id"] for c in call("GET", "/cq")[1]} and all(w.lower() in qs for ws in R["D"].values() for w in ws)

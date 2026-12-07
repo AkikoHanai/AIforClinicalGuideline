@@ -40,3 +40,17 @@ def test_a_program_fact_that_changed_is_rejected():
         for b in r["根拠"]:
             if b["k"] == "プログラム" and b.get("q") == "VOTE_MAX_ROUNDS = 3": b["q"] = "VOTE_MAX_ROUNDS = 5"; n += 1
     assert n; _, errs = CA.audit(rules=rules); assert any("根拠と一致しない" in e for e in errs)
+
+
+def test_a_negative_sentence_is_rejected_unless_it_is_a_quoted_source():
+    """文は肯定文で書く(統括委員長の指示 2026-12-07)。否定の表現がある文は、NG。出典の文をそのまま載せる文は、claim_sources.json の「否定文」に理由があるものだけ、載せられる。"""
+    for t in ("会議は開きません。", "ポータルは計算しない。", "相手の判定を見ずに行います。", "一覧に氏名がなく、登録を進められないときは、連絡してください。"):
+        docs = CA.documents() + [("試験.docx", [t])]; rules = copy.deepcopy(RULES) + [{"文": t, "根拠": [{"k": "見出し"}], "記入欄": True}]
+        _, errs = CA.audit(docs=docs, rules=rules); assert any("否定の表現" in e for e in errs), t
+    for t in ("投票の後に問題があるときは、会議を開きます。", "「作成できず」の行があるときは、「AI下書きを作る」を押してください。", "3 推奨なし、4 行わないことを弱く推奨", "必ず 1 件ずつ、まず確認します。件数が少ない項目は、いずれも対象です。"):
+        assert not CA.negative(t), t
+    rules = copy.deepcopy(RULES); n = 0
+    for r in rules:
+        if r.get("否定文") and not r.get("型"): del r["否定文"]; n += 1
+    assert n >= 3
+    _, errs = CA.audit(rules=rules); assert sum("否定の表現" in e for e in errs) >= 3   # 「否定文」の理由を外すと、出典の文も NG になる

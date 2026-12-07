@@ -18,8 +18,8 @@ DynamoDB 1テーブル(pk, sk):
   SCRIMP/<cq>#<id>            対象の取り込みの記録(追加した PMID、登録済みのため重複として除いた PMID)
   SCRMETA/<cq>                流れ図の件数の保存(rev: 記録の変更の回数。flow_rev が rev と同じなら、保存した件数は最新)
   MEMBER/<番号>               委員の記録(表示用の氏名、役割、変更できる CQ・FRQ、変更できる総論、設定したメールアドレス、登録したアカウントの UID)
-  VOTE/<cq>#<回>              電子投票のラウンド(投票者の固定、状態、集計)  VOTEEXCL/<cq>  投票除外(COI)
-  VOTED/<cq>#<回>#<email>     投票済みの記録(選択は持たない)  BALLOT/<cq>#<回>#<乱数>  投票(メールアドレス・時刻を持たない。無記名)
+  VOTE/ALL#<回>               電子投票の回(全ての項目を 1回で。項目ごとの推奨文案と投票者の固定、状態、集計)  VOTECOI/<委員の番号>  COI の確認(確認の印、投票から除く項目、理由)
+  VOTED/ALL#<回>#<委員の番号> 投票済みの記録(選択は持たない)  BALLOT/<cq>#<回>#<乱数>  票(委員の番号・時刻を持たない。無記名)
   AUDIT/<時刻>#<id>           作成経過の記録。追記のみ
   PHASE/current               現在の段階
   AIMODEL/current             AI の下書きに使う Bedrock のモデル(実際に呼んで確かめたもの。ai_model_select が記録する)と、呼び出しの形
@@ -347,10 +347,9 @@ def dashboard(user):
                               "approver": "統括委員会", "can": "統括委員会" in g, "page": "etd", "q": {"cq": c["id"]}})
     my_votes = []
     if g & (ROLE_GROUP | ROLE_ADMIN):
-        for c in query("CQ"):
-            r = (vote_rounds(c["id"]) or [None])[-1]
-            if r and r["status"] == "受付中" and me in r["eligible"] and not get("VOTED", f"{c['id']}#{r['round']}#{me}"):
-                my_votes.append({"cq": c["id"], "title": c["title"], "round": int(r["round"]), "deadline": r.get("deadline", "")})
+        r = (vote_rounds() or [None])[-1]
+        if r and r["status"] == "受付中" and me in r["voters"] and not get("VOTED", f"ALL#{r['round']}#{me}"):
+            my_votes.append({"round": int(r["round"]), "deadline": r.get("deadline", ""), "items": sum(1 for it in r["items"] if me in it["eligible"])})
     soron = sorted(query("SORON"), key=lambda s: s["key"]) if soron_view else []
     my_soron = [s for s in soron if is_author(user, s)]
     for s in soron:
@@ -406,7 +405,7 @@ def handler(event, context=None):
         return resp(500, {"error": "処理できませんでした。入力した内容を確認してください。続くときは、行った操作を、統括委員長に連絡してください"})
 
 
-AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "委員の記録の作成", "委員の記録の変更", "委員の記録の変更と招待", "アカウントの登録", "アカウントの登録(統括委員会の操作)", "アカウントの登録と招待", "アカウントの登録を除いた", "アカウントの登録の移行", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
+AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "委員の記録の作成", "委員の記録の変更", "委員の記録の変更と招待", "アカウントの登録", "アカウントの登録(統括委員会の操作)", "アカウントの登録と招待", "アカウントの登録を除いた", "アカウントの登録の移行", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録", "COI の確認の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
 SORON_ONLY = {"me", "meta", "dashboard", "soron", "audit", "docs", "access", "update"}  # 総説執筆者だけの利用者が使える範囲(SRの流れとは分離)
 SR_ONLY = {"me", "meta", "dashboard", "cq", "papers", "f45", "sr8", "etd", "gl2023", "screening", "search", "audit", "export", "docs", "access", "update"}
 
@@ -742,125 +741,192 @@ def access(method, parts, body, user):
     return resp(200, {"registered": True, "name": m.get("name", ""), "granted": granted})
 
 
-# ---------- 電子投票(推奨の強さ)。ポータルが意思決定の場になる ----------
-# 投票者: 統括委員会・作成グループの利用者。そのCQのSR担当と、統括委員会が登録した投票除外(COI)は、除く(ラウンドの開始時に固定する)。患者代表は含めない。
-# 1人 1票(ラウンドごと)。無記名: 「誰が投票したか」(VOTED)と「何に投票したか」(BALLOT)を、結び付かない形で別に記録する。ラウンドが終了するまで、集計を誰にも見せない。
-# 成立: 参加者が投票者の 75% 以上、かつ、最多の選択肢が参加者(棄権を含む)の 80% 以上(前回Scope)。最大 3回。3回で成立しなければ「推奨なし」。
+# ---------- 電子投票(推奨の強さ)。全ての CQ を、1回の投票で行う(統括委員長の指示 2026-12-07) ----------
+# 対象: 推奨を作る項目(CQ。企画書の SR項目)。FRQ は、推奨を作らない(統括委員長の決定 2026-12-03)ため、投票の対象に入れない。
+# 開始: 統括委員会が、全ての CQ の EtD の下書き(推奨文案の記入、状態「協議中」)と、委員の COI を確認してから、開始する。
+# 投票者: 統括委員会が COI を確認した、統括委員会・作成グループの委員(アカウントの登録がある委員)。項目ごとに、その項目の SR担当と、COI の確認で「投票から除く項目」に入れた委員を、除く(回の開始時に固定する)。患者代表は含めない。
+# 1人 1回(回ごと)。投票できる全ての項目を、1回で投票する。無記名: 「誰が投票したか」(VOTED)と「何に投票したか」(BALLOT)を、結び付かない形で別に記録する。回が終了するまで、集計を誰にも返さない。
+# 成立(項目ごと): 投票した委員(棄権を含む)が投票者の 75% 以上、かつ、最多の選択肢が、棄権を除いた票の 80% 以上(前回Scope。棄権を分母から除く: 統括委員長の指示 2026-12-07)。最大 3回。3回目も成立に至らない項目は「推奨なし」。
 VOTE_CHOICES = ["1", "2", "3", "4", "5", "棄権"]
 VOTE_MAX_ROUNDS = 3
+VOTE_MIN_VOTERS = 3     # 1つの項目の投票者の下限(開始の条件)
+ETD_SUBMITTED = "協議中"   # EtD の下書きを提出した状態(「EtD・推奨」の画面で、委員が選んで保存する)
 
 
-def vote_pool(c, excl):
-    """投票者と、除外した委員(どちらも、委員の記録の番号): この CQ・FRQ の記録を変更できる委員(SR担当)、投票除外(COI)。アカウントの登録がある委員に限る。"""
-    voters, sr_ex, coi_ex = [], [], []; out = {e.get("member") for e in excl}
-    for u in query("MEMBER"):
-        if not accounts(u) or not (set(u.get("roles", [])) & {"統括委員会", "作成グループ"}): continue
-        if is_assignee(u, c): sr_ex.append(u["sk"]); continue
-        if u["sk"] in out: coi_ex.append(u["sk"]); continue
-        voters.append(u["sk"])
+def vote_tally(choices, n):
+    """1つの項目の集計。choices: その項目の票(選択)の一覧。n: その項目の投票者の人数。一致の割合の分母は、棄権を除いた票の数。"""
+    counts = [sum(1 for c in choices if c == str(i)) for i in range(1, 6)]; abst = sum(1 for c in choices if c == "棄権"); part = len(choices); valid = part - abst
+    top = max(counts); leaders = [i + 1 for i, v in enumerate(counts) if v == top and top]
+    passed = bool(n and part * 100 >= 75 * n and valid and top * 100 >= 80 * valid and len(leaders) == 1)
+    return {"counts": counts, "abstain": abst, "participants": part, "valid": valid, "eligible": n, "participation_pct": round(100 * part / n, 1) if n else 0,
+            "agreement_pct": round(100 * top / valid, 1) if valid else 0, "passed": passed, "strength": leaders[0] if passed else None}
+
+
+def vote_rounds():
+    return sorted(query("VOTE", "ALL#"), key=lambda r: int(r["round"]))
+
+
+def vote_next(rounds, cqs):
+    """次の回の番号と、対象の項目。第1回は全ての項目。第2回からは、前の回で成立に至らなかった項目。受付中の回があるとき、回数の上限に達したときは、(None, [])。"""
+    if rounds and rounds[-1]["status"] == "受付中": return None, []
+    n = int(rounds[-1]["round"]) + 1 if rounds else 1
+    if n > VOTE_MAX_ROUNDS: return None, []
+    if not rounds: return n, list(cqs)
+    left = {it["cq"] for it in rounds[-1]["items"] if not (it.get("result") or {}).get("passed")}
+    return n, [c for c in cqs if c["id"] in left]
+
+
+def vote_members():
+    """投票権のある役割(統括委員会・作成グループ)の委員の記録"""
+    return sorted((m for m in query("MEMBER") if set(m.get("roles") or []) & ROLE_GROUP), key=lambda m: m["sk"])
+
+
+def coi_records():
+    """COI の確認の記録: 委員の記録の番号 → {"confirmed", "exclude": [投票から除く項目], "reason", "at", "by"}"""
+    return {r["sk"]: r for r in query("VOTECOI")}
+
+
+def vote_pool(c, ms, coi):
+    """1つの項目の、投票者と、除く委員(委員の記録の番号)。投票者は、COI の確認が済み、アカウントの登録がある委員。その項目の SR担当と、COI の確認で除く委員を、除く。"""
+    voters, sr_ex, coi_ex = [], [], []
+    for m in ms:
+        k = m["sk"]; r = coi.get(k) or {}
+        if not accounts(m) or not r.get("confirmed"): continue
+        if is_assignee(m, c): sr_ex.append(k)
+        elif c["id"] in (r.get("exclude") or []): coi_ex.append(k)
+        else: voters.append(k)
     return sorted(voters), sr_ex, coi_ex
 
 
-def vote_rounds(cqid):
-    return sorted(query("VOTE", f"{cqid}#"), key=lambda r: int(r["round"]))
+def etd_rows(cqs):
+    """項目ごとの、EtD の下書きの記録(推奨文案の記入の有無、解説の字数、状態)。submitted: 推奨文案の記入があり、状態が「協議中」。"""
+    out = []
+    for c in cqs:
+        e = get("ETD", c["id"]) or {}; rec = str(e.get("rec_draft", "")).strip(); st = e.get("status") or "下書き"
+        cert = e.get("certainty") or "、".join(f"{r.get('outcome')} {r.get('certainty')}" for r in query("SR8", f"{c['id']}#") if r.get("certainty"))
+        out.append({"cq": c["id"], "title": c["title"], "rec": rec, "narrative": len(str(e.get("narrative", "")).strip()), "status": st, "certainty": cert, "submitted": bool(rec) and st == ETD_SUBMITTED})
+    return out
 
 
-def vote_tally(r):
-    ballots = query("BALLOT", f"{r['cq']}#{r['round']}#"); n = len(r["eligible"])
-    counts = [sum(1 for b in ballots if b["choice"] == str(i)) for i in range(1, 6)]; abst = sum(1 for b in ballots if b["choice"] == "棄権"); part = len(ballots)
-    top = max(counts) if counts else 0; leaders = [i + 1 for i, v in enumerate(counts) if v == top and top]
-    part_pct = round(100 * part / n, 1) if n else 0; agree = round(100 * top / part, 1) if part else 0
-    passed = bool(n and part * 100 >= 75 * n and part and top * 100 >= 80 * part and len(leaders) == 1)
-    res = {"counts": counts, "abstain": abst, "participants": part, "eligible": n, "participation_pct": part_pct, "agreement_pct": agree, "passed": passed, "strength": leaders[0] if passed else None}
-    res["final_none"] = (not passed) and int(r["round"]) >= VOTE_MAX_ROUNDS
-    return res
+def vote_blockers(rows, pools):
+    """投票の開始を待つ理由(画面の表示と、開始の判定に使う)。空なら、開始できる。"""
+    out = []
+    wait = [r["title"] for r in rows if not r["submitted"]]
+    if wait: out.append(f"EtD の下書きの提出を待つ項目が {len(wait)}件あります({'、'.join(wait)})。推奨文案を記入し、状態を「{ETD_SUBMITTED}」にして保存すると、提出になります")
+    few = [r["title"] for r in rows if len(pools[r["cq"]][0]) < VOTE_MIN_VOTERS]
+    if few: out.append(f"投票者が {VOTE_MIN_VOTERS - 1}名以下の項目が {len(few)}件あります({'、'.join(few)})。COI の確認と、アカウントの登録を確かめてください")
+    return out
 
 
 def vote(method, parts, body, user):
-    # GET  /vote/<cq>                 状態(推奨文案、ラウンド、自分の投票の可否と済み)。ラウンドの終了後の集計
-    # PUT  /vote/<cq>/exclusions      投票除外(COI)の登録(統括委員会)
-    # POST /vote/<cq>/open            ラウンドの開始(統括委員会)
-    # POST /vote/<cq>/cast            投票(投票者本人。1回だけ。変更できない)
-    # POST /vote/<cq>/close           ラウンドの終了と集計(統括委員会)
-    if len(parts) < 2: return resp(400, {"error": "CQ が必要です"})
-    cqid = parts[1]; c = get("CQ", cqid)
-    if not c: return resp(404, {"error": "ありません"})
-    admin = bool(set(user["groups"]) & ROLE_ADMIN); me = user["pid"]; act = parts[2] if len(parts) > 2 else ""   # 投票者のキーは、委員の記録の番号(1人 1票。同じ委員の 2つのアカウントは、同じ人)
-    etd_ = get("ETD", cqid) or {}; rounds = vote_rounds(cqid); cur = rounds[-1] if rounds else None
-    excl = (get("VOTEEXCL", cqid) or {}).get("items", [])
+    # GET  /vote          状態(回、自分の投票の可否と済み、終了した回の集計)。統括委員会には、EtD の下書きの記録、COI の確認、未投票の委員
+    # PUT  /vote/coi      COI の確認の登録(統括委員会)
+    # POST /vote/open     回の開始(統括委員会)。全ての CQ を、1回で(第2回からは、成立に至らなかった CQ)
+    # POST /vote/cast     投票(投票者本人。投票できる全ての項目を、1回で。投票の後は、内容が確定する)
+    # POST /vote/close    回の終了と集計(統括委員会)
+    from botocore.exceptions import ClientError
+    admin = bool(set(user["groups"]) & ROLE_ADMIN); me = user["pid"]; act = parts[1] if len(parts) > 1 else ""   # 投票者のキーは、委員の記録の番号(1人 1回。同じ委員の 2つのアカウントは、同じ人)
+    cqs = [c for c in in_plan_order(query("CQ")) if c.get("kind") != "FRQ"]   # 投票の対象は、推奨を作る項目(CQ)。FRQ は、推奨を作らない
+    rounds = vote_rounds(); cur = rounds[-1] if rounds else None; live = cur if cur and cur["status"] == "受付中" else None
     if method == "GET":
         out = []
         for r in rounds:
-            voted = len(query("VOTED", f"{cqid}#{r['round']}#"))
-            out.append({"round": int(r["round"]), "status": r["status"], "opened_at": r["opened_at"], "deadline": r.get("deadline", ""), "closed_at": r.get("closed_at", ""), "eligible": len(r["eligible"]), "voted": voted,
-                        "sr_excluded": len(r.get("sr_excluded", [])), "coi_excluded": len(r.get("coi_excluded", [])), "rec": r.get("rec", ""), "result": r.get("result") if r["status"] == "終了" else None})
-        mine = {"eligible": bool(cur and me in cur["eligible"]), "round_open": int(cur["round"]) if cur and cur["status"] == "受付中" else None, "voted": bool(cur and get("VOTED", f"{cqid}#{cur['round']}#{me}"))}
-        d = {"cq": cqid, "title": c["title"], "rec": etd_.get("rec_draft", ""), "scope_note": etd_.get("scope_note", ""), "etd_status": etd_.get("status", "下書き"), "strength_labels": STRENGTH, "choices": VOTE_CHOICES,
-             "sr8": [{"outcome": r.get("outcome"), "certainty": r.get("certainty", "")} for r in query("SR8", f"{cqid}#")], "rounds": out, "me": mine, "max_rounds": VOTE_MAX_ROUNDS}
+            done = r["status"] == "終了"
+            out.append({"round": int(r["round"]), "status": r["status"], "opened_at": r["opened_at"], "deadline": r.get("deadline", ""), "closed_at": r.get("closed_at", ""), "voters": len(r["voters"]), "voted": len(query("VOTED", f"ALL#{r['round']}#")),
+                        "items": [{"cq": it["cq"], "title": it["title"], "rec": it.get("rec", ""), "certainty": it.get("certainty", ""), "eligible": len(it["eligible"]), "sr_excluded": len(it["sr_excluded"]), "coi_excluded": len(it["coi_excluded"]),
+                                   "result": it.get("result") if done else None} for it in r["items"]]})
+        voter = bool(live and me in live["voters"])
+        mine = {"voter": voter, "round_open": int(live["round"]) if live else None, "voted": bool(voter and get("VOTED", f"ALL#{live['round']}#{me}")),
+                "items": [{"cq": it["cq"], "can": me in it["eligible"], "why": "SR担当" if me in it["sr_excluded"] else "COI" if me in it["coi_excluded"] else ""} for it in live["items"]] if voter else []}
+        d = {"strength_labels": STRENGTH, "choices": VOTE_CHOICES, "max_rounds": VOTE_MAX_ROUNDS, "min_voters": VOTE_MIN_VOTERS, "submitted": ETD_SUBMITTED, "targets": len(cqs), "rounds": out, "me": mine}
         if admin:
-            pool, sr_ex, coi_ex = vote_pool(c, excl); name_of = {u["sk"]: u.get("name", "") for u in query("MEMBER")}
-            pend = [name_of.get(e, e) for e in (cur["eligible"] if cur and cur["status"] == "受付中" else []) if not get("VOTED", f"{cqid}#{cur['round']}#{e}")]
-            d["admin"] = {"exclusions": excl, "pool": [name_of.get(e, e) for e in pool], "sr_excluded": [name_of.get(e, e) for e in sr_ex], "not_voted": pend}
+            ms = vote_members(); coi = coi_records(); name_of = labels([m["sk"] for m in ms]); n, items = vote_next(rounds, cqs); rows = etd_rows(cqs); title = {c["id"]: c["title"] for c in cqs}
+            pools = {c["id"]: vote_pool(c, ms, coi) for c in cqs}; nxt = {c["id"] for c in items}; last = {}
+            for r in rounds:
+                for it in r["items"]:
+                    if it.get("result"): last[it["cq"]] = {"round": int(r["round"]), "passed": it["result"]["passed"], "strength": it["result"].get("strength"), "final_none": bool(it["result"].get("final_none"))}
+            d["admin"] = {"next_round": n, "etd": [{**{k: v for k, v in r.items() if k != "rec"}, "rec": bool(r["rec"]), "next": r["cq"] in nxt, "voters": len(pools[r["cq"]][0]), "last": last.get(r["cq"])} for r in rows],
+                          "blockers": vote_blockers([r for r in rows if r["cq"] in nxt], pools) if n else [],
+                          "members": [{"id": m["sk"], "name": name_of[m["sk"]], "roles": sorted(set(m.get("roles") or []) & ROLE_GROUP), "accounts": len(accounts(m)), "sr": [title[x] for x in (m.get("cqs") or []) if x in title],
+                                       "confirmed": bool((coi.get(m["sk"]) or {}).get("confirmed")), "exclude": list((coi.get(m["sk"]) or {}).get("exclude") or []), "reason": (coi.get(m["sk"]) or {}).get("reason", ""),
+                                       "at": (coi.get(m["sk"]) or {}).get("at", "")} for m in ms],
+                          "not_voted": [name_of.get(k, k) for k in live["voters"] if not get("VOTED", f"ALL#{live['round']}#{k}")] if live else []}
         return resp(200, d)
-    if method == "PUT" and act == "exclusions":
+    if method == "PUT" and act == "coi":
         require(user, ROLE_ADMIN)
-        if cur and cur["status"] == "受付中": return resp(409, {"error": "ラウンドの受付中は、投票除外を変更できません"})
-        items = []; by_email = {a.get("email", ""): u["sk"] for u in query("MEMBER") for a in accounts(u)}
+        if live: return resp(409, {"error": "投票の受付中です。COI の確認は、回の終了の後に変更できます"})
+        ms = {m["sk"]: m for m in vote_members()}; ids = {c["id"]: c["title"] for c in cqs}; old = coi_records(); name_of = labels(list(ms)); new = {}
         for it in body.get("items") or []:
-            e = str(it.get("email", "")).strip().lower(); rs = str(it.get("reason", "")).strip()
-            if not e or not rs: return resp(400, {"error": "投票除外には、メールアドレスと理由が必要です"})
-            if e not in by_email: return resp(400, {"error": f"このメールアドレスのアカウントを登録した委員の記録がありません: {e}"})
-            items.append({"member": by_email[e], "email": e, "reason": rs[:200]})
-        put("VOTEEXCL", cqid, {"items": items}); audit(user, "投票除外の登録", cqid, f"{len(items)}名: " + "、".join(f"{i['email']}({i['reason']})" for i in items)); return resp(200, {"items": items})
+            k = str(it.get("id", "")); ex = sorted({str(x) for x in it.get("exclude") or []}); rs = str(it.get("reason", "")).strip()[:300]
+            if k not in ms: return resp(400, {"error": "COI の確認は、統括委員会・作成グループの委員について登録します"})
+            if any(x not in ids for x in ex): return resp(400, {"error": "投票から除く項目は、項目の一覧から選んでください"})
+            if ex and not rs: return resp(400, {"error": f"{name_of[k]}: 投票から除く項目があるときは、理由を入力してください"})
+            new[k] = {"confirmed": bool(it.get("confirmed")), "exclude": ex, "reason": rs}
+        changed = [k for k, v in new.items() if v != {f: (old.get(k) or {}).get(f, d0) for f, d0 in (("confirmed", False), ("exclude", []), ("reason", ""))}]
+        for k in changed: put("VOTECOI", k, {**new[k], "at": now(), "by": user["name"] or me})
+        if changed:
+            audit(user, "COI の確認の登録", "推奨の投票", "、".join(name_of[k] + ("(確認済み" if new[k]["confirmed"] else "(確認の印なし") + (f"。投票から除く項目: {'・'.join(ids[x] for x in new[k]['exclude'])}。理由: {new[k]['reason']}" if new[k]["exclude"] else "") + ")" for k in changed))
+        return resp(200, {"changed": len(changed), "confirmed": sum(1 for r in coi_records().values() if r.get("confirmed"))})
     if method == "POST" and act == "open":
         require(user, ROLE_ADMIN)
-        if cur and cur["status"] == "受付中": return resp(409, {"error": "受付中のラウンドがあります"})
-        if cur and cur.get("result", {}).get("passed"): return resp(409, {"error": "すでに成立しています"})
-        n = (int(cur["round"]) + 1) if cur else 1
-        if n > VOTE_MAX_ROUNDS: return resp(409, {"error": f"投票は最大 {VOTE_MAX_ROUNDS} 回です。成立しなかったため、推奨なしとして確定します"})
-        if not str(etd_.get("rec_draft", "")).strip(): return resp(409, {"error": "推奨文案が未記入です。「EtD・推奨」に、推奨文案を書いてから開始します"})
-        if etd_.get("status") == "確定": return resp(409, {"error": "EtD・推奨は確定済みです"})
-        pool, sr_ex, coi_ex = vote_pool(c, excl)
-        if len(pool) < 3: return resp(409, {"error": f"投票者が {len(pool)} 名です。投票者(統括委員会・作成グループ)のアカウントの登録を、「利用者」の画面で確認してください"})
+        if live: return resp(409, {"error": "受付中の回があります。終了してから、次の回を開始します"})
+        n, items = vote_next(rounds, cqs)
+        if not n: return resp(409, {"error": f"投票は最大 {VOTE_MAX_ROUNDS} 回です。第{VOTE_MAX_ROUNDS}回で成立に至らなかった項目は、「推奨なし」です"})
+        if not items: return resp(409, {"error": "全ての CQ の推奨の強さが、成立しています"})
+        ms = vote_members(); coi = coi_records(); rows = etd_rows(items); pools = {c["id"]: vote_pool(c, ms, coi) for c in items}
+        blk = vote_blockers(rows, pools)
+        if blk: return resp(409, {"error": "。".join(blk)})
+        if not body.get("etd_checked"): return resp(400, {"error": "対象の全ての項目の EtD の下書きを確認し、確認の欄に印を付けてから、開始します"})
         dl = str(body.get("deadline", "")).strip()
         if dl and not re.match(r"^\d{4}-\d{2}-\d{2}$", dl): return resp(400, {"error": "締切は 年-月-日 で入力してください"})
-        put("VOTE", f"{cqid}#{n}", {"cq": cqid, "round": n, "status": "受付中", "opened_at": now(), "opened_by": user["name"] or me, "deadline": dl, "eligible": pool, "sr_excluded": sr_ex,
-                                    "coi_excluded": [e for e in excl if e.get("member") in coi_ex], "rec": etd_.get("rec_draft", "")})
-        audit(user, "投票ラウンドの開始", cqid, f"第{n}回。投票者 {len(pool)}名(SR担当の除外 {len(sr_ex)}名、COIの除外 {len(coi_ex)}名)。締切 {dl or 'なし'}"); return resp(200, {"round": n, "eligible": len(pool)})
+        snap = [{"cq": r["cq"], "title": r["title"], "rec": r["rec"], "certainty": r["certainty"], "eligible": pools[r["cq"]][0], "sr_excluded": pools[r["cq"]][1], "coi_excluded": pools[r["cq"]][2]} for r in rows]
+        voters = sorted({k for it in snap for k in it["eligible"]})
+        put("VOTE", f"ALL#{n}", {"round": n, "status": "受付中", "opened_at": now(), "opened_by": user["name"] or me, "deadline": dl, "voters": voters, "items": snap})
+        audit(user, "投票の開始", "推奨の投票", f"第{n}回。{len(snap)}項目。投票者 {len(voters)}名。対象の項目の EtD の下書きを確認済み。締切 {dl or '指定なし'}")
+        return resp(200, {"round": n, "items": len(snap), "voters": len(voters)})
     if method == "POST" and act == "cast":
-        if not cur or cur["status"] != "受付中": return resp(409, {"error": "受付中の投票がありません"})
-        if int(body.get("round", 0)) != int(cur["round"]): return resp(409, {"error": "ラウンドが変わりました。画面を読み込み直してください"})
-        if me not in cur["eligible"]: raise Forbidden("この CQ の投票者ではありません(SR担当、投票除外、または投票権のない役割)")
-        ch = str(body.get("choice", ""))
-        if ch not in VOTE_CHOICES: return resp(400, {"error": "選択肢が不正です"})
-        from botocore.exceptions import ClientError
-        try: table().put_item(Item={"pk": "VOTED", "sk": f"{cqid}#{cur['round']}#{me}", "member": me, "at": now()}, ConditionExpression="attribute_not_exists(pk)")
+        if not live: return resp(409, {"error": "投票の受付は、終了しています。画面を読み込み直してください"})
+        n = int(live["round"])
+        if int(body.get("round", 0)) != n: return resp(409, {"error": "回が変わりました。画面を読み込み直してください"})
+        if me not in live["voters"]: raise Forbidden("この回の投票者は、統括委員会が COI を確認した、統括委員会・作成グループの委員です")
+        mine = [it["cq"] for it in live["items"] if me in it["eligible"]]; ch = body.get("choices")
+        if not isinstance(ch, dict) or set(ch) != set(mine): return resp(400, {"error": f"投票できる全ての項目({len(mine)}項目)を選んでから、投票してください"})
+        if any(str(v) not in VOTE_CHOICES for v in ch.values()): return resp(400, {"error": "選択肢は、1〜5 と棄権です"})
+        # 1回の書き込みで、全てを記録する(途中までの記録を残さない)。「誰が投票したか」と票は、別の記録。票は、委員の番号・時刻を持たない(無記名)
+        tx = [{"ConditionCheck": {"TableName": TABLE, "Key": {"pk": "VOTE", "sk": live["sk"]}, "ConditionExpression": "#s = :open", "ExpressionAttributeNames": {"#s": "status"}, "ExpressionAttributeValues": {":open": "受付中"}}},
+              {"Put": {"TableName": TABLE, "Item": {"pk": "VOTED", "sk": f"ALL#{n}#{me}", "member": me, "at": now()}, "ConditionExpression": "attribute_not_exists(pk)"}}]
+        tx += [{"Put": {"TableName": TABLE, "Item": {"pk": "BALLOT", "sk": f"{k}#{n}#{uuid.uuid4().hex}", "choice": str(ch[k])}}} for k in mine]
+        try: table().meta.client.transact_write_items(TransactItems=tx)
         except ClientError as e:
-            if e.response["Error"]["Code"] == "ConditionalCheckFailedException": return resp(409, {"error": "すでに投票済みです(投票は 1回だけで、変更できません)"})
+            if e.response["Error"]["Code"] != "TransactionCanceledException": raise
+            if get("VOTED", f"ALL#{n}#{me}"): return resp(409, {"error": "すでに投票済みです(投票は 1回で、投票の後は内容が確定します)"})
+            if (get("VOTE", live["sk"]) or {}).get("status") != "受付中": return resp(409, {"error": "投票の受付は、終了しています。画面を読み込み直してください"})
             raise
-        try: table().put_item(Item={"pk": "BALLOT", "sk": f"{cqid}#{cur['round']}#{uuid.uuid4().hex}", "choice": ch})   # 無記名: UID・メールアドレス・時刻を持たせない
-        except Exception:
-            table().delete_item(Key={"pk": "VOTED", "sk": f"{cqid}#{cur['round']}#{me}"}); raise
-        audit(user, "投票", cqid, f"第{cur['round']}回に投票した(選択は記録に残さない)"); return resp(200, {"ok": True})
+        audit(user, "投票", "推奨の投票", f"第{n}回に、{len(mine)}項目を投票した(選択は記録に残さない)"); return resp(200, {"ok": True, "items": len(mine)})
     if method == "POST" and act == "close":
         require(user, ROLE_ADMIN)
-        if not cur or cur["status"] != "受付中": return resp(409, {"error": "受付中のラウンドがありません"})
-        res = vote_tally(cur); cur.update({"status": "終了", "closed_at": now(), "closed_by": user["name"] or me, "result": res}); put("VOTE", cur["sk"], cur)
-        e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "status": "下書き"}
-        top = max(res["counts"]) if res["participants"] else 0
-        e["vote"] = {"round": int(cur["round"]), "counts": res["counts"], "denominator": res["participants"], "eligible": res["eligible"], "abstain": res["abstain"], "coi_excluded": len(cur.get("coi_excluded", [])), "sr_excluded": len(cur.get("sr_excluded", [])),
-                     "agreement": round(100 * top / res["participants"]) if res["participants"] else None, "date": now()[:10], "note": "電子投票(ポータル)。分母は参加者数(棄権を含む)"}
-        if res["passed"]: e["strength"] = STRENGTH[res["strength"] - 1]
-        elif res["final_none"]: e["strength"] = STRENGTH[2]
-        if e.get("status") in (None, "下書き"): e["status"] = "協議中"
-        put("ETD", cqid, e)
-        audit(user, "投票ラウンドの終了", cqid, f"第{cur['round']}回。参加 {res['participants']}/{res['eligible']}名、最多 {top}票(参加者の {res['agreement_pct']}%)。" + ("成立" if res["passed"] else "推奨なし(3回で成立せず)" if res["final_none"] else "不成立"))
-        return resp(200, res)
+        tgt = live or (cur if cur and any(not it.get("result") for it in cur["items"]) else None)   # 終了の途中で止まった回は、もう一度、集計する
+        if not tgt: return resp(409, {"error": "受付中の回がありません"})
+        n = int(tgt["round"]); last = n >= VOTE_MAX_ROUNDS
+        tgt.update({"status": "終了", "closed_at": tgt.get("closed_at") or now(), "closed_by": tgt.get("closed_by") or user["name"] or me}); put("VOTE", tgt["sk"], tgt)   # 先に受付を終える(この後の投票は、記録されない)
+        for it in tgt["items"]:
+            res = vote_tally([b["choice"] for b in query("BALLOT", f"{it['cq']}#{n}#")], len(it["eligible"])); res["final_none"] = (not res["passed"]) and last; it["result"] = res
+            e = get("ETD", it["cq"]) or {"cq": it["cq"], "considerations": {}, "status": "下書き"}
+            top = max(res["counts"])
+            e["vote"] = {"round": n, "counts": res["counts"], "denominator": res["valid"], "participants": res["participants"], "eligible": res["eligible"], "abstain": res["abstain"], "coi_excluded": len(it["coi_excluded"]), "sr_excluded": len(it["sr_excluded"]),
+                         "agreement": round(100 * top / res["valid"]) if res["valid"] else None, "date": tgt["closed_at"][:10], "note": "電子投票(ポータル)。一致の割合の分母は、棄権を除いた票の数"}
+            if res["passed"]: e["strength"] = STRENGTH[res["strength"] - 1]
+            elif res["final_none"]: e["strength"] = STRENGTH[2]
+            if e.get("status") in (None, "下書き"): e["status"] = ETD_SUBMITTED
+            put("ETD", it["cq"], e)
+        put("VOTE", tgt["sk"], tgt)
+        ok = sum(1 for it in tgt["items"] if it["result"]["passed"]); none = sum(1 for it in tgt["items"] if it["result"]["final_none"]); rest = len(tgt["items"]) - ok - none
+        audit(user, "投票の終了", "推奨の投票", f"第{n}回。{len(tgt['items'])}項目のうち、成立 {ok}項目" + (f"、次の回の対象 {rest}項目" if rest else "") + (f"、推奨なし({VOTE_MAX_ROUNDS}回で成立に至らず) {none}項目" if none else "")
+              + "。" + "、".join(f"{it['title']}: 投票 {it['result']['participants']}/{it['result']['eligible']}名、最多の選択肢 {it['result']['agreement_pct']}%" for it in tgt["items"]))
+        return resp(200, {"round": n, "passed": ok, "next": rest, "final_none": none, "items": [{"cq": it["cq"], "title": it["title"], **it["result"]} for it in tgt["items"]]})
     return resp(405, {"error": "方法が不正です"})
 
 
-# ---------- CQ ----------
-@functools.lru_cache(maxsize=512)
 def roster_member(notation):
     """企画書の担当表・総論の執筆者の表記(姓、または氏名)が指す、名簿の 1人(照合用の氏名)。名簿の中に、その表記で始まる氏名が 1人だけのときに限る。
     0人、または 2人以上のときは、空を返す(誰も、担当として扱わない)。同じ姓の別の人や、名簿にない人を、担当として扱わないため。"""
@@ -1662,7 +1728,7 @@ def form_data(cqid, c):
     proc = []
     if ad: proc.append(f"推奨文案の AI下書き: {str(ad.get('at', ''))[:10]} 作成。根拠: SR-8 {b.get('sr8', 0)}件(うち AI下書き {b.get('sr8_drafts', 0)}件)、SR-5 確定 {b.get('f45_final', 0)}件・AI下書き {b.get('f45_drafts', 0)}件" + ("、2023年版の記述" if b.get("gl2023") else "") + "。")
     proc.append(f"委員会の推奨文案: 記録あり(状態 {e.get('status') or '下書き'})。" if rec else "委員会の推奨文案: 記録なし。"); v = e.get("vote") or {}
-    proc.append(f"投票: 第{v.get('round', '')}回 {v.get('date', '')} 分布 {v.get('counts', '')} 分母 {v.get('denominator', '')} 合意率 {v.get('agreement', '')}% 投票除外 筆頭著者{v.get('coi_excluded', '')} SR{v.get('sr_excluded', '')}。" if v else "投票の記録: なし。")
+    proc.append(f"投票: 第{v.get('round', '')}回 {v.get('date', '')} 分布 {v.get('counts', '')} 棄権 {v.get('abstain', 0)} 分母 {v.get('denominator', '')}(棄権を除く) 合意率 {v.get('agreement', '')}% 投票除外 COI{v.get('coi_excluded', '')} SR{v.get('sr_excluded', '')}。" if v else "投票の記録: なし。")
     plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8"))
     return {"title": plan["タイトル"], "cq": cq, "searches": searches, "flow": f, "sr3": sr3, "sr4": sr4, "item_keys": ITEM_KEYS, "evid": evid, "papers": view, "sr8": sr8, "etd": etd, "report": "\n".join(rep), "process": "\n".join(proc)}
 

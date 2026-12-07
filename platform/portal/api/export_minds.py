@@ -149,7 +149,7 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
         ws.append([ja, "", txt(c), txt(ca)])
     gv = g.get("votes") or {}; ev_ = e.get("vote") or {}
     ws.append(["投票", f"分母 {gv.get('denominator', '')} 分布 {gv.get('counts', '')} 投票除外 筆頭著者{gv.get('coi', '')} SR{gv.get('sr', '')}" if gv else "",
-               f"第{ev_.get('round', '')}回 {ev_.get('date', '')} 分布 {ev_.get('counts', '')} 分母 {ev_.get('denominator', '')} 合意率 {ev_.get('agreement', '')}% 投票除外 筆頭著者{ev_.get('coi_excluded', '')} SR{ev_.get('sr_excluded', '')}" if ev_ else ""])
+               f"第{ev_.get('round', '')}回 {ev_.get('date', '')} 分布 {ev_.get('counts', '')} 棄権 {ev_.get('abstain', 0)} 分母 {ev_.get('denominator', '')}(棄権を除く) 合意率 {ev_.get('agreement', '')}% 投票除外 COI{ev_.get('coi_excluded', '')} SR{ev_.get('sr_excluded', '')}" if ev_ else ""])
     ws.append(["解説", "\n".join(p["text"] for p in g.get("paragraphs", [])), e.get("narrative", ""), ad.get("narrative", "") + ("\n\n【引用文献】\n" + "\n".join(f"{r['n']}) {(r.get('cite') + ' ') if r.get('cite') else ''}PMID {r['pmid']}" for r in ad["refs"]) if ad.get("refs") else "")])
     ws.append(["状態", "", e.get("status", ""), (f"根拠: SR-8 {b_.get('sr8', 0)}件(うち AI下書き {b_.get('sr8_drafts', 0)}件)、SR-5 確定 {b_.get('f45_final', 0)}件・AI下書き {b_.get('f45_drafts', 0)}件" if ad else "")])
     style(ws, widths=[22, 50, 50, 60])
