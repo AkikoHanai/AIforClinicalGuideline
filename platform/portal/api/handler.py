@@ -365,7 +365,7 @@ def dashboard(user):
             ws = [w for w in wait if lead or me in w["submitted"]]
             if ws: add("3", "SR-5 の照合・確定", len(ws), "f45", {"pmid": ws[0]["pmid"], "outcome": ws[0]["outcome"]})
         if mine: add("4", "SR-8 の承認", ks, "sr8"); add("4", "SR-8 の不一致", ks2, "sr8")
-        if g & (ROLE_GROUP | ROLE_LEAD) and cur == "5": add("5", "EtD の下書きの提出", 1, "etd")
+        if mine and cur == "5": add("5", "EtD の下書きの提出", 1, "etd")   # 原稿を書く委員は、その項目の担当(企画書「2.執筆担当」)
         if "統括委員会" in g and cur == "6" and (frq or cid in decided): add("6", "EtD・推奨の確定", 1, "etd")
         up = next((k for k, _ in PERIODS if mineit[k]), "")
         if up: now_.append({"cq": cid, "title": c["title"], "period": up, "items": mineit[up]})
@@ -1469,7 +1469,7 @@ def etd(method, parts, body, user):
         sr = {r["outcome"]: r for r in query("SR8", f"{cqid}#")}
         return resp(200, {"etd": e, "gl2023": get("GL2023", cqid), "sr8": sr, "considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT})
     if method == "POST" and parts[2:3] == ["draft"]:
-        require(user, ROLE_GROUP | ROLE_LEAD)
+        if not is_assignee(user, c): require(user, ROLE_GROUP | ROLE_LEAD)
         if not any(etd_basis(cqid, c)[:2]) and not get("GL2023", cqid): return resp(409, {"error": "根拠にする記録(SR-8、SR-5、2023年版の記述)がありません"})
         e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}, "status": "下書き"}
         e["ai_draft"] = {"status": "作成中", "requested_by": user["name"], "at": now()}; put("ETD", cqid, e)
@@ -1478,7 +1478,7 @@ def etd(method, parts, body, user):
         else: run_draft_etd(ev)
         audit(user, "EtD下書きを依頼", cqid); return resp(202, {"status": "作成中"})
     if method == "PUT":
-        require(user, ROLE_GROUP | ROLE_LEAD)
+        if not is_assignee(user, c): require(user, ROLE_GROUP | ROLE_LEAD)   # 項目の原稿を書く委員は、その項目の担当(企画書「2.執筆担当」。統括委員長の指摘 2026-12-07:「未定の担当は存在しないはず」)
         e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}}
         if e.get("status") == "確定" and body.get("status") != "下書き": require(user, {"統括委員会"})
         for k in ("rec_draft", "scope_note", "narrative"):
@@ -1952,10 +1952,10 @@ def update(method, parts, body, user):
 # ---------- 手順書(委員がポータルから受け取る。個別に送らない) ----------
 # (ファイル名に含む語, 対象, 閲覧できる役割。None は全員)
 # 手順書は、作業の時期ごとの文書(統括委員長の決定 2026-12-07)。一覧は、時期の順に並べる
-SR_READ = {"統括委員会", "事務局", "SR委員長", "SR委員", "作成グループ"}; ETD_READ = {"統括委員会", "事務局", "SR委員長", "作成グループ"}
+SR_READ = {"統括委員会", "事務局", "SR委員長", "SR委員", "作成グループ"}
 DOCS = [("操作マニュアル", "全委員", None), ("手順書_時期1", "SR委員", SR_READ), ("手順書_時期2", "SR委員", SR_READ), ("SR委員長の業務手順", "SR委員長", ROLE_LEAD),
         ("論文PDFの入手", "SR委員", {"統括委員会", "事務局", "SR委員長", "SR委員"}), ("手順書_時期3", "SR委員", SR_READ), ("手順書_時期4", "SR委員", SR_READ),
-        ("手順書_時期5", "作成グループ", ETD_READ), ("手順書_時期6", "作成グループ", {"統括委員会", "事務局", "作成グループ"}),
+        ("手順書_時期5", "SR委員", SR_READ), ("手順書_時期6", "作成グループ", {"統括委員会", "事務局", "作成グループ"}),
         ("総説執筆者の手順書", "総論の執筆者", {"統括委員会", "事務局", "総説執筆者"}), ("用語の定義", "全委員", None), ("統括委員会の検討事項", "統括委員会", ROLE_ADMIN)]
 DOC_OLD_NAMES = {"統括委員会の検討事項": ["2_統括委員会へのお願い_スケジュールとアプリの精査.docx"], "手順書_時期1": ["4_SR委員の手順書.docx"]}   # 名前を変えた文書の、以前のファイル名(共有ドライブのファイルを、新しい名前に変えるため)
 

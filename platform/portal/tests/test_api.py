@@ -187,7 +187,7 @@ def test_etd_2023_reference_and_vote(env):
     c, r = call("POST", "/gl2023", {"items": [{"plan_id": "P1", "title": "牛車腎気丸", "rec": "2023年版の推奨文。", "strength": "2", "certainty": "C", "narrative": "解説の一文目。解説の二文目。", "votes": {"n": 15, "coi": 1, "sr": 2, "counts": [0, 12, 3, 0, 0], "denominator": 15}}]})
     assert c == 200 and r["imported"] == 1
     c, d = call("GET", "/etd/P1", who=R1); assert d["gl2023"]["paragraphs"][0]["id"] == "GL2023-P1-p001" and len(d["gl2023"]["paragraphs"]) == 2
-    assert call("PUT", "/etd/P1", {"rec_draft": "x"}, R1)[0] == 403 and call("POST", "/etd/P1/draft", {}, R1)[0] == 403  # 推奨文案は、作成グループと統括委員会が書く。SR委員は書けない
+    assert call("PUT", "/etd/P2", {"rec_draft": "x"}, R1)[0] == 403 and call("POST", "/etd/P2/draft", {}, R1)[0] == 403  # 担当でない項目の推奨文案は、SR委員は書けない(元雄は P1 の担当)
     body = {"rec_draft": "タキサン系薬剤によるCIPNの予防に冷却療法を提案する", "strength": "2 弱く推奨", "certainty": "C(弱)",
             "considerations": {"benefit_harm": {"text": "Grade2以上の減少", "evidence": ["12345678-p009", "GL2023-P1-p001"]}},
             }
@@ -1016,6 +1016,32 @@ def test_home_shows_one_current_task_per_item_in_the_order_of_the_six_periods(en
     assert "d.now || []" in js and "(d.approvals || []).filter((a) => a.can && a.page === \"soron\")" in js and "my_votes" not in js                 # 画面は、いま行う作業(now)だけを出す。時期の違う作業を、同時に並べない
 
 
+def test_assigned_members_write_and_submit_the_etd_draft_of_their_item(env):
+    """項目の原稿(EtD: 推奨文案、考慮事項、解説)を書く委員は、その項目の担当(企画書「2.執筆担当」。統括委員長の指摘 2026-12-07:「未定の担当は存在しないはず」)。
+    担当の委員(SR委員だけの役割でも)は、その項目の EtD を保存し、提出できる。担当でない項目は、保存できない。確定は、統括委員会だけ。ホームの時期⑤の作業は、その項目の担当に出す。"""
+    G = dict(email="g@example.org", groups=("作成グループ",)); now = lambda who: {r["cq"]: (r["period"], [(it["label"], it.get("n")) for it in r["items"]]) for r in call("GET", "/dashboard", who=who)[1]["now"]}
+    for o in H.get("CQ", "P1").get("outcomes") or []: H.put("SR8", f"P1#{o}", {"cq": "P1", "outcome": o, "certainty": "C(弱)"})                       # 時期①〜④の残りが 0 件の項目にする
+    row = next(c for c in call("GET", "/dashboard")[1]["cq"] if c["id"] == "P1"); assert row["now"] == "5"
+    # ホーム: 時期⑤の作業(EtD の下書きの提出)は、P1 の担当(元雄、菊池)に出る。担当でない委員(作成グループ、SR委員長、統括委員会)のホームには出ない
+    assert now(R1)["P1"] == ("5", [("EtD の下書きの提出", 1)]) and now(R2)["P1"] == ("5", [("EtD の下書きの提出", 1)]) and "P1" not in now(G) and "P1" not in now(LEAD) and "P1" not in now(CHAIR)
+    # 担当(SR委員だけの役割)が、P1 の EtD を保存する。担当でない項目と、確定は、行えない
+    assert call("PUT", "/etd/P1", {"rec_draft": "担当が書いた推奨文案", "narrative": "担当が書いた解説。", "considerations": {}}, R1)[0] == 200
+    assert call("PUT", "/etd/P2", {"rec_draft": "x"}, R1)[0] == 403 and call("POST", "/etd/P2/draft", {}, R1)[0] == 403 and call("PUT", "/etd/P1", {"status": "確定"}, R1)[0] == 403
+    e = call("GET", "/etd/P1", who=R2)[1]["etd"]; assert e["rec_draft"] == "担当が書いた推奨文案" and e.get("status", "下書き") == "下書き"
+    adm = call("GET", "/vote")[1]["admin"]; r1 = next(x for x in adm["etd"] if x["cq"] == "P1"); assert r1["rec"] and r1["narrative"] == 9 and r1["status"] == "下書き"   # 記入だけ(状態は下書き): 投票の画面は、提出を待つ項目として数える
+    assert any("EtD の下書きの提出を待つ項目が 10件" in b for b in adm["blockers"])
+    # もう 1人の担当が、同じ記録を直し、状態を「協議中」にして保存する(提出)。記録は、項目ごとに 1つ
+    assert call("PUT", "/etd/P1", {"rec_draft": "担当 2名でまとめた推奨文案", "status": "協議中"}, R2)[0] == 200
+    e = call("GET", "/etd/P1")[1]["etd"]; assert e["rec_draft"] == "担当 2名でまとめた推奨文案" and e["narrative"] == "担当が書いた解説。" and e["status"] == "協議中"
+    adm = call("GET", "/vote")[1]["admin"]; assert any("EtD の下書きの提出を待つ項目が 9件" in b for b in adm["blockers"]) and next(x for x in adm["etd"] if x["cq"] == "P1")["status"] == "協議中"
+    assert "P1" not in now(R1) and "P1" not in now(R2)                                                                                                # 提出の後は、担当のホームから、時期⑤の行が消える
+    a = [x for x in call("GET", "/audit")[1] if x["action"] == "EtDの更新" and x["target"] == "牛車腎気丸"]; assert {x["actor"] for x in a} == {"元雄良治", "菊池健"}  # 保存した委員と日時は、作成経過の記録に残る
+    # 作成グループ、SR委員長、統括委員会の委員は、これまでどおり、全ての項目を保存できる
+    assert call("PUT", "/etd/P2", {"rec_draft": "作成グループの記入"}, G)[0] == 200 and call("PUT", "/etd/P2", {"rec_draft": "SR委員長の記入"}, LEAD)[0] == 200
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert "const ed = isGroup() || own({ id: cqid });" in js   # 画面の記入欄も、担当に開く
+    assert ("手順書_時期5", "SR委員", H.SR_READ) in H.DOCS                                                                                              # 時期⑤の手順書は、SR委員にも配る
+
+
 def test_docs_missing_list_and_setup_verify(env):
     """手順書の画面は、登録されていないものを統括委員会・事務局にだけ示す。setup_portal.py の確認は、登録された件数を示し、足りないものを [NG] にする。"""
     import importlib; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SP = importlib.import_module("setup_portal")
@@ -1279,8 +1305,14 @@ def test_member_manuals_state_only_decided_facts():
     assert all(len(t) < 1700 for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}   # 長くしない
     # 投票の手順書(時期⑥)は、誰が開始し、誰が投票し、誰が終了し、何が決まるかを書く(統括委員長の指摘 2026-12-07)。「会議は開きません」は誤り
     for must in ("統括委員会が、全ての CQ の EtD の下書きの提出と、委員の COI を確認して、投票を開始します", "投票者は、統括委員会が COI を確認した、統括委員会と作成グループの委員です", "統括委員会が、投票を終了します", "ポータルが、CQ ごとに票を集計し、推奨の強さの成立を判定します",
-                 "最多の選択肢が、棄権を除いた票の 80% 以上", "不成立の CQ は、統括委員会が、次の回の投票を開始します", "投票の後に問題があるときは、会議を開きます", "FRQ の 5 項目は、投票の対象外です"): assert must in PD[6], must
-    assert not any("会議は開きません" in t for t in docs.values())
+                 "最多の選択肢が、棄権を除いた票の 80% 以上", "不成立の CQ は、統括委員会が、次の回の投票を開始します", "FRQ の 5 項目は、投票の対象外です"): assert must in PD[6], must
+    # 会議についての文は、置かない(統括委員長の指摘 2026-12-07:「Minds の会議の記載など存在しない。投票は全ての原稿が集まったあと　実施する。」)。開く、開かないの、どちらも書かない
+    assert not any("会議" in t for n, t in docs.items() if n.startswith("4_")) and "会議" not in open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    assert "投票は、全ての CQ の EtD の下書きが集まった後に、実施します" in PD[5]
+    # 項目の原稿(EtD)を書く委員は、その項目の担当(企画書「2.執筆担当」。統括委員長の指摘 2026-12-07:「未定の担当は存在しないはず」)
+    assert "ご担当の項目の「EtD・推奨」に、担当の先生が記入します" in PD[5] and "SR委員の先生方へ" in PD[5] and "ご担当の項目の EtD(推奨文案、考慮事項、解説)の下書きを作成します" in PD[4]
+    assert "統括委員会・作成グループ | EtD・推奨" not in docs["1_操作マニュアル.docx"] and "⑤ EtD" in docs["1_操作マニュアル.docx"]
+    assert not any("決定を待っています" in t and "項目ごとの担当" in t for t in docs.values())
     # 委員に渡す文書は、肯定文で書く(統括委員長の指示 2026-12-07)。否定の表現は、出典の文(前回Scope、統括委員長の指示・決定)をそのまま載せた文だけ
     sys.path.insert(0, os.path.join(HERE, "..", "..", "governance")); import claim_audit as CA
     neg = sorted({u for _, us in CA.documents() for u in us if CA.negative(u)})   # 同じ文(文献を選ぶ基準)は、時期①と時期②の手順書の両方にある

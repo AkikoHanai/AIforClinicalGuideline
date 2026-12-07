@@ -370,10 +370,10 @@
     },
 
     async etd(m) {
-      const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const d = await api("/etd/" + cqid); const e = d.etd; const g = d.gl2023; const ed = isGroup();
+      const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const d = await api("/etd/" + cqid); const e = d.etd; const g = d.gl2023; const ed = isGroup() || own({ id: cqid });   // 記入できる委員: その項目の担当(企画書「2.執筆担当」)、作成グループ、SR委員長、統括委員会
       const cons = S.meta.etd_considerations;
       m.innerHTML = `<h2>EtD・推奨</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${tag(e.status)}</div>
-        <ol class="steps"><li>2023年版の記述と、<a href="#sr8?cq=${esc(cqid)}">SR-8</a> の確実性を確認する</li><li>「2028年版(案)」に記入し、状態を「協議中」にして保存する(EtD の下書きの提出)</li>
+        <ol class="steps"><li>2023年版の記述と、<a href="#sr8?cq=${esc(cqid)}">SR-8</a> の確実性を確認する</li><li>項目の担当の委員が、「2028年版(案)」に記入し、状態を「協議中」にして保存する(EtD の下書きの提出)</li>
           <li>統括委員会が、全ての CQ の提出を確認して、<a href="#vote">推奨の投票</a>を開始する</li><li>統括委員会が確定する</li></ol><div class="row">${manual("手順", 5)} <a class="tag" href="#view?u=cq/${esc(cqid)}">Update 版(Word)</a></div>
         <div class="split">
           <div class="card"><h3>2023年版</h3>${g ? `<p><b>推奨文</b> ${esc(g.rec)}</p><p>推奨の強さ ${esc(g.strength)} / エビデンスの確実性 ${esc(g.certainty)} ${g.votes ? `/ 投票 ${g.votes.denominator} 名(強さ 1〜5 の順: ${(g.votes.counts || []).join("・")}。除外: COI ${g.votes.coi}、SR担当 ${g.votes.sr})` : ""}</p>
@@ -645,7 +645,7 @@
           <li>統括委員会が、投票を終了する。ポータルが、項目ごとに集計し、推奨の強さの成立を判定する</li><li>成立した強さが、<a href="#etd">EtD・推奨</a>に入る。不成立の項目は、統括委員会が次の回を開始する(最大${d.max_rounds}回)</li></ol>
         <p class="note">投票の対象は、推奨を作る CQ(${d.targets}項目)です。投票者は、統括委員会が COI を確認した、統括委員会と作成グループの委員です。</p>
         <p class="note">成立の条件(項目ごと): 投票した委員が投票者の 75% 以上、かつ、最多の選択肢が、棄権を除いた票の 80% 以上。</p>
-        <p class="note">投票の後に問題があるときは、会議を開きます。${d.max_rounds}回目も不成立の項目は「推奨なし」です。</p>
+        <p class="note">${d.max_rounds}回目も不成立の項目は「推奨なし」です。</p>
         <div class="row">${manual("投票の手順", 6)}</div>
         ${prep}<div class="card"><h3>あなたの投票</h3>${myCard}</div>${closing}${over}
         ${ended.length ? `<div class="card"><h3>結果</h3><p class="small">選択肢: ${L.map(esc).join("、")}</p>${ended.map((r) => `<h4>第${r.round}回(${day(r.opened_at)}〜${day(r.closed_at)}。${r.items.length}項目、投票者 ${r.voters}名、投票済み ${r.voted}名)</h4>${resultHtml(r)}`).join("")}</div>` : ""}`;
