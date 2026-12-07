@@ -435,7 +435,7 @@ def test_sr5_drafts_are_redone_when_the_criteria_change(env, monkeypatch):
         c, r = call("POST", "/admin/prepare", {"cq": "P1"}); assert c == 200
         if r["status"] != "途中": break
     a = lambda pm, o: H.get("F45", H.f45_key("P1", pm, o, "AI")); assert r["status"] == "完了"
-    assert a("41000001", o1)["criteria"] == draft45.CRITERIA == "LLM_ROB minds2017 r3" and "mark" not in a("41000001", o1) and a("41000001", o1)["items"]["itt"]["v"] == -1 and a("41000002", o1)["criteria"] == draft45.CRITERIA   # 作り直した
+    assert a("41000001", o1)["criteria"] == draft45.CRITERIA == "LLM_ROB minds2017 r4" and "mark" not in a("41000001", o1) and a("41000001", o1)["items"]["itt"]["v"] == -1 and a("41000002", o1)["criteria"] == draft45.CRITERIA   # 作り直した
     assert a("41000001", o2)["mark"] == "以前" and ("41000001", o2) not in calls                                                    # 確定した記録があるアウトカムは、作り直さない
     bad = a("41000002", o2); assert (bad["status"], bad["mark"], bad["redo_tries"]) == ("下書き", "以前", H.PREP_TRIES) and "JSON" in bad["redo_error"] and bad["items"]["itt"]["v"] == 0   # 作り直せないときは、以前の下書きを残す
     n = len(calls); assert call("POST", "/admin/prepare", {"cq": "P1"})[1]["status"] == "完了" and len(calls) == n and calls.count(("41000002", o2)) == H.PREP_TRIES   # 済んだ後は、AI を呼ばない
@@ -2263,7 +2263,7 @@ def test_etd_draft_is_written_like_the_2023_edition(env, monkeypatch):
     assert (out["counted"], out["uncounted"], out["rev"]) == (["11111111", "22222222"], ["44444444"], draft45.ETD_REV) and not re.search(r"F45|SR8|GL2023|AI下書き|PMID", out["narrative"] + out["rec_draft"])
     # (3) SR-5 の下書き: 研究デザインと、信頼区間の水準と、根拠の段落 ID を、決まった形にそろえる
     n = draft45.normalize({"design": "in vitro study", "items": {"itt": {"v": 0, "evidence": "[1-a002], 1-a009", "quote": "x"}}, "numbers": {"evidence": ["【1-a003】"]}, "effect": {"measure": "HR", "ci_level": "90%"}}, [{"id": "1-a002"}, {"id": "1-a003"}])
-    assert (n["design"], n["items"]["itt"]["evidence"], n["numbers"]["evidence"], n["effect"]["ci_level"]) == ("other", ["1-a002"], ["1-a003"], 90)
+    assert (n["design"], n["items"]["itt"]["evidence"], n["numbers"]["evidence"], n["effect"]["ci_level"]) == ("in vitro study", ["1-a002"], ["1-a003"], 90)   # 研究デザインは、AI が返した語のまま(プログラムが、選択肢に置き換えない)
     assert draft45.normalize({"design": "meta_analysis", "effect": {"ci_level": None}}, [])["effect"]["ci_level"] is None and "effect.ci_level" in draft45.PROMPT and "meta_analysis(システマティックレビュー・メタアナリシス)" in draft45.PROMPT
     # (4) SR-8 の下書き: 理由の文に、内部の ID と記録の状態を残さない
     monkeypatch.setattr(draft45, "converse", lambda system, prompt, max_tokens, model_id=None, **k: seen.update(p8=prompt) or json.dumps({"rob": -1, "certainty": "C", "reasons": {"rob": "非盲検の試験を含む(PMID 11111111) [F45-11111111-CIPN](AI下書き)"}}, ensure_ascii=False))
@@ -2402,8 +2402,8 @@ def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_ca
     r = prepare(); order = [x for i, x in enumerate(phases) if x and (i == 0 or phases[i - 1] != x)]
     assert r["status"] == "完了" and order == ["SR-5", "論文情報", "SR-8", "推奨文案"] and seen.count("41000002") == 1 and seen.count("41000003") == H.PREP_TRIES and "41000001" not in seen   # SR-5 の下書きに研究特性がある文献は、専用の抽出を行わない
     pp = {p["pmid"]: p for p in H.query("PAPER", "P1#")}; i1, i2, i3 = (pp[k]["info"] for k in ("41000001", "41000002", "41000003"))
-    assert (i1["status"], i1["from"], i1["basis"], i1["chars"]["design"], i1["chars"]["n_total"], i1["chars"]["chemo_class"], i1["chars"]["comparator_detail"], i1["chars"]["followup"]) == ("抽出済", "SR-5 の下書き", "抄録", "RCT", "65", "不明", "", "")   # 選択肢にそろえ、null を空にする
-    assert (i2["status"], i2["from"], i2["chars"]["design"], i2["chars"]["n_total"], i2["src"]["n_total"]) == ("抽出済", "論文情報の抽出", "RCT", "65", {"evidence": ["41000002-a002"], "quote": "Sixty-five patients"})
+    assert (i1["status"], i1["from"], i1["basis"], i1["chars"]["design"], i1["chars"]["n_total"], i1["chars"]["chemo_class"], i1["chars"]["comparator_detail"], i1["chars"]["followup"]) == ("抽出済", "SR-5 の下書き", "抄録", "open-label, randomized phase II study", "65", "タキサン", "", "")   # AI が返した語のまま(選択肢に置き換えない)。null は、空にする
+    assert (i2["status"], i2["from"], i2["chars"]["design"], i2["chars"]["n_total"], i2["src"]["n_total"]) == ("抽出済", "論文情報の抽出", "randomized trial", "65", {"evidence": ["41000002-a002"], "quote": "Sixty-five patients"})
     assert (i3["status"], i3["tries"], i3["rev"]) == ("失敗", H.PREP_TRIES, draft45.INFO_REV) and "読み取れませんでした" in i3["error"]
     assert basis["41000002"]["n_total"] == "65" and basis["41000001"]["cancer"] == "肺癌"                                              # SR-8・推奨文案の資料にも、同じ論文情報を使う
     st = call("GET", "/admin/sr-status")[1]["P1"]; assert (st["paper_rows"], st["paper_rows_ai"], st["info_left"], st["prep_left"]) == (3, 2, 0, 0)
@@ -2415,18 +2415,21 @@ def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_ca
     rows = lambda who=R1: {p["pmid"]: p for p in call("GET", "/papers/P1", None, who)[1]}
     v = rows(); assert (v["41000001"]["ai_state"], v["41000002"]["ai_state"], v["41000003"]["ai_state"]) == ("あり", "あり", "作成できず") and "読み取れませんでした" in v["41000003"]["ai_error"] and v["41000003"]["chars_ai"] is None
     assert v["41000002"]["chars_ai"]["n_total"] == "65" and v["41000002"]["chars_src"]["n_total"]["quote"] == "Sixty-five patients" and v["41000002"]["info_from"] == "論文情報の抽出" and v["41000001"]["info_from"] == "SR-5 の下書き" and v["41000001"]["has_text"] is True
-    # ---- 編集。担当の委員: 自分の内容として承認する(2名が一致すると確定)。SR委員長・統括委員会: 下書きを直す(全員に表示)。氏名の登録がない統括委員会のアカウントでも、編集できる
+    # ---- 編集。下書きを修正する作業は、担当の委員の主業務の 1つ(統括委員長の指示 2026-12-07)。直した下書きは、表に出る。承認は、別に行う(2名が一致すると確定)。氏名の登録がない統括委員会のアカウントでも、編集できる
     ADM = dict(email="adm2@example.org", groups=("統括委員会",)); full = {"design": "RCT", "cancer": "肺癌", "chemo_class": "タキサン系", "chemo_drugs": "paclitaxel", "n_total": "55", "n_int": "27", "intervention_detail": "牛車腎気丸 7.5 g/日", "comparator_detail": "投与なし", "followup": "6 コースの終了時"}
-    assert call("GET", "/me", None, ADM)[1]["name"] == "" and call("PUT", "/papers/P1/41000001", {"chars": full, "mode": "draft"}, R1)[0] == 403                    # 下書きの修正は、SR委員長・統括委員会
+    OUT = dict(email="x@example.org", groups=("SR委員",)); assert call("GET", "/me", None, ADM)[1]["name"] == "" and call("PUT", "/papers/P1/41000003", {"chars": full, "mode": "draft"}, OUT)[0] == 403   # この CQ・FRQ の担当でない委員は、直せない
+    c, r = call("PUT", "/papers/P1/41000002", {"chars": {**full, "n_total": "64"}, "mode": "draft"}, R1); assert c == 200 and r["chars_ai"]["n_total"] == "64" and r["chars_draft"]["by_name"] == "元雄良治"   # 担当の委員が、下書きを直す
+    v2 = rows(R2)["41000002"]; assert v2["chars_ai"]["n_total"] == "64" and v2["chars_draft"]["by_name"] == "元雄良治" and v2["chars_cand"]["n_total"] == "65" and v2["chars_cand"]["design"] == "randomized trial" and v2["chars_mine"] is None   # もう 1名の担当にも、直した下書きが出る。AI の候補は、別に示す
+    c, r = call("PUT", "/papers/P1/41000002", {"chars": {**full, "design": "randomized trial"}, "mode": "draft"}, R1); assert c == 400 and "研究デザインは、選択肢から選んでください" in r["error"]   # 委員が決める欄は、選択肢から選ぶ(AI の語を、そのまま記録しない)
     c, r = call("PUT", "/papers/P1/41000001", {"chars": {k: "" for k in full}, "mode": "draft"}, ADM); assert c == 400 and "全ての欄が空です" in r["error"] and call("PUT", "/papers/P1/41000001", {"chars": {}}, R1)[0] == 400   # 空の内容を、記録しない
     c, r = call("PUT", "/papers/P1/41000001", {"chars": full, "mode": "draft"}, ADM); assert c == 200 and r["chars_ai"] == full and r["chars_draft"]["by_name"] == "統括委員会"
     v = rows(); assert v["41000001"]["chars_ai"] == full and v["41000001"]["chars_draft"]["by_name"] == "統括委員会" and v["41000001"]["chars_mine"] is None and "@" not in json.dumps(v["41000001"], ensure_ascii=False)   # メールアドレスを、ほかの委員の画面に出さない
     assert any(a["action"] == "研究特性の下書きの修正" and "n_total=55" in a["detail"] for a in call("GET", "/audit")[1])
     assert call("PUT", "/papers/P1/41000001", {"chars": full}, R1)[1]["chars_state"] == "" and call("PUT", "/papers/P1/41000001", {"chars": full}, R2)[1]["chars_state"] == "一致" and H.get("PAPER", "P1#41000001")["chars"] == full
     c, r = call("PUT", "/papers/P1/41000002", {"chars": {**full, "n_total": "60"}}, ADM); assert c == 200 and H.get("PAPER", "P1#41000002")["chars_ok"][uid_of("adm2@example.org")]["name"] == "統括委員会"   # 承認も、氏名の登録がなくても記録できる
-    # ---- 抽出し直す(委員が押す)。失敗したら、以前の内容に戻す。SR委員長・統括委員会が直した下書きがある文献は、SR委員長・統括委員会だけ
-    assert call("POST", "/papers/P1/41000001/reextract", {}, R1)[0] == 409 and call("POST", "/papers/P1/41000003/reextract", {}, dict(email="x@example.org", groups=("SR委員",)))[0] == 403
-    c, r = call("POST", "/papers/P1/41000001/reextract", {}, LEAD); p1 = H.get("PAPER", "P1#41000001"); assert c == 202 and p1["info"]["from"] == "論文情報の抽出" and "chars_draft" not in p1 and rows()["41000001"]["chars_ai"]["n_total"] == "65"
+    # ---- 抽出し直す(委員が押す)。直した下書きは、読み取り直した AI の候補に置き換わる。失敗したら、以前の内容に戻す
+    assert call("POST", "/papers/P1/41000003/reextract", {}, OUT)[0] == 403
+    c, r = call("POST", "/papers/P1/41000001/reextract", {}, R1); p1 = H.get("PAPER", "P1#41000001"); assert c == 202 and p1["info"]["from"] == "論文情報の抽出" and "chars_draft" not in p1 and rows()["41000001"]["chars_ai"]["n_total"] == "65"
     monkeypatch.setattr(draft45, "extract_info", lambda *a, **k: (_ for _ in ()).throw(ValueError("応答が JSON でない"))); call("POST", "/papers/P1/41000002/reextract", {}, R1)
     i2b = H.get("PAPER", "P1#41000002")["info"]; assert i2b["status"] == "抽出済" and i2b["chars"]["n_total"] == "65" and "応答が JSON でない" in i2b["redo_error"] and "prev" not in i2b
     monkeypatch.setattr(draft45, "extract_info", fake_info)
@@ -2435,7 +2438,7 @@ def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_ca
     assert call("DELETE", "/papers/P1/41000003", None, R1)[0] == 404                                                               # 先に用意しただけの行(登録していない)は、取り消すものがない
     assert call("POST", "/papers/P1/43000001/upload-url", {"title": ""}, R1)[0] == 200 and H.get("PAPER", "P1#43000001")["registered_by"] == "元雄良治" and H.get("ABS", "P1#43000001")
     prepare(); assert rows()["43000001"]["ai_state"] == "あり" and H.get("F45", H.f45_key("P1", "43000001", o, "AI"))["status"] == "下書き"
-    assert call("DELETE", "/papers/P1/43000001", None, dict(email="x@example.org", groups=("SR委員",)))[0] == 403
+    assert call("DELETE", "/papers/P1/43000001", None, OUT)[0] == 403
     c, r = call("DELETE", "/papers/P1/43000001", None, R1); assert c == 200 and r["kept"] is False and H.get("PAPER", "P1#43000001") is None and H.get("F45", H.f45_key("P1", "43000001", o, "AI")) is None and H.get("ABS", "P1#43000001") is None and "43000001" not in rows()
     a = next(x for x in call("GET", "/audit")[1] if x["action"] == "論文の登録の取り消し"); assert "PMID 43000001" in a["target"] and "行を除いた" in a["detail"] and "登録者: 元雄良治" in a["detail"]
     # PDF を登録した採用候補の文献: 取り消すと、PDF・本文・その本文から作った下書きを除き、行は残す(抄録から、用意し直す)
@@ -2454,11 +2457,13 @@ def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_ca
     assert call("DELETE", "/papers/P1/43000003", None, LEAD)[0] == 200 and H.get("PAPER", "P1#43000003") is None
     # ---- 画面
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
-    for t in ('data-act="chars" class="primary">研究特性を編集</button>', 'data-act="unreg">登録を取り消す</button>', 'data-save="draft" class="primary">下書きを修正する(SR委員長・統括委員会)</button>', 'data-save="reextract">論文情報を抽出し直す</button>',
+    for t in ('data-act="chars" class="primary">研究特性を編集</button>', 'data-act="unreg">登録を取り消す</button>', 'data-save="draft" class="primary">下書きを修正する</button><button data-save="approve" class="approve">承認する</button>', "AI の候補: ${esc(k === \"design\" ? DESIGN[cand[k]] || cand[k] : cand[k])}", 'data-save="reextract">論文情報を抽出し直す</button>',
               'id="infoLine">表の ${list.length} 行のうち、研究特性がある行', 'tr.after(e); e.scrollIntoView(', "const has = (o) => Object.values(o || {}).some(Boolean);"): assert t in js, t
     assert "charsBox" not in js   # 入力欄は、行のすぐ下に開く(以前は、表の下に開き、画面の外だった)
-    # ---- 研究デザインの語を、選択肢にそろえる。専用の抽出の応答の検査
-    assert [draft45.design_code(x) for x in ("RCT", "randomized phase II study", "非ランダム化比較試験", "後ろ向き観察研究", "meta-analysis", "in vitro study", "", None)] == ["RCT", "RCT", "non_RCT", "non_RCT", "meta_analysis", "other", "", ""]
+    # ---- AI は、候補と根拠の提示だけを行う。AI が返した語を、プログラムが選択肢に置き換えない(統括委員長の指示 2026-12-07)。専用の抽出の応答の検査
+    assert not hasattr(draft45, "design_code") and "isLead() ? '<button data-save=\"draft\"" not in js and "SR委員長・統括委員会)</button>" not in js
+    raw = draft45.normalize_info({"design": {"v": "randomized phase II study"}, "chemo_class": "taxane"}, []); assert (raw["chars"]["design"], raw["chars"]["chemo_class"]) == ("randomized phase II study", "taxane")
+    assert draft45.normalize({"design": "randomized phase II study"}, [])["design"] == "randomized phase II study" and draft45.normalize({"design": None}, [])["design"] is None
     monkeypatch.undo(); monkeypatch.setattr(draft45, "converse", lambda system, prompt, max_tokens, model_id=None, **k: seen.append(prompt) or '{"design": {"v": "RCT", "evidence": ["1-a001", "9-a009"], "quote": "randomized"}, "n_total": "65名", "chemo_class": {"v": "タキサン系"}}')
     out = draft45.extract_info("牛車腎気丸", "p", "i", [{"id": "1-a001", "section": "methods", "page": 0, "text": "Sixty-five patients were randomized."}])
     assert out["chars"]["design"] == "RCT" and out["chars"]["n_total"] == "65" and out["chars"]["chemo_class"] == "タキサン系" and out["src"]["design"] == {"evidence": ["1-a001"], "quote": "randomized"} and "[1-a001] (methods, p.0) Sixty-five patients were randomized." in seen[-1] and "推測で埋めない" in draft45.INFO_SYSTEM

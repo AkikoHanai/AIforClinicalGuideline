@@ -66,7 +66,7 @@ CHEMO_CLASSES = ["白金製剤", "タキサン系", "ビンカアルカロイド
 #  3. 判定例(few-shot)は、使わない(運動の介入の例であり、取り出していない)。
 #  4. 出力は、ポータルの形(JSON。根拠の段落 ID と原文の引用)のままにする。まとめの 2項目は、LLM_ROB ではプログラムが計算するが、ポータルでは、これまでどおり AI が下書きする。
 ROB = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rob_criteria.json"), encoding="utf-8"))
-CRITERIA = "LLM_ROB minds2017 r3"   # SR-5 の下書きの判定基準の版(r2: 運動の介入・がんサバイバーを例にした文を除いた版)。下書きの記録に付ける。版が変わったときは、以前の版で作った下書きを、書類の用意(setup_portal.sh)が作り直す
+CRITERIA = "LLM_ROB minds2017 r4"   # SR-5 の下書きの判定基準の版(r2: 運動の介入・がんサバイバーを例にした文を除いた版)。下書きの記録に付ける。版が変わったときは、以前の版で作った下書きを、書類の用意(setup_portal.sh)が作り直す
 BLINDING = ("blinding_participants", "blinding_assessors")
 BLINDING_RULE = "二重盲検=0、単盲検=-1、非盲検(オープンラベル)=-1、記載がない=-1 とし、-2 は使わない(統括委員長の決定)"
 
@@ -142,17 +142,6 @@ items の各値は {{"v": 0|-1|-2|null, "evidence": ["段落ID"], "quote": "原�
 DESIGNS = ("RCT", "non_RCT", "meta_analysis", "other")
 
 
-def design_code(v):
-    """研究デザインを、選択肢(RCT / non_RCT / meta_analysis / other)にそろえる。AI が、選択肢でない語(例: randomized phase II study、後ろ向き観察研究)で返したときは、語から決める。空は、空のまま。"""
-    v = str(v or "").strip()
-    if v in DESIGNS or not v or v == "null": return v if v in DESIGNS else ""
-    t = v.lower()
-    if re.search(r"meta[- ]?analy|systematic review|メタ|システマティック", t): return "meta_analysis"
-    if re.search(r"non[- ]?random|非ランダム|非無作為|cohort|case[- ]control|single[- ]arm|retrospective|prospective|observational|cross[- ]sectional|コホート|症例対照|後ろ向き|前向き|観察|単群|横断", t): return "non_RCT"
-    if re.search(r"random|rct|ランダム化|無作為", t): return "RCT"
-    return "other"
-
-
 def draft(cq_title, population, intervention, outcome, paras, model_id=None):
     item_fields = ", ".join(f'"{k}": {{"v": null, "evidence": [], "quote": ""}}' for k in ITEM_KEYS)
     body = "\n".join(f"[{p['id']}] ({p['section']}, p.{p['page']}) {p['text']}" for p in paras)
@@ -183,7 +172,7 @@ def normalize(out, paras):
     out["items"] = items
     nb = out.get("numbers") or {}
     out["numbers"] = {"evidence": ids(nb.get("evidence")), "quote": str(nb.get("quote") or "")[:400]}
-    out["design"] = design_code(out.get("design")) or None
+    d = out.get("design"); out["design"] = (str(d).strip()[:100] or None) if d not in (None, "null") else None   # AI が返した語のまま残す(選択肢でない語を、プログラムが選択肢に置き換えない。選ぶのは、委員)
     if isinstance(out.get("effect"), dict):
         lv = out["effect"].get("ci_level"); lv = re.sub(r"[^0-9.]", "", str(lv)) if lv not in (None, "") else ""
         out["effect"]["ci_level"] = (int(float(lv)) if lv and 50 <= float(lv) <= 99.9 else None)
@@ -194,7 +183,7 @@ def normalize(out, paras):
 # 「論文」の表に出す情報(研究デザイン、がん種、化学療法、対象者数、介入、対照、評価時点)を、論文の段落(PDF の本文。登録の前は、抄録)から読み取る。
 # SR-5 の下書きが、同じ情報(study)を返したときは、それを使う。SR-5 の下書きに情報がないとき、下書きを作れなかったとき、委員が「抽出し直す」を押したときに、この抽出を行う。
 # 結果は下書きであり、委員が、論文と照らして確かめ、直す(欄ごとに、読み取った段落 ID と、原文の引用を付ける)。
-INFO_REV = "論文情報 1"
+INFO_REV = "論文情報 2"   # 2: 研究デザインと化学療法の分類を、AI が返した語のまま残す
 INFO_KEYS = ("design", "cancer", "chemo_drugs", "chemo_class", "n_total", "n_int", "intervention_detail", "comparator_detail", "followup")
 INFO_SYSTEM = "あなたは、診療ガイドラインのシステマティックレビューで、論文から研究特性を読み取る。渡された段落に書かれていることだけを写し、書かれていない欄は空にする。推測で埋めない。指定の JSON だけを返す。"
 INFO_PROMPT = """CQ: {cq_title}
@@ -231,14 +220,13 @@ def extract_info(cq_title, population, intervention, paras, model_id=None):
 
 
 def normalize_info(out, paras):
-    """AI の出力を検査する。研究デザインと化学療法の分類を、選択肢に限る。人数は、数字だけにする。本文にない段落 ID は、捨てる。値は、文字列にそろえる(欄だけを返したとき(値を直接書いたとき)も、受け付ける)。"""
+    """AI の出力を検査する。人数は、数字だけにする。本文にない段落 ID は、捨てる。値は、文字列にそろえる(欄だけを返したとき(値を直接書いたとき)も、受け付ける)。
+    研究デザインと化学療法の分類は、AI が返した語のまま残す(統括委員長の指示 2026-12-07: AI は、候補と根拠の提示だけを行う。決めるのは、委員。AI が選択肢でない語で返したとき、プログラムが、語から選択肢を決めない)。"""
     valid = {p["id"] for p in paras}; chars = {}; src = {}
     for k in INFO_KEYS:
         it = (out or {}).get(k); it = it if isinstance(it, dict) else {"v": it}
         v = it.get("v"); v = "" if v in (None, "null", "記載なし", "不明な場合は空") else str(v).strip()
-        if k == "design": v = design_code(v)
-        elif k == "chemo_class": v = v if v in CHEMO_CLASSES else ("" if not v else "不明")
-        elif k in ("n_total", "n_int"): m = re.search(r"\d[\d,]*", v); v = m.group(0).replace(",", "") if m else ""
+        if k in ("n_total", "n_int"): m = re.search(r"\d[\d,]*", v); v = m.group(0).replace(",", "") if m else ""
         ev = it.get("evidence"); ev = re.split(r"[,、\s]+", ev) if isinstance(ev, str) else (ev or [])
         chars[k] = v[:300]; src[k] = {"evidence": [e for e in dict.fromkeys(str(x).strip().strip("[]()()【】「」 ") for x in ev) if e in valid][:5], "quote": str(it.get("quote") or "")[:300]}
     return {"chars": chars, "src": src}
@@ -288,7 +276,7 @@ JSON を 1つだけ返す:
 
 FRQ_RULE = "- この項目は FRQ(Future Research Question)である。推奨は作らない。rec_draft には、現在のエビデンスの要約と、今後の研究で明らかにする課題を書く。"
 DESIGN_JA = {"RCT": "RCT", "non_RCT": "非ランダム化比較試験", "meta_analysis": "システマティックレビュー・メタアナリシス", "other": "その他(比較のある臨床研究でない)"}
-COUNTED = ("RCT", "non_RCT", "meta_analysis")   # 解説で、根拠に数える研究デザイン。デザインの記載がない研究も、数える(委員が確かめる)
+UNCOUNTED = ("other",)   # 解説で、根拠に数えない研究デザイン(AI の候補、または委員の確定が「その他」の文献)。ほかの語(選択肢でない語を含む)と、記載がない文献は、数える(委員が確かめる)
 GRADE_JA = {0: "懸念なし", -1: "懸念あり", -2: "深刻な懸念あり", 1: "上げる要因あり", 2: "強く上げる要因あり"}
 CITE = re.compile(r"\[\s*PMID\s*[::]?\s*(\d{5,9})\s*\]")
 REFMARK = re.compile(r"(?<=[ぁ-んァ-ヶー一-龥a-zA-Z）)」])\^?\d{1,3}[)）]\^?(?:\s*[～〜~，、,\-－]?\s*\^?\d{1,3}[)）]\^?)*")   # 2023年版の本文の、文献の番号(1）～5）、6）7）、^1)^ の形)
@@ -362,7 +350,7 @@ def draft_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None):
     引用は、本文では番号(1)、2)…)、引用文献の一覧(refs)では PMID で示す。比較のある臨床研究でない文献(研究デザインが「その他」)は、根拠に数えない(uncounted に PMID を返す)。"""
     pm = {p["pmid"]: p for p in papers}; g = gl2023 or {}; bib = {**(biblio or {}), **{p["pmid"]: p for p in papers if p.get("authors")}}
     design = lambda f: (pm.get(f["pmid"], {}).get("chars") or {}).get("design") or ""
-    counted = [f for f in finals if design(f) in COUNTED or not design(f)]; others = [f for f in finals if f not in counted]
+    counted = [f for f in finals if design(f) not in UNCOUNTED]; others = [f for f in finals if f not in counted]
     refs23 = [str(x) for r in g.get("recs") or [] for x in r.get("pmids") or []]
     who = lambda p: (first_author((bib.get(p) or {}).get("authors")) + " ら" if (bib.get(p) or {}).get("authors") else "") + (f"({bib[p].get('year')})" if (bib.get(p) or {}).get("year") else "")
     studies = "\n".join(study_line(f, pm.get(f["pmid"], {"pmid": f["pmid"]})) for f in counted) or "(なし)"
@@ -412,7 +400,7 @@ def draft_sr8(cq, outcome, finals, papers, cert, model_id=None):
     """SR-8 の下書き。渡された SR-5(確定した記録。委員の確定前は、AI下書き。state で区別する)だけを根拠にする。値は 0/-1/-2(上昇要因は 0/1/2)と、確実性の選択肢に限る。"""
     pm = {p["pmid"]: p for p in papers}
     line = lambda f: (f"PMID {f['pmid']} | {pm.get(f['pmid'], {}).get('title', '')} / デザイン {(pm.get(f['pmid'], {}).get('chars') or {}).get('design', '')} / がん種 {(pm.get(f['pmid'], {}).get('chars') or {}).get('cancer', '')}"
-                      f" / 化学療法の分類 {(pm.get(f['pmid'], {}).get('chars') or {}).get('chemo_class', '')} / バイアスリスクまとめ {f['items']['bias_summary']['v']} / 非直接性まとめ {f['items']['ind_summary']['v']}"
+                      f" / 化学療法の分類 {(pm.get(f['pmid'], {}).get('chars') or {}).get('chemo_class', '')} / バイアスリスクまとめ {((f.get('items') or {}).get('bias_summary') or {}).get('v')} / 非直接性まとめ {((f.get('items') or {}).get('ind_summary') or {}).get('v')}"
                       f" / 対照群 {(f.get('counts') or {}).get('ctrl_num')}/{(f.get('counts') or {}).get('ctrl_den')} 介入群 {(f.get('counts') or {}).get('int_num')}/{(f.get('counts') or {}).get('int_den')}"
                       f" / 効果 {(f.get('effect') or {}).get('measure')} {(f.get('effect') or {}).get('value')} [{(f.get('effect') or {}).get('ci_low')}, {(f.get('effect') or {}).get('ci_high')}]"
                       + (f"({(f.get('effect') or {}).get('ci_level')}%信頼区間)" if (f.get("effect") or {}).get("ci_level") not in (None, "", "null") else "(信頼区間の水準の記載なし)") + f" / 測定尺度 {f.get('instrument') or (f.get('study') or {}).get('instrument') or ''}")

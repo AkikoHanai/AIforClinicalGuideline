@@ -973,7 +973,7 @@ def papers(method, parts, body, user):
             bad = info.get("error") if info.get("status") == "失敗" else next((e for s_, e in sts if s_ == "失敗"), None)
             ai_state = ("あり" if ch_ai else "作成中" if info.get("status") == "抽出中" or any(s_ == "作成中" for s_, _ in sts) else "作成できず" if bad is not None else "除外" if "除外" in (scr["s1"], scr["s2"])
                         else "抄録なし" if not p.get("text_key") and (cd.get("meta_fetched") or p.get("abs_tried")) and not cd.get("has_abstract") and not p.get("has_abstract") else "作成中" if going else "未作成")
-            out.append({**paper_view(p, user, ch_ai), "chars_src": src, "info_from": info.get("from", "") if ch_ai and info.get("status") == "抽出済" else ("SR-5 の下書き" if ch_ai else ""), "info_basis": info.get("basis", "") if ch_ai else "",
+            out.append({**paper_view(p, user, ch_ai), "chars_src": src, "chars_cand": ai_cand(p, ai.get(p["pmid"])), "info_from": info.get("from", "") if ch_ai and info.get("status") == "抽出済" else ("SR-5 の下書き" if ch_ai else ""), "info_basis": info.get("basis", "") if ch_ai else "",
                         "ai_state": ai_state, "ai_error": str(bad or "")[:200], "has_text": bool(p.get("text_key")), "title": p.get("title") or cd.get("title", ""), **{k: cd.get(k) or p.get(k, "") for k in ("authors", "journal", "year")},
                         "has_pdf": bool(p.get("s3_key")) and (p.get("s3_key") in pdfs if pdfs is not None else True), "prepared": bool(p.get("prepared")), "screen": scr, "sr5": {**sr5.get(p["pmid"], {"submitted": [], "final": False}), "ai": "下書き" if any(s_ == "下書き" for s_, _ in sts) else "作成中" if any(s_ == "作成中" for s_, _ in sts) else "失敗" if any(s_ == "失敗" for s_, _ in sts) else "",
                                                                           "ai_error": next((e for s_, e in sts if s_ == "失敗"), "")}})   # sr5.ai: SR-5 の AI下書きの状態(研究特性の状態 ai_state とは別)
@@ -1039,9 +1039,9 @@ def papers(method, parts, body, user):
             if ch["chemo_class"] and ch["chemo_class"] not in CHEMO_CLASSES: return resp(400, {"error": "化学療法の分類は " + "/".join(CHEMO_CLASSES)})
             who_name = disp(user)   # 氏名の登録がない統括委員会(最初の設定)は、役割の名で表示する
             if not any(ch.values()): return resp(400, {"error": "全ての欄が空です。論文と照らして、欄を入力してください"})   # 空の内容を、承認・修正として記録しない
+            if ch["design"] and ch["design"] not in DESIGN_JA: return resp(400, {"error": "研究デザインは、選択肢から選んでください"})   # 委員が決める欄は、選択肢に限る(AI が返した語は、候補として表示するだけ)
             if body.get("mode") == "draft":
-                # 下書きの修正(SR委員長・統括委員会): AI が読み取った内容の誤りを直す。直した内容は、全員に、下書きとして表示する(担当の委員は、これを確かめて、それぞれ承認する)
-                require(user, ROLE_LEAD)
+                # 下書きの修正(担当の委員の主業務。統括委員長の指示 2026-12-07): AI の候補を、論文と照らして直す。直した内容は、表に、下書きとして出る(承認は、別に行う)
                 p["chars_draft"] = {"chars": ch, "by": user["pid"], "by_name": who_name, "at": now()}
                 put("PAPER", p["sk"], p); audit(user, "研究特性の下書きの修正", f"{cqid} / PMID {pmid}", "、".join(f"{k}={v}" for k, v in ch.items() if v)[:300])
                 kick_prepare(cqid, user, f"研究特性の下書きの修正 PMID {pmid}"); return resp(200, paper_view(p, user, info_chars(p)[0]))
@@ -1058,7 +1058,6 @@ def papers(method, parts, body, user):
         # POST /papers/<cq>/<pmid>/reextract  論文情報(研究特性)を、論文の段落(PDF の本文。なければ抄録)から、AI で読み取り直す(非同期)
         if not p: return resp(404, {"error": "未登録です"})
         if not p.get("text_key"): return resp(409, {"error": "本文も抄録もありません。PDF を登録してください"})
-        if p.get("chars_draft") and not set(user["groups"]) & ROLE_LEAD: return resp(409, {"error": "SR委員長・統括委員会が直した下書きがあります。抽出し直すときは、SR委員長に連絡してください"})
         old = p.get("info") or {}; p["info"] = {"status": "抽出中", "at": now(), "requested_by": disp(user), **({"prev": {k: v for k, v in old.items() if k != "prev"}} if old.get("status") == "抽出済" else {})}
         put("PAPER", p["sk"], p); audit(user, "論文情報の抽出を依頼", f"{cqid} / PMID {pmid}")
         ev = {"task": "extract_info", "cq": cqid, "pmid": pmid, "drop_draft": bool(p.get("chars_draft")), "user": {"name": user.get("name", ""), "email": user.get("email", ""), "uid": user.get("uid", ""), "groups": list(user.get("groups", []))}}
@@ -1099,7 +1098,7 @@ def unregister_paper(user, cqid, c, pmid, p):
 
 def info_chars(p, f45=None):
     """「論文」の表に出す、研究特性の下書き: (欄 → 値, 欄 → {"evidence", "quote"})。なければ (None, {})。
-    順に、SR委員長・統括委員会が直した下書き(chars_draft)、論文の記録の論文情報(info。SR-5 の下書きが読み取った内容、または専用の抽出の結果)、SR-5 の AI下書きの study(f45。以前の版の記録)。"""
+    順に、委員が直した下書き(chars_draft)、論文の記録の論文情報(info。SR-5 の下書きが読み取った内容、または専用の抽出の結果)、SR-5 の AI下書きの study(f45。以前の版の記録)。"""
     d = p.get("chars_draft") or {}; info = p.get("info") or {}; src = (info.get("src") or (info.get("prev") or {}).get("src") or {})
     if any((d.get("chars") or {}).values()): return {k: str(d["chars"].get(k, "") or "") for k in CHAR_KEYS}, src
     ch = info.get("chars") if info.get("status") == "抽出済" else (info.get("prev") or {}).get("chars")   # 抽出し直しの間は、以前の内容
@@ -1108,11 +1107,18 @@ def info_chars(p, f45=None):
     return None, {}
 
 
+def ai_cand(p, f45=None):
+    """AI の候補(AI が読み取った研究特性。語は、AI が返したまま): 欄 → 値。なければ None。委員が直した下書き(chars_draft)は、含めない(画面で、AI の候補として、欄の下に示す)。"""
+    info = p.get("info") or {}; ch = info.get("chars") if info.get("status") == "抽出済" else (info.get("prev") or {}).get("chars")
+    if any((ch or {}).values()): return {k: str(ch.get(k, "") or "") for k in CHAR_KEYS}
+    return {k: str(f45.get(k, "") or "") for k in CHAR_KEYS} if any((f45 or {}).values()) else None
+
+
 def info_from_draft(rec, from_abs, model):
-    """SR-5 の AI下書き(rec)が読み取った研究特性(design と study)を、論文の記録に置く形にする。全ての欄が空のときは None(専用の抽出を行う)。"""
+    """SR-5 の AI下書き(rec)が読み取った研究特性(design と study)を、論文の記録に置く形にする。全ての欄が空のときは None(専用の抽出を行う)。
+    値は、AI が返した語のまま(選択肢でない語を、プログラムが選択肢に置き換えない。AI は候補を示し、委員が決める)。"""
     import draft45
-    ch = {"design": draft45.design_code(rec.get("design")), **{k: ("" if (rec.get("study") or {}).get(k) in (None, "null") else str((rec.get("study") or {}).get(k)).strip()) for k in CHAR_KEYS if k != "design"}}
-    if ch.get("chemo_class") and ch["chemo_class"] not in CHEMO_CLASSES: ch["chemo_class"] = "不明"
+    ch = {"design": "" if rec.get("design") in (None, "null") else str(rec.get("design")).strip(), **{k: ("" if (rec.get("study") or {}).get(k) in (None, "null") else str((rec.get("study") or {}).get(k)).strip()) for k in CHAR_KEYS if k != "design"}}
     if not any(v for k, v in ch.items() if k != "design"): return None   # 研究デザインだけでは、読み取れたことにしない
     return {"status": "抽出済", "chars": ch, "src": {}, "from": "SR-5 の下書き", "basis": "抄録" if from_abs else "本文", "model": model, "at": now(), "rev": draft45.INFO_REV}
 
@@ -1138,7 +1144,7 @@ def info_jobs(cqid, write=False):
     for p in query("PAPER", f"{cqid}#"):
         info = p.get("info") or {}
         if p["pmid"] not in targets or not p.get("text_key") or p["pmid"] in busy or info.get("status") == "抽出中" or any(((p.get("chars_draft") or {}).get("chars") or {}).values()): continue
-        if info.get("status") == "抽出済" and any((info.get("chars") or {}).values()): continue
+        if info.get("status") == "抽出済" and any((info.get("chars") or {}).values()) and not (info.get("from") == "論文情報の抽出" and info.get("rev") != draft45.INFO_REV): continue   # 以前の版の抽出の結果は、読み取り直す
         a = ai.get(p["pmid"]); rec = info_from_draft(a, a.get("basis") == "抄録", a.get("model", "")) if a else None
         if rec:
             if write: p["info"] = rec; put("PAPER", p["sk"], p)
@@ -1173,7 +1179,7 @@ def run_extract_info(ev):
     prev = (p.get("info") or {}).get("prev")
     try:
         p["info"] = extract_info_record(cqid, c, p, ai_module())
-        if ev.get("drop_draft"): p.pop("chars_draft", None)   # SR委員長・統括委員会が、直した下書きを、読み取り直した内容で置き換える
+        if ev.get("drop_draft"): p.pop("chars_draft", None)   # 直した下書きを、読み取り直した内容(AI の候補)で置き換える(画面で、確かめてから行う)
         put("PAPER", p["sk"], p); audit(user, "論文情報を抽出", f"{cqid} / PMID {pmid}", f"{p['info']['basis']}から。" + "、".join(f"{k}={v}" for k, v in p["info"]["chars"].items() if v)[:300])
         kick_prepare(cqid, user, f"論文情報の抽出 PMID {pmid}"); return {"ok": True}
     except Exception as ex:
@@ -1301,8 +1307,8 @@ def sr8(method, parts, body, user):
             by_class = {}
             for f in fs:
                 cls = (papers.get(f["pmid"], {}).get("chars") or {}).get("chemo_class") or "不明"
-                by_class.setdefault(cls, []).append({"pmid": f["pmid"], "bias_summary": f["items"]["bias_summary"]["v"], "ind_summary": f["items"]["ind_summary"]["v"], "effect": f.get("effect"), "counts": f.get("counts"), "state": f["state"],
-                                                     "items": {k: (f["items"].get(k) or {}).get("v") for k in ITEM_KEYS}, "design": (papers.get(f["pmid"], {}).get("chars") or {}).get("design") or ""})   # 画面の「各研究の評価」の表(SR-5 の全項目)
+                by_class.setdefault(cls, []).append({"pmid": f["pmid"], "bias_summary": ((f.get("items") or {}).get("bias_summary") or {}).get("v"), "ind_summary": ((f.get("items") or {}).get("ind_summary") or {}).get("v"), "effect": f.get("effect"), "counts": f.get("counts"), "state": f["state"],
+                                                     "items": {k: ((f.get("items") or {}).get(k) or {}).get("v") for k in ITEM_KEYS}, "design": (papers.get(f["pmid"], {}).get("chars") or {}).get("design") or ""})   # 画面の「各研究の評価」の表(SR-5 の全項目)
             def tot(k):
                 t = 0
                 for f in fs:

@@ -153,7 +153,7 @@
       const AIS = { "作成中": "作成中(数分後に表示)", "未作成": "未作成", "作成できず": "作成できず", "抄録なし": "抄録なし(PDF の登録の後に、本文から作る)", "除外": "作らない(スクリーニングで除外)" };
       const CL = { design: "研究デザイン", cancer: "がん種", chemo_class: "化学療法の分類", chemo_drugs: "薬剤名", n_total: "対象者数", n_int: "介入群の人数", intervention_detail: "介入", comparator_detail: "対照", followup: "評価時点" };
       const has = (o) => Object.values(o || {}).some(Boolean);   // 値が 1つでもあるか(全ての欄が空の記録は、ないものとして扱う)
-      // 表に出す研究特性: 2名の承認が一致した内容。なければ、自分が承認した内容。なければ、下書き(SR委員長・統括委員会が直した下書き、または AI が読み取った内容)
+      // 表に出す研究特性: 2名の承認が一致した内容。なければ、自分が承認した内容。なければ、下書き(委員が直した下書き、または AI の候補)
       const view = (p) => has(p.chars) ? [p.chars, ""] : has(p.chars_mine) ? [p.chars_mine, "自分の承認"] : has(p.chars_ai) ? [p.chars_ai, has(p.chars_draft?.chars) ? `下書き(${sei(p.chars_draft.by_name, c)} が修正)` : `AI下書き(${p.info_basis === "本文" || p.has_pdf ? "本文" : "抄録"}から)`] : [{}, ""];
       const cnt = (s) => list.filter((p) => !has(view(p)[0]) && p.ai_state === s).length, noInfo = list.filter((p) => !has(view(p)[0])).length;
       const todoN = list.filter((p) => (["未作成", "作成できず"].includes(p.ai_state) && !has(view(p)[0])) || p.sr5.ai === "失敗").length + (prep.running ? 0 : ad.unregistered.length);   // 研究特性、または SR-5 の AI下書きがない文献
@@ -196,29 +196,32 @@
           render();
         } catch (e) { toast(e.message, true); }
       });
-      // 研究特性の編集: 行のすぐ下に、入力欄を開く。欄には、表に出ている内容(承認した内容、または下書き)が入っている。AI が読み取った欄には、原文の引用を添える
+      // 研究特性の編集: 行のすぐ下に、入力欄を開く。欄には、表に出ている内容(承認した内容、または下書き)が入っている。欄の下に、AI の候補(AI が返した語のまま)と、根拠にした原文の引用を示す。
+      // AI は、候補と根拠を示すだけで、決めるのは委員(統括委員長の指示 2026-12-07)。研究デザインと化学療法の分類は、委員が選択肢から選ぶ(AI の語が選択肢でないときは、欄を空にして、候補として示す)
       const openEditor = (tr, p) => { m.querySelectorAll("tr.edit").forEach((x) => x.remove());
-        const cur = has(p.chars_mine) ? p.chars_mine : has(p.chars_ai) ? p.chars_ai : has(p.chars) ? p.chars : {}; const src = p.chars_src || {};
-        const q = (k) => { const s = src[k] || {}; return s.quote && s.quote !== "記載なし" ? `<div class="small">原文: ${esc(s.quote)}</div>` : ""; };
+        const cur = has(p.chars_mine) ? p.chars_mine : has(p.chars_ai) ? p.chars_ai : has(p.chars) ? p.chars : {}; const src = p.chars_src || {}, cand = p.chars_cand || {};
+        const q = (k) => { const s = src[k] || {}, t = []; if (cand[k]) t.push(`AI の候補: ${esc(k === "design" ? DESIGN[cand[k]] || cand[k] : cand[k])}`); if (s.quote && s.quote !== "記載なし") t.push(`原文: ${esc(s.quote)}`); return t.length ? `<div class="small">${t.join("<br>")}</div>` : ""; };
         const inp = (k, size) => `<label class="small fld">${CL[k]} <input data-c="${k}" value="${esc(cur[k] || "")}" size="${size}">${q(k)}</label>`;
         const e = document.createElement("tr"); e.className = "edit"; e.dataset.for = p.pmid;
         e.innerHTML = `<td colspan="8"><h3>研究特性 PMID ${esc(p.pmid)} <span class="small">${okLine(p.chars_ok_by, p.chars_state, c)}</span></h3>
-          <p class="small">${has(p.chars_mine) ? "自分が承認した内容" : has(p.chars_ai) ? `${esc(view(p)[1] || "AI下書き")}。論文で確かめ、違う欄を直す` : `AI下書きなし(${esc(AIS[p.ai_state] || "未作成")})。論文を読んで、欄に入力する`}</p>
+          <p class="small">${has(p.chars_mine) ? "自分が承認した内容" : has(p.chars_ai) ? `${esc(view(p)[1] || "AI下書き")}。論文で確かめ、違う欄を直す` : `AI下書きなし(${esc(AIS[p.ai_state] || "未作成")})。論文を読んで、欄に入力する`}。研究デザインと化学療法の分類は、選択肢から選ぶ。</p>
           ${p.chars_state === "不一致" ? `<div class="note need">${diffs(p.chars_mine, p.chars_others, CL, c)}</div>` : ""}
           <div class="row"><label class="small fld">タイトル <input data-c="title" value="${esc(p.title)}" size="60"></label>
             <label class="small fld">研究デザイン ${selL(["RCT", "non_RCT", "meta_analysis", "other"], DESIGN, cur.design, 'data-c="design"')}${q("design")}</label>
             ${inp("cancer", 18)}<label class="small fld">化学療法の分類 ${sel(S.meta.chemo_classes, cur.chemo_class, 'data-c="chemo_class"', true)}${q("chemo_class")}</label>${inp("chemo_drugs", 26)}${inp("n_total", 6)}${inp("n_int", 6)}</div>
           <div class="row">${inp("intervention_detail", 44)}${inp("comparator_detail", 30)}${inp("followup", 24)}</div>
-          <div class="row"><button data-save="approve" class="approve">承認する</button>${isLead() ? '<button data-save="draft" class="primary">下書きを修正する(SR委員長・統括委員会)</button>' : ""}
+          <div class="row"><button data-save="draft" class="primary">下書きを修正する</button><button data-save="approve" class="approve">承認する</button>
             ${p.has_text ? '<button data-save="reextract">論文情報を抽出し直す</button>' : ""}<button data-save="close">閉じる</button></div>
-          <p class="small">承認する: 自分の内容として記録する(担当の 2名が一致すると、確定)。${isLead() ? "下書きを修正する: 全員に表示する下書きを直す。" : ""}</p></td>`;
+          <p class="small">下書きを修正する: 直した内容を、表の下書きにする。承認する: この内容に同意する(担当の 2名の承認が一致すると、確定)。</p></td>`;
         tr.after(e); e.scrollIntoView({ behavior: "smooth", block: "center" });
         e.addEventListener("click", async (ev) => { const b = ev.target.closest("button[data-save]"); if (!b) return; const mode = b.dataset.save;
           if (mode === "close") return e.remove();
           try {
-            if (mode === "reextract") { if (!confirm(`PMID ${p.pmid} の研究特性を、${p.has_pdf ? "PDF の本文" : "抄録"}から、AI で読み取り直します。`)) return;
+            if (mode === "reextract") { if (!confirm(`PMID ${p.pmid} の研究特性を、${p.has_pdf ? "PDF の本文" : "抄録"}から、AI で読み取り直します。${has(p.chars_draft?.chars) ? "直した下書きは、読み取り直した内容に置き換わります。" : ""}`)) return;
               await api(`/papers/${cqid}/${p.pmid}/reextract`, "POST", {}); toast("読み取り直しています(1分ほどで、表に出ます)"); return render(); }
             const chars = {}; let title = p.title; e.querySelectorAll("[data-c]").forEach((i) => { if (i.dataset.c === "title") title = i.value; else chars[i.dataset.c] = i.value; });
+            const unset = ["design", "chemo_class"].filter((k) => !chars[k] && cand[k]);   // AI の候補があるのに、委員が選んでいない欄
+            if (unset.length && !confirm(`${unset.map((k) => `${CL[k]}(AI の候補: ${cand[k]})`).join("、")} が、選ばれていません。このまま記録しますか。`)) return;
             const r = await api(`/papers/${cqid}/${p.pmid}`, "PUT", { title, chars, mode });
             const msg = mode === "draft" ? "下書きを修正しました" : r.chars_state === "一致" ? "2名の承認が一致しました" : r.chars_state === "不一致" ? "相手の承認と内容が違います" : "承認しました";
             toast(msg); saved(`${msg}: PMID ${esc(p.pmid)}。表のこの文献の行と、${AUDIT_LINK}に残ります。`, ""); render();
