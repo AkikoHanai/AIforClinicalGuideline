@@ -48,7 +48,7 @@
 <tr><td>1 | 採用候補の印の規則(論理式)の、C群(抗がん薬関連用語)の「等」に当たる語と、D群(介入関連用語)の同義語 | C群は、ご指示にある 13語だけを使っています。D群は、検索式の介入語だけを使っています。該当する語を欠く文献は、「判定なし」になります(委員が、タイトルと抄録で判定します)</td><td><span class=''>[OK] 企画書に記載がない事項の記録: 採用候補の印の規則(論理式)の、未指定の部分</span><br><span class=''>[OK] プログラム: portal/api/title_filter.json: 指示の「等」に当たる語は、指定がないため、入れていない</span><br><span class=''>[OK] プログラム: portal/api/title_filter.json: 同義語は、指定がないため、入れていない</span><br><span class=''>[OK] プログラム: portal/api/title_filter.json: AI は除外しない(語がないことだけを根拠に、除外しない)</span></td></tr>
 <tr><td>2 | 併用療法の検索式の、3条件(Combination を必須、CIPN に対するもの、がんの併用化学療法を除外)の書き方 | MeSH の見出し語だけで書くと 0件のため、タイトル・抄録の語(combination therapy、combined therapy)を加え、combination chemotherapy の語がある文献を除いています(14件)</td><td><span class=''>[OK] 統括委員長の決定の記録: 併用療法の検索は、&quot; Combination&quot; を必須、かつ CIPN に対するもの、かつ(combination cancer chemotherapy)を除外する設定とする</span><br><span class=''>[OK] 検索計画(search_plan.json): 式が未確認の検索 0件、式の案 0件</span><br><span class=''>[OK] プログラム: data/search_plan.json: &quot;F4-M1&quot;: 14</span><br><span class=''>[OK] プログラム: data/search_plan.json: &quot;Combination[Mesh:NoExp] AND CIPN(MeSH または A群)&quot;: 0</span></td></tr>
 <tr><td>3 | MeSH の見出し語だけで検索するか、成分名の語(タイトル・抄録などの全ての項目)も加えるか | MeSH の見出し語がある成分は、見出し語だけで検索します(2026年10月1日までの期間で数えた件数: プレガバリン 34件。成分名の語を加えると 73件)</td><td><span class=''>[OK] 統括委員長の決定の記録: 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う</span><br><span class=''>[OK] プログラム: data/search_plan.json: &quot;プレガバリン&quot;: &quot;成分名 73 → MeSH 34&quot;</span></td></tr>
-<tr><td>4 | ガバペンチノイド(治療)を、プレガバリンとミロガバリンに分けて評価・投票するか | 検索は、プレガバリンとミロガバリンの 2つです。評価と投票は、1つの項目です</td><td><span class=''>[OK] 検索計画(search_plan.json): 式が未確認の検索 0件、式の案 0件、検索 T3-M1・T3-M2 がある</span><br><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): ガバペンチノイド(プレガバリン、ミロガバリン)(治療)</span></td></tr>
+<tr><td>4 | ガバペンチノイド(プレガバリン、ミロガバリン)による治療を、プレガバリンとミロガバリンに分けて評価・投票するか | 検索は、プレガバリンとミロガバリンの 2つです。評価と投票は、1つの項目です</td><td><span class=''>[OK] 検索計画(search_plan.json): 式が未確認の検索 0件、式の案 0件、検索 T3-M1・T3-M2 がある</span><br><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): ガバペンチノイド(プレガバリン、ミロガバリン)による治療</span></td></tr>
 <tr><td>5 | 投票の成立の判定で、棄権した委員を、参加(75%)に数えるか | 棄権した委員を、投票した委員(参加)に数えています。最多の選択肢の割合(80%)の分母は、棄権を除いた票です(2026年12月7日のご指示)</td><td><span class=''>[OK] 統括委員長の決定の記録: 棄権した委員は、参加(75%)に数える</span><br><span class=''>[OK] 統括委員長の決定の記録: 一致の割合(80%)の分母は、棄権を除いた票とする</span><br><span class=''>[OK] プログラム: portal/api/handler.py: valid = part - abst</span></td></tr>
 <tr><td>6 | 個別研究の評価(SR-5)で、担当の 2名の内容が違うときに、確定する人 | 評価を提出した 2名、SR委員長、統括委員会が、確定できます</td><td><span class=''>[OK] プログラム: portal/api/handler.py: if not (lead or (me in submitted and len(submitted) &gt;= 2)): raise Forbidden(&quot;照合の確定は、2名独立の評価を提出した評価者、またはSR委員長以上に限ります&quot;)</span><br><span class=''>[OK] プログラム: portal/api/handler.py: ROLE_LEAD = ROLE_ADMIN | {&quot;SR委員長&quot;}</span></td></tr>
 <tr><td>7 | 定量的統合(メタアナリシス)を行うか | 統合値は、委員が計算して、SR-8 に入力します(ポータルの機能は、入力欄までです)</td><td><span class=''>[OK] プログラム: portal/web/app.js: 統合値・絶対効果は、委員が計算して記入する</span><br><span class=''>[OK] 統括委員長の決定の記録: 統合値と絶対効果は、委員が記入する</span></td></tr>
@@ -76,16 +76,16 @@
 <tr><td>4. 担当の先生が、結論と、中川先生の意見を記録します。中川先生が、文献の行の「協議の結論を記録する」で記録することもできます。</td><td><span class=''>[OK] 統括委員長の決定の記録: 第三者の意見を記録する</span><br><span class=''>[OK] プログラム: portal/api/handler.py: SR委員長は協議の結論を記録できます</span></td></tr>
 <tr><td>3. ご担当の一覧</td><td><span class=''>[対象外] 見出し・宛名・記入欄(事実の記載なし)</span></td></tr>
 <tr><td>区分 | CQ・FRQ | ご担当 | 監修</td><td><span class=''>[対象外] 見出し・宛名・記入欄(事実の記載なし)</span></td></tr>
-<tr><td>薬物療法による予防 | 牛車腎気丸 | 元雄・菊池 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>薬物療法による予防 | ガバペンチノイド(プレガバリン、ミロガバリン)(予防) | 中島・水地 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>薬物療法による予防 | カルニチン(アセチルLカルニチン) | 内藤・在原 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>非薬物療法による予防 | 冷却・圧迫療法(統合) | 川口・上野 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>非薬物療法による予防 | 運動(予防) | 荒尾・山本・鈴木克喜 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>薬物療法による治療 | デュロキセチン | 神林・武井 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>薬物療法による治療 | デュロキセチン以外の抗うつ剤(アミトリプチリン) | 縄田・平川 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>薬物療法による治療 | ガバペンチノイド(プレガバリン、ミロガバリン)(治療) | 渡辺・釆野 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>非薬物療法による治療 | 運動(治療) | 荒尾・山本・大岩 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>非薬物療法による治療 | 鍼灸(治療) | 神田・久保 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による予防 | 牛車腎気丸による予防 | 元雄・菊池 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による予防 | ガバペンチノイド(プレガバリン、ミロガバリン)による予防 | 中島・水地 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による予防 | カルニチン(アセチルLカルニチン)による予防 | 内藤・在原 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>非薬物療法による予防 | 冷却・圧迫療法による予防 | 川口・上野 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>非薬物療法による予防 | 運動による予防 | 荒尾・山本・鈴木克喜 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による治療 | デュロキセチンによる治療 | 神林・武井 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による治療 | デュロキセチン以外の抗うつ剤(アミトリプチリン)による治療 | 縄田・平川 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による治療 | ガバペンチノイド(プレガバリン、ミロガバリン)による治療 | 渡辺・釆野 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>非薬物療法による治療 | 運動による治療 | 荒尾・山本・大岩 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>非薬物療法による治療 | 鍼灸による治療 | 神田・久保 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
 <tr><td>FRQ | 鍼灸による予防 | 田辺・鈴木雅雄 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
 <tr><td>FRQ | ビタミンB12による治療 | 坂下・中川貴之 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
 <tr><td>FRQ | 非ステロイド性消炎鎮痛薬(NSAIDs)による治療 | 松岡宏・松坂 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
@@ -103,16 +103,16 @@
 <tr><td>作業の順番は、① 一次スクリーニング → ② 二次スクリーニング・ハンドサーチ → ③ 論文の登録・研究特性・SR-5 → ④ SR-8 → ⑤ EtD → ⑥ 推奨の投票 です。この手順書は、時期① の手順です。ホームの「いま行う作業」に、項目ごとに、いま行う時期の作業と残りの件数が出ます。「開く」を押すと、その作業の画面に移ります。</td><td><span class=''>[OK] 統括委員長の決定の記録: 作業の時期を、6つに分ける</span><br><span class=''>[OK] 統括委員長の決定の記録: ホームは、項目ごとに、いま行う作業を 1つだけ示す</span><br><span class=''>[OK] プログラム: portal/api/handler.py: PERIODS = [(&quot;1&quot;, &quot;一次スクリーニング&quot;), (&quot;2&quot;, &quot;二次スクリーニング・ハンドサーチ&quot;), (&quot;3&quot;, &quot;論文の登録・研究特性・SR-5&quot;), (&quot;4&quot;, &quot;SR-8&quot;), (&quot;5&quot;, &quot;EtD&quot;), (&quot;6&quot;, &quot;推奨の投票&quot;)]</span></td></tr>
 <tr><td>1. ご担当</td><td><span class=''>[対象外] 見出し・宛名・記入欄(事実の記載なし)</span></td></tr>
 <tr><td>区分 | CQ・FRQ | ご担当 | 監修</td><td><span class=''>[対象外] 見出し・宛名・記入欄(事実の記載なし)</span></td></tr>
-<tr><td>薬物療法による予防 | 牛車腎気丸 | 元雄・菊池 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>薬物療法による予防 | ガバペンチノイド(プレガバリン、ミロガバリン)(予防) | 中島・水地 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>薬物療法による予防 | カルニチン(アセチルLカルニチン) | 内藤・在原 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>非薬物療法による予防 | 冷却・圧迫療法(統合) | 川口・上野 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>非薬物療法による予防 | 運動(予防) | 荒尾・山本・鈴木克喜 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>薬物療法による治療 | デュロキセチン | 神林・武井 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>薬物療法による治療 | デュロキセチン以外の抗うつ剤(アミトリプチリン) | 縄田・平川 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>薬物療法による治療 | ガバペンチノイド(プレガバリン、ミロガバリン)(治療) | 渡辺・釆野 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>非薬物療法による治療 | 運動(治療) | 荒尾・山本・大岩 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
-<tr><td>非薬物療法による治療 | 鍼灸(治療) | 神田・久保 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による予防 | 牛車腎気丸による予防 | 元雄・菊池 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による予防 | ガバペンチノイド(プレガバリン、ミロガバリン)による予防 | 中島・水地 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による予防 | カルニチン(アセチルLカルニチン)による予防 | 内藤・在原 | 古川</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>非薬物療法による予防 | 冷却・圧迫療法による予防 | 川口・上野 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>非薬物療法による予防 | 運動による予防 | 荒尾・山本・鈴木克喜 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による治療 | デュロキセチンによる治療 | 神林・武井 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による治療 | デュロキセチン以外の抗うつ剤(アミトリプチリン)による治療 | 縄田・平川 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>薬物療法による治療 | ガバペンチノイド(プレガバリン、ミロガバリン)による治療 | 渡辺・釆野 | 吉田</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>非薬物療法による治療 | 運動による治療 | 荒尾・山本・大岩 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
+<tr><td>非薬物療法による治療 | 鍼灸による治療 | 神田・久保 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
 <tr><td>FRQ | 鍼灸による予防 | 田辺・鈴木雅雄 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
 <tr><td>FRQ | ビタミンB12による治療 | 坂下・中川貴之 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
 <tr><td>FRQ | 非ステロイド性消炎鎮痛薬(NSAIDs)による治療 | 松岡宏・松坂 | 華井</td><td><span class=''>[OK] 企画書の機械可読版(名簿・担当表・項目名): 名簿・担当表・項目名と一致</span></td></tr>
@@ -166,16 +166,16 @@
 <tr><td>A群(CIPN特異的用語) | CIPN、chemotherapy-induced peripheral neuropathy、chemotherapy-induced neuropathy、chemotherapy-related neuropathy、chemotherapy-induced neurotoxicity</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、統括委員長の指示の文に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
 <tr><td>B群(神経障害関連用語) | neuropath*、neurotox*、paresthes*、paraesthes*、dysesthes*、dysaesthes*、numbness、tingling</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、統括委員長の指示の文に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
 <tr><td>C群(抗がん薬関連用語) | chemotherap*、antineoplastic*、anticancer*、taxane*、platinum、paclitaxel、docetaxel、oxaliplatin、cisplatin、carboplatin、vincristine、bortezomib、eribulin</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、統括委員長の指示の文に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
-<tr><td>D群(介入関連用語) 牛車腎気丸 | goshajinkigan</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
-<tr><td>D群(介入関連用語) ガバペンチノイド(プレガバリン、ミロガバリン)(予防) | pregabalin、mirogabalin</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
-<tr><td>D群(介入関連用語) カルニチン(アセチルLカルニチン) | acetylcarnitine、acetyl-L-carnitine</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
-<tr><td>D群(介入関連用語) 冷却・圧迫療法(統合) | cryotherapy、compression</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
-<tr><td>D群(介入関連用語) 運動(予防) | exercise</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
-<tr><td>D群(介入関連用語) デュロキセチン | duloxetine</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
-<tr><td>D群(介入関連用語) デュロキセチン以外の抗うつ剤(アミトリプチリン) | amitriptyline</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
-<tr><td>D群(介入関連用語) ガバペンチノイド(プレガバリン、ミロガバリン)(治療) | pregabalin、mirogabalin</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
-<tr><td>D群(介入関連用語) 運動(治療) | exercise</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
-<tr><td>D群(介入関連用語) 鍼灸(治療) | acupuncture</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
+<tr><td>D群(介入関連用語) 牛車腎気丸による予防 | goshajinkigan</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
+<tr><td>D群(介入関連用語) ガバペンチノイド(プレガバリン、ミロガバリン)による予防 | pregabalin、mirogabalin</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
+<tr><td>D群(介入関連用語) カルニチン(アセチルLカルニチン)による予防 | acetylcarnitine、acetyl-L-carnitine</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
+<tr><td>D群(介入関連用語) 冷却・圧迫療法による予防 | cryotherapy、compression</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
+<tr><td>D群(介入関連用語) 運動による予防 | exercise</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
+<tr><td>D群(介入関連用語) デュロキセチンによる治療 | duloxetine</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
+<tr><td>D群(介入関連用語) デュロキセチン以外の抗うつ剤(アミトリプチリン)による治療 | amitriptyline</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
+<tr><td>D群(介入関連用語) ガバペンチノイド(プレガバリン、ミロガバリン)による治療 | pregabalin、mirogabalin</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
+<tr><td>D群(介入関連用語) 運動による治療 | exercise</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
+<tr><td>D群(介入関連用語) 鍼灸による治療 | acupuncture</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
 <tr><td>D群(介入関連用語) 鍼灸による予防 | acupuncture</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
 <tr><td>D群(介入関連用語) ビタミンB12による治療 | vitamin B 12、mecobalamin</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>
 <tr><td>D群(介入関連用語) 非ステロイド性消炎鎮痛薬(NSAIDs)による治療 | non steroidal anti inflammatory drugs、NSAIDs、aspirin、acemetacin、ampiroxicam、ibuprofen、indometacin、ethenzamide、etodolac、oxaprozin、zaltoprofen、diclofenac、sulindac、celecoxib、tiaprofenic acid、nabumetone、naproxen、piroxicam、pranoprofen、flufenamic acid、mefenamic acid、meloxicam、loxoprofen、lornoxicam、ketoprofen、sodium salicylate</td><td><span class=''>[OK] AI の一次スクリーニングの規則(title_filter.json): 規則のファイルと、検索式(現在の式と、以前の式)に、全ての語がある</span><br><span class=''>[OK] 統括委員長の決定の記録: 採用候補の論理式: (A OR (B AND C)) AND D</span></td></tr>

@@ -140,9 +140,9 @@
     async cq(m) {
       const list = await api("/cq"); S.cqs = list; const p0 = (list[0] || {}).pico || {};
       m.innerHTML = `<h2>CQ一覧</h2>
-        <div class="card">P: <b>${esc(p0.P)}</b> / I: 下表の介入 / C: <b>${esc(p0.C)}</b> / O: <b>${esc(p0.O)}</b>(全 CQ・FRQ で共通)</div>
-        <table style="margin-top:12px"><tr><th>区分</th><th>監修</th><th>介入</th><th>担当</th><th>画面</th></tr>
-        ${groups(list).map((g) => g.rows.map((c, i) => `<tr class="${own(c) ? "mine" : ""}">${kubunCells(g, i)}<td>${esc(c.title)}${c.pico.O !== p0.O ? ` <span class="small">(アウトカム: ${esc(c.pico.O)})</span>` : ""}</td><td>${esc(tanto(c))}</td>
+        <div class="card">P: <b>${esc(p0.P)}</b> / I: 下表の介入(I) / C: <b>${esc(p0.C)}</b> / O: <b>${esc(p0.O)}</b>(全 CQ・FRQ で共通)</div>
+        <table style="margin-top:12px"><tr><th>区分</th><th>監修</th><th>CQ・FRQ</th><th>介入(I)</th><th>担当</th><th>画面</th></tr>
+        ${groups(list).map((g) => g.rows.map((c, i) => `<tr class="${own(c) ? "mine" : ""}">${kubunCells(g, i)}<td>${esc(c.title)}${c.pico.O !== p0.O ? ` <span class="small">(アウトカム: ${esc(c.pico.O)})</span>` : ""}</td><td>${esc(c.pico.I)}</td><td>${esc(tanto(c))}</td>
           <td class="nw"><a href="#search?cq=${esc(c.id)}">検索の記録</a> <a href="#screening?cq=${esc(c.id)}">スクリーニング</a> <a href="#papers?cq=${esc(c.id)}">論文</a> <a href="#f45?cq=${esc(c.id)}">SR-5</a> <a href="#sr8?cq=${esc(c.id)}">SR-8</a> <a href="#etd?cq=${esc(c.id)}">EtD</a></td></tr>`).join("")).join("")}</table>`;
     },
 

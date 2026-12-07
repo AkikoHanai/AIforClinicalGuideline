@@ -43,9 +43,14 @@ GROUPS = ["統括委員会", "SR委員長", "作成グループ", "SR委員", "�
 FIXED_P = "がん化学療法を受ける患者"; FIXED_C = "無治療"   # 統括委員長の決定: P と C は全 CQ で同じ。I は CQ の介入。O は CIPN
 
 
+def intervention_of(title):
+    """項目の名称(「〜による予防」「〜による治療」。統括委員長の指示 2026-12-07)から、介入の名称を取り出す(例: 運動による予防 → 運動)。"""
+    return re.sub(r"による(予防|治療)$", "", str(title or ""))
+
+
 def pico_of(c):
-    """PICO。P・C は固定、I は CQ の介入、O は CIPN(登録されたアウトカム)。"""
-    return {"P": FIXED_P, "I": c.get("title", ""), "C": FIXED_C, "O": "、".join(c.get("outcomes") or [DEFAULT_OUTCOME])}
+    """PICO。P・C は固定、I は CQ の介入(項目の名称の、「による予防」「による治療」の前の部分)、O は CIPN(登録されたアウトカム)。"""
+    return {"P": FIXED_P, "I": intervention_of(c.get("title", "")), "C": FIXED_C, "O": "、".join(c.get("outcomes") or [DEFAULT_OUTCOME])}
 
 
 DEFAULT_OUTCOME = "CIPN"  # 統括委員長の決定(2026-11-16): 今回の改訂では、全CQ・FRQのアウトカムを CIPN とする
@@ -236,7 +241,7 @@ def seed(user):
                 "old_titles": it.get("旧名称") or [], "approved": f"統括委員長承認済み({PLAN_VERSION})"}
         c = get("CQ", it["id"])
         if not c:
-            put("CQ", it["id"], {"id": it["id"], **want, "pico": {"P": "", "I": it["名称"], "C": "", "O": DEFAULT_OUTCOME}, "outcomes": [DEFAULT_OUTCOME], "note": ""}); n += 1; continue
+            put("CQ", it["id"], {"id": it["id"], **want, "pico": {"P": "", "I": intervention_of(it["名称"]), "C": "", "O": DEFAULT_OUTCOME}, "outcomes": [DEFAULT_OUTCOME], "note": ""}); n += 1; continue
         diff = {k: v for k, v in want.items() if c.get(k, [] if k == "old_titles" else 0 if k == "open_call" else None) != v}   # DynamoDB の数(Decimal)は、整数と比べられる
         if diff:
             was = "、".join(f"{ja} {c.get(k)} → {diff[k]}" for k, ja in (("title", "名称"), ("assignees", "担当"), ("kind", "種別")) if k in diff)
@@ -1792,7 +1797,7 @@ def export(method, parts, body, user):
         for it in items:    # CQ・FRQ: 共有ドライブで編集された Update 版の本文。なければ、ポータルの記録
             u = get("UPD", f"cq/{it['id']}") or {}
             if u.get("key"):
-                try: units[f"cq/{it['id']}"] = [b_ for b_ in guideline.from_view(read(u["key"])) if b_ != ("label", f"{guideline.cat(it)}: {it['名称']}") and b_ != ("p", plan["タイトル"])]
+                try: units[f"cq/{it['id']}"] = [b_ for b_ in guideline.from_view(read(u["key"])) if b_ not in [("label", f"{guideline.cat(it)}: {n_}") for n_ in [it["名称"]] + (it.get("旧名称") or [])] and b_ != ("p", plan["タイトル"])]
                 except Exception: pass
         doc = guideline.build(plan["タイトル"], items, data, soron_, units)
         key = "exports/guideline/ガイドライン草案.docx"; url = ""
@@ -2554,7 +2559,7 @@ def title_round(cqid, user):
             par = 1 if single else min(TITLE_PARALLEL, 1 if len(todo) <= TITLE_BATCH * 4 else 2 if len(todo) <= TITLE_BATCH * 10 else TITLE_PARALLEL)
             batches = [todo[k:k + TITLE_BATCH] for k in range(0, len(todo), TITLE_BATCH)][:par]; t0 = time.time()
             def one(batch):
-                try: return batch, draft45.screen_titles(c["title"], title_filter.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "terms": title_filter.title_terms(cd["title"])} for cd in batch]), None
+                try: return batch, draft45.screen_titles(intervention_of(c["title"]), title_filter.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "terms": title_filter.title_terms(cd["title"])} for cd in batch]), None
                 except Exception as ex: return batch, None, ex
             if len(batches) == 1: results = [one(batches[0])]
             else:

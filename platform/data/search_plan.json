@@ -349,7 +349,7 @@
   {
    "id": "P1-M1",
    "cq": "P1",
-   "cq_name": "牛車腎気丸",
+   "cq_name": "牛車腎気丸による予防",
    "dir": "CQ1-牛車腎気丸",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND goshajinkigan",
@@ -369,7 +369,7 @@
   {
    "id": "P2-M1",
    "cq": "P2",
-   "cq_name": "ガバペンチノイド(プレガバリン、ミロガバリン)(予防)",
+   "cq_name": "ガバペンチノイド(プレガバリン、ミロガバリン)による予防",
    "dir": "CQ1-プレガバリン",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Pregabalin\"[Mesh]",
@@ -387,7 +387,7 @@
   {
    "id": "P2-M2",
    "cq": "P2",
-   "cq_name": "ガバペンチノイド(プレガバリン、ミロガバリン)(予防)",
+   "cq_name": "ガバペンチノイド(プレガバリン、ミロガバリン)による予防",
    "dir": "CQ1-プレガバリン",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND Mirogabalin",
@@ -407,7 +407,7 @@
   {
    "id": "P3-M1",
    "cq": "P3",
-   "cq_name": "カルニチン(アセチルLカルニチン)",
+   "cq_name": "カルニチン(アセチルLカルニチン)による予防",
    "dir": "CQ1-カルニチン-アセチル‒L‒カルニチン",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Acetylcarnitine\"[Mesh]",
@@ -425,7 +425,7 @@
   {
    "id": "N1-M1",
    "cq": "N1",
-   "cq_name": "冷却・圧迫療法(統合)",
+   "cq_name": "冷却・圧迫療法による予防",
    "dir": "CQ1-冷却・圧迫",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Cryotherapy\"[Mesh]",
@@ -443,7 +443,7 @@
   {
    "id": "N1-M2",
    "cq": "N1",
-   "cq_name": "冷却・圧迫療法(統合)",
+   "cq_name": "冷却・圧迫療法による予防",
    "dir": "CQ1-冷却・圧迫",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Compression Bandages\"[Mesh]",
@@ -461,7 +461,7 @@
   {
    "id": "N2-M1",
    "cq": "N2",
-   "cq_name": "運動(予防)",
+   "cq_name": "運動による予防",
    "dir": "CQ1-運動",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND (\"Exercise\"[Mesh] OR \"Exercise Therapy\"[Mesh])",
@@ -497,7 +497,7 @@
   {
    "id": "T1-M1",
    "cq": "T1",
-   "cq_name": "デュロキセチン",
+   "cq_name": "デュロキセチンによる治療",
    "dir": "CQ2-デュロキセチン",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Duloxetine Hydrochloride\"[Mesh]",
@@ -515,7 +515,7 @@
   {
    "id": "T2-M1",
    "cq": "T2",
-   "cq_name": "デュロキセチン以外の抗うつ剤(アミトリプチリン)",
+   "cq_name": "デュロキセチン以外の抗うつ剤(アミトリプチリン)による治療",
    "dir": "CQ2-アミトリプチリン",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Amitriptyline\"[Mesh]",
@@ -533,7 +533,7 @@
   {
    "id": "T3-M1",
    "cq": "T3",
-   "cq_name": "ガバペンチノイド(プレガバリン、ミロガバリン)(治療)",
+   "cq_name": "ガバペンチノイド(プレガバリン、ミロガバリン)による治療",
    "dir": "CQ2-プレガバリン",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Pregabalin\"[Mesh]",
@@ -551,7 +551,7 @@
   {
    "id": "T3-M2",
    "cq": "T3",
-   "cq_name": "ガバペンチノイド(プレガバリン、ミロガバリン)(治療)",
+   "cq_name": "ガバペンチノイド(プレガバリン、ミロガバリン)による治療",
    "dir": "CQ2-ミロガバリン",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND Mirogabalin",
@@ -571,7 +571,7 @@
   {
    "id": "N4-M1",
    "cq": "N4",
-   "cq_name": "運動(治療)",
+   "cq_name": "運動による治療",
    "dir": "CQ2-運動",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND (\"Exercise\"[Mesh] OR \"Exercise Therapy\"[Mesh])",
@@ -589,7 +589,7 @@
   {
    "id": "N5-M1",
    "cq": "N5",
-   "cq_name": "鍼灸(治療)",
+   "cq_name": "鍼灸による治療",
    "dir": "CQ2-鍼灸",
    "database": "PubMed",
    "query": "((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND \"Acupuncture Therapy\"[Mesh]",

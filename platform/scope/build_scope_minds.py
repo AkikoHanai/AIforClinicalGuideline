@@ -175,7 +175,8 @@ def sc3(template):
 
 # ---------------------------------------------------------------- SC-4
 def plain(n):
-    return re.sub(r"による(治療|予防)$", "", re.sub(r"\((予防|治療)\)$", "", n))
+    """介入の名称。項目の名称(「〜による予防」「〜による治療」。統括委員長の指示 2026-12-07)から、「による予防」「による治療」を除く。"""
+    return re.sub(r"による(治療|予防)$", "", n)
 
 
 def sc4(template, x):
@@ -193,7 +194,7 @@ def sc4_fill(ws, x):
     ws["B13"].value = "がん化学療法を受ける患者(" + ("CIPNを呈している" if treat else "CIPNを発症しうる") + ")"
     ws["B14"].value = "なし"
     ws["B15"].value = "男性・女性を含む。がん種によって、性別の構成に差がある。"
-    ws["A17"].value = x["名称"]; ws["E17"].value = "無治療"
+    ws["A17"].value = plain(x["名称"]); ws["E17"].value = "無治療"   # I(介入)は、介入の名称(項目の名称の「による予防」「による治療」の前の部分)
     ws["B22"].value = "CIPN(症状の有無で評価する)"; ws["F22"].value = "益"; ws["G22"].value = "評価しない"; ws["I22"].value = None; ws["J22"].value = "○"
     ws["A33"].value = ("CIPNを呈している患者に対して、CIPNの治療として、" if treat else "がん化学療法を受ける患者に対して、CIPNの予防として、") + plain(x["名称"]) + "は推奨されるか。"
     for a in ("A4", "B15", "A17", "E17", "A33"): ws[a].alignment = Alignment(wrap_text=True, vertical="top", horizontal="left")
