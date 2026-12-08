@@ -10,8 +10,27 @@
       アウトカムが未登録の CQ だけに登録する。別のアウトカムが登録済みの CQ は変えずに一覧に出す
 展開の出力(platform/portal/out/outputs.json)から、利用者プールと API の URL を読む。
 """
-import getpass, json, os, re, sys, urllib.error, urllib.request
+import getpass, json, os, re, sys, time, urllib.error, urllib.request
 import boto3
+from botocore.exceptions import ConnectTimeoutError, EndpointConnectionError
+
+# AWS に届く前の失敗(名前の解決、接続)。呼び出しは実行されていないため、同じ呼び出しを、もう一度試してよい(届いた後の失敗と、応答の待ち時間切れは、含めない)
+NET_ERRORS = (EndpointConnectionError, ConnectTimeoutError)
+NET_WAITS = (5, 15, 30, 60)   # もう一度試すまでの待ち時間(秒)
+OFFLINE = "AWS に接続できません(このコンピューターのネットワーク)。Wi-Fi・VPN を確かめて、同じコマンドを、もう一度実行してください。済んだ内容は、ポータルに残っています。"
+
+
+class Offline(Exception):
+    """AWS に接続できない(ネットワーク)。認証情報の有無とは、別の失敗。"""
+
+
+def reach(fn):
+    """AWS への呼び出し。接続できないときは、待って、もう一度試す(NET_WAITS の回数)。それでも接続できないときは、Offline。"""
+    for i, w in enumerate(NET_WAITS + (None,)):
+        try: return fn()
+        except NET_ERRORS as e:
+            if w is None: raise Offline(OFFLINE) from e
+            print(f"  AWS に接続できません。{w}秒後に、もう一度試します({i + 1}/{len(NET_WAITS)})", flush=True); time.sleep(w)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = json.load(open(os.environ.get("JASCC_OUTPUTS") or os.path.join(HERE, "..", "out", "outputs.json"), encoding="utf-8"))["jascc-gl-portal"]
@@ -233,16 +252,19 @@ class Session:
     AWS 認証情報が無いときは、Cognito のパスワードで ID トークンを取り、API Gateway 経由で呼ぶ。"""
 
     def __init__(self, email=None):
-        self.tok = None; self.fn = None
+        self.tok = None; self.fn = None; why = ""
         try:
-            boto3.client("sts", region_name="ap-northeast-1").get_caller_identity(); has_aws = True
-        except Exception:
-            has_aws = False
-        if has_aws: email = resolve_email(email)
+            reach(lambda: boto3.client("sts", region_name="ap-northeast-1").get_caller_identity()); has_aws = True
+        except Offline: raise   # 接続できないときは、認証情報が無い場合の手順(パスワード)に進まない
+        except Exception as e:
+            has_aws = False; why = type(e).__name__
+        try:
+            if has_aws: email = resolve_email(email)
+        except NET_ERRORS as e: raise Offline(OFFLINE) from e
         self.email = email
         try:
-            sts = boto3.client("sts", region_name="ap-northeast-1"); sts.get_caller_identity()
-            fns = boto3.client("lambda", region_name="ap-northeast-1").list_functions()["Functions"]
+            if not has_aws: raise RuntimeError(why)
+            fns = reach(lambda: boto3.client("lambda", region_name="ap-northeast-1").list_functions()["Functions"])
             cands = [f["FunctionName"] for f in fns if f["FunctionName"].startswith("jascc-gl-portal-Api")]
             if len(cands) != 1: raise RuntimeError(f"API の Lambda が特定できません: {cands}")
             self.fn = cands[0]
@@ -252,9 +274,10 @@ class Session:
             if not uid: raise RuntimeError(f"{email} のアカウントの UID が、取得できません")
             self.claims = {"email": email, "email_verified": "true", "cognito:groups": groups, "sub": uid}   # IAM の権限で、関数を直接呼ぶ(API の認証を通らない)。利用者は、アカウントの UID で識別する
             print(f"AWS 認証情報で実行(利用者 {email}、グループ {'・'.join(groups)})")
+        except NET_ERRORS as e: raise Offline(OFFLINE) from e
         except Exception as e:
-            if self.fn is not None or "特定できません" in str(e) or "グループ" in str(e): raise
-            print("AWS 認証情報が無いため、パスワードで認証します")
+            if isinstance(e, Offline) or self.fn is not None or "特定できません" in str(e) or "グループ" in str(e): raise
+            print(f"AWS 認証情報を使えないため({why or type(e).__name__})、ポータルのパスワードで認証します")
             self.tok = _id_token(email)
 
     def call(self, method, path, data=None):
@@ -262,7 +285,8 @@ class Session:
         if self.fn:
             ev = {"rawPath": path, "requestContext": {"http": {"method": method}, "authorizer": {"jwt": {"claims": self.claims}}}, "body": body}
             from botocore.config import Config   # 関数の実行時間の上限(900秒)まで待つ。待ち時間切れで同じ呼び出しを繰り返さない(SR のやり直しなど、時間がかかる処理のため)
-            r = boto3.client("lambda", region_name="ap-northeast-1", config=Config(read_timeout=910, connect_timeout=10, retries={"max_attempts": 1})).invoke(FunctionName=self.fn, Payload=json.dumps(ev).encode())
+            cl = boto3.client("lambda", region_name="ap-northeast-1", config=Config(read_timeout=910, connect_timeout=10, retries={"max_attempts": 1}))
+            r = reach(lambda: cl.invoke(FunctionName=self.fn, Payload=json.dumps(ev).encode()))   # 接続できないとき(関数に届く前)だけ、待って、もう一度試す
             out = json.loads(r["Payload"].read().decode() or "{}")
             if "FunctionError" in r: raise RuntimeError(f"API の実行に失敗: {out}")
             res = json.loads(out.get("body") or "{}")
@@ -273,11 +297,12 @@ class Session:
             return json.loads(urllib.request.urlopen(req).read().decode())
         except urllib.error.HTTPError as e:
             return {"error": f"{e.code} {e.read().decode()[:200]}"}
+        except urllib.error.URLError as e: raise Offline(OFFLINE) from e
 
 
 def _id_token(email):
     pw = getpass.getpass("パスワード(仮パスワードの場合は初回ログインで変更後のもの): ")
-    r = idp.initiate_auth(ClientId=OUT["ClientId"], AuthFlow="USER_PASSWORD_AUTH", AuthParameters={"USERNAME": email, "PASSWORD": pw})
+    r = reach(lambda: idp.initiate_auth(ClientId=OUT["ClientId"], AuthFlow="USER_PASSWORD_AUTH", AuthParameters={"USERNAME": email, "PASSWORD": pw}))
     if r.get("ChallengeName") == "NEW_PASSWORD_REQUIRED":
         new = getpass.getpass("新しいパスワード(12文字以上、大文字・小文字・数字): ")
         r = idp.respond_to_auth_challenge(ClientId=OUT["ClientId"], ChallengeName="NEW_PASSWORD_REQUIRED", Session=r["Session"], ChallengeResponses={"USERNAME": email, "NEW_PASSWORD": new})

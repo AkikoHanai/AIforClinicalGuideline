@@ -9,7 +9,7 @@
   5. アウトカム CIPN(全 CQ・FRQ)
 最後に、ポータルに登録された件数を表示する。[NG] の行が、登録されていないもの。
 """
-import json, os, sys, traceback
+import json, os, sys, traceback, urllib.error
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ETD_REV = __import__("re").search(r'^ETD_REV = "([^"]+)"', open(os.path.join(ROOT, "portal", "api", "draft45.py"), encoding="utf-8").read(), __import__("re").M).group(1)   # 推奨文案の下書きの、今の書き方の版
@@ -102,13 +102,20 @@ def main(email=None):
              ("文献の検索と、AI の一次スクリーニング(タイトル・抄録の規則)", lambda: search_step(email)),
              ("書類の用意(採用候補の「論文」への登録、抄録からの研究特性と SR-5 の AI下書き、SR-8 の AI下書き、推奨文案の AI下書き)", lambda: prepare_step(email))]
     failed = []
+    offline = lambda e: isinstance(e, (admin_user.Offline,) + admin_user.NET_ERRORS) or (isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError))   # AWS に接続できない(ネットワーク)
+    stop = lambda name: (print(f"\n「{name}」で止めました。{admin_user.OFFLINE}\nもう一度 ./setup_portal.sh を実行すると、残りを行います。"), 1)[1]
     for name, fn in steps:
         print(f"\n===== {name} =====")
         try: fn()
         except SystemExit as e: failed.append((name, str(e)[:400])); print("[NG]", name, e)
-        except Exception as e: failed.append((name, f"{type(e).__name__}: {e}")); traceback.print_exc(); print("[NG]", name, e)
+        except Exception as e:
+            if offline(e): return stop(name)   # 接続できないときは、後の手順も同じ理由で失敗するため、ここで止める(パスワードを求めない)
+            failed.append((name, f"{type(e).__name__}: {e}")); traceback.print_exc(); print("[NG]", name, e)
     print("\n===== ポータルに登録された内容 =====")
-    tok = admin_user.token(email); res = verify(tok)
+    try: tok = admin_user.token(email); res = verify(tok)
+    except Exception as e:
+        if offline(e): return stop("ポータルに登録された内容")
+        raise
     for ok, msg in res: print(("[未完了] " if ok is None else "[OK] " if ok else "[NG] ") + msg)
     bad = [m for ok, m in res if ok is False] + [f"{n}: {m}" for n, m in failed]; rest = [m for ok, m in res if ok is None]
     print("\n" + ("登録されていないものがあります。上の [NG] の行を確認してください。" if bad else

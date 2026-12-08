@@ -123,7 +123,9 @@ def run_in_portal(tok, wait=1200, sleep=None, ai_wait=None, workers=4):
             cq, title, n0 = item
             for _ in range(n0 // 40 + 10):   # 回数の上限(1回で 40件以上進む。混雑のときの繰り返しの分を足す)
                 try: r = tok.call("POST", "/admin/title-screen", {"cq": cq})
-                except Exception as ex: return f"AI のタイトルスクリーニング {title}: 失敗 {type(ex).__name__}: {ex}"[:400]
+                except Exception as ex:
+                    if type(ex).__name__ == "Offline": raise   # AWS に接続できない(ネットワーク): 項目の失敗として数えず、全体を止める(admin_user.Offline)
+                    return f"AI のタイトルスクリーニング {title}: 失敗 {type(ex).__name__}: {ex}"[:400]
                 if not isinstance(r, dict) or not r.get("status"): return f"AI のタイトルスクリーニング {title}: 失敗 {r}"[:400]
                 print(f"  タイトルスクリーニング {title}: 残り {r.get('left', 0)}件(この回 {r.get('sec', 0)}秒、同時 {r.get('parallel', 1)}回)" + (f"。混雑のため、間を置いて続けます({r.get('error')})" if r["status"] == "途中" and r.get("error") else ""))
                 if r["status"] == "完了": return None
@@ -157,7 +159,9 @@ def prepare_in_portal(tok, sleep=None, workers=4):
         cq, title, n0 = item; waits = 0; left = n0 + 20   # 回数の上限(1回で 1件以上進む。SR-8・推奨文案の分と、混雑のときの繰り返しの分を足す)
         while left > 0:
             try: r = tok.call("POST", "/admin/prepare", {"cq": cq})
-            except Exception as ex: return f"採用候補の書類の用意 {title}: 失敗 {type(ex).__name__}: {ex}"[:400]
+            except Exception as ex:
+                if type(ex).__name__ == "Offline": raise   # AWS に接続できない(ネットワーク): 項目の失敗として数えず、全体を止める(admin_user.Offline)
+                return f"採用候補の書類の用意 {title}: 失敗 {type(ex).__name__}: {ex}"[:400]
             if not isinstance(r, dict) or not r.get("status"): return f"採用候補の書類の用意 {title}: 失敗 {r}"[:400]
             if r.get("wait"):   # 委員の操作の後の、自動の用意が、この項目で進行中。終わるのを待つ(回数に数えない。最大 30分)
                 waits += 1

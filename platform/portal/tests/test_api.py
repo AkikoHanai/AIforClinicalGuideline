@@ -1083,6 +1083,72 @@ def test_sr5_sheet_lists_all_studies_of_an_outcome_for_edit_and_approval(env):
     assert "table.sr5 td.v0" in css and "table.sr5 td.chg" in css and "position:sticky" in css
 
 
+def test_setup_scripts_retry_and_stop_with_the_true_reason_when_aws_is_unreachable(monkeypatch, capsys, tmp_path):
+    """設定のスクリプト(統括委員長の貼り付け 2026-12-08: 「Could not connect to the endpoint URL」の後に、「AWS 認証情報が無いため、パスワードで認証します」と表示した)。
+    AWS に届く前の失敗(名前の解決、接続)は、待って、もう一度試す。それでも接続できないときは、理由と対応を示して止める。認証情報が無い場合の手順(パスワード)には進まない。"""
+    from botocore.exceptions import EndpointConnectionError, NoCredentialsError, ReadTimeoutError
+    outs = tmp_path / "outputs.json"; outs.write_text(json.dumps({"jascc-gl-portal": {"UserPoolId": "x", "ClientId": "y", "ApiUrl": "https://example.invalid"}}), encoding="utf-8")
+    monkeypatch.setenv("JASCC_OUTPUTS", str(outs)); sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
+    import importlib; AU = importlib.import_module("admin_user"); SP = importlib.import_module("setup_portal"); RS = importlib.import_module("run_search")
+    slept = []; monkeypatch.setattr(AU.time, "sleep", lambda n: slept.append(n)); net = lambda: EndpointConnectionError(endpoint_url="https://lambda.ap-northeast-1.amazonaws.com/x")
+    # 1. reach: 接続できないときだけ、待って、もう一度試す
+    n = {"c": 0}
+    def flaky():
+        n["c"] += 1
+        if n["c"] <= 2: raise net()
+        return "ok"
+    assert AU.reach(flaky) == "ok" and n["c"] == 3 and slept == [5, 15] and "AWS に接続できません。5秒後に、もう一度試します(1/4)" in capsys.readouterr().out
+    slept.clear(); n["c"] = 0
+    def down(): n["c"] += 1; raise net()
+    with pytest.raises(AU.Offline) as e: AU.reach(down)
+    assert n["c"] == 5 and slept == [5, 15, 30, 60] and "AWS に接続できません(このコンピューターのネットワーク)" in str(e.value) and "同じコマンドを、もう一度実行してください" in str(e.value)
+    slept.clear(); n["c"] = 0
+    def late(): n["c"] += 1; raise ReadTimeoutError(endpoint_url="https://x")       # 届いた後の待ち時間切れ: 関数が動いている場合があるため、繰り返さない
+    with pytest.raises(ReadTimeoutError): AU.reach(late)
+    assert n["c"] == 1 and slept == []
+    # 2. Session: 接続できないときは、Offline。パスワードを求めない
+    class Sts:
+        def __init__(self, ex): self.ex = ex
+        def get_caller_identity(self): raise self.ex
+    monkeypatch.setattr(AU, "_id_token", lambda email: (_ for _ in ()).throw(AssertionError("パスワードを求めた")))
+    monkeypatch.setattr(AU.boto3, "client", lambda name, **k: Sts(net())); capsys.readouterr()
+    with pytest.raises(AU.Offline): AU.Session("x@example.org")
+    out = capsys.readouterr().out; assert "パスワード" not in out and "認証情報" not in out and out.count("もう一度試します") == 4
+    # 認証情報が無いとき(接続はできる)は、これまでどおり、パスワードで認証する。表示に、理由を出す
+    monkeypatch.setattr(AU, "_id_token", lambda email: "tok"); monkeypatch.setattr(AU.boto3, "client", lambda name, **k: Sts(NoCredentialsError()))
+    s_ = AU.Session("x@example.org"); assert s_.tok == "tok" and s_.fn is None and "AWS 認証情報を使えないため(NoCredentialsError)、ポータルのパスワードで認証します" in capsys.readouterr().out
+    # 3. 関数の呼び出し: 接続できないとき(関数に届く前)は、もう一度試す
+    class Lam:
+        calls = 0
+        def invoke(self, **k):
+            Lam.calls += 1
+            if Lam.calls == 1: raise net()
+            return {"Payload": io.BytesIO(json.dumps({"statusCode": 200, "body": json.dumps({"ok": True})}).encode())}
+    lam = Lam(); monkeypatch.setattr(AU.boto3, "client", lambda name, **k: lam); s2 = AU.Session.__new__(AU.Session); s2.fn = "f"; s2.claims = {}; s2.tok = None; slept.clear()
+    assert s2.call("GET", "/cq") == {"ok": True} and Lam.calls == 2 and slept == [5]
+    # 4. 項目ごとの繰り返し(タイトルスクリーニング、書類の用意)は、接続できないとき、項目の失敗として数えずに、全体を止める
+    class Tok:
+        def call(self, method, path, body=None):
+            if path == "/admin/sr-status": return {"P1": {"title": "牛車腎気丸による予防", "prep_left": 2}}
+            raise AU.Offline(AU.OFFLINE)
+    with pytest.raises(AU.Offline): RS.prepare_in_portal(Tok(), sleep=lambda n_: None)
+    # 5. setup_portal: 接続できない手順で止める。後の手順と、登録の確認は、行わない。パスワードを求めない。長いエラーの表示(Traceback)を出さない
+    ran = []; boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError("後の手順を実行した"))
+    monkeypatch.setattr(AU, "seed", lambda email: ran.append("seed")); monkeypatch.setattr(AU, "migrate_users", lambda email: (_ for _ in ()).throw(AU.Offline(AU.OFFLINE)))
+    for mod, fn in (("upload_docs", "main"), ("import_soron2023", "main"), ("import_search_reference", "main"), ("ai_model", "main")): monkeypatch.setattr(importlib.import_module(mod), fn, boom)
+    for fn in ("gl2023", "outcomes", "token"): monkeypatch.setattr(AU, fn, boom)
+    monkeypatch.setattr(SP, "search_step", boom); monkeypatch.setattr(SP, "prepare_step", boom); monkeypatch.setattr(SP, "verify", boom); capsys.readouterr()
+    assert SP.main("x@example.org") == 1 and ran == ["seed"]
+    out = capsys.readouterr(); txt = out.out + out.err
+    assert "「委員の記録(企画書の名簿から作成)と、アカウントの登録」で止めました。AWS に接続できません(このコンピューターのネットワーク)" in txt and "もう一度 ./setup_portal.sh を実行すると、残りを行います" in txt
+    assert "Traceback" not in txt and "パスワード" not in txt and "[NG]" not in txt and "===== ポータルに登録された内容 =====" not in txt
+    # 直接の例外(botocore、urllib)も、同じ扱い
+    import urllib.error
+    for ex in (net(), urllib.error.URLError("nodename nor servname provided")):
+        monkeypatch.setattr(AU, "migrate_users", lambda email, ex=ex: (_ for _ in ()).throw(ex)); assert SP.main("x@example.org") == 1 and "で止めました" in capsys.readouterr().out
+    src = open(os.path.join(HERE, "..", "scripts", "admin_user.py"), encoding="utf-8").read(); assert "AWS 認証情報が無いため、パスワードで認証します" not in src
+
+
 def test_docs_missing_list_and_setup_verify(env):
     """手順書の画面は、登録されていないものを統括委員会・事務局にだけ示す。setup_portal.py の確認は、登録された件数を示し、足りないものを [NG] にする。"""
     import importlib; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SP = importlib.import_module("setup_portal")
