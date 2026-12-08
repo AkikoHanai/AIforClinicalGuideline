@@ -9,6 +9,6 @@ path = sys.argv[1]; pat = re.compile(sys.argv[2] if len(sys.argv) > 2 else r"met
 rd = PdfReader(path)
 for i, pg in enumerate(rd.pages, 1):
     t = pg.extract_text() or ""; lines = t.split("\n")
-    print(f"--- p.{i}: {len(t)} 字、{len(lines)} 行")
+    print(f"--- p.{i}: {len(t)} 字、{len(lines)}行")
     for n, ln in enumerate(lines, 1):
         if pat.search(ln) and len(ln) < 200: print(f"  {n:4d}: {ln!r}")

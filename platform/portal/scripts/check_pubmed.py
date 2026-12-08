@@ -1,6 +1,6 @@
 """ポータルが使う PubMed からのタイトル・抄録の取得を、Mac から実際の PubMed に対して確認する(AWS は不要)。
   python3 platform/portal/scripts/check_pubmed.py [PMID ...]
-PMID を省くと、2023年版の引用文献 1 件と、2026-10-26 の確認で保存した文献 2 件で確認する。"""
+PMID を省くと、2023年版の引用文献 1件と、2026-10-26 の確認で保存した文献 2件で確認する。"""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "api"))
 import pubmed  # noqa: E402

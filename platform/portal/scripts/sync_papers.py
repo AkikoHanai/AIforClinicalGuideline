@@ -3,7 +3,7 @@
   JASCC_GL=<パス> python3 platform/portal/scripts/sync_papers.py <メールアドレス>   場所を変えるとき
   python3 platform/portal/scripts/sync_papers.py --pdf-dir <フォルダ> <メールアドレス>   平らなフォルダのPDFを登録する。ファイル名がPMIDならそのPMIDで、
       そうでなければ1〜2ページ目の本文を2023年版の引用文献(platform/data/gl2023/cq_packages)のタイトルと照合してPMIDとCQを決める。照合できないPDFは一覧に出す
-PDF の名前は PMID.pdf。既に登録済みで本文抽出済みのものは飛ばす。終わりに、CQ ごとの件数と、PDF が 1 件もない CQ を表示する。"""
+PDF の名前は PMID.pdf。既に登録済みで本文抽出済みのものは飛ばす。終わりに、CQ ごとの件数と、PDF が 1件もない CQ を表示する。"""
 import glob, json, logging, os, re, sys, urllib.request
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -48,9 +48,9 @@ def main(email):
                 print(f"  {cqid} {pmid}: 本文の抽出に失敗 {x['error']}"); continue
             print(f"  {cqid} {pmid}: 登録 {x['pages']}頁 {x['paragraphs']}段落(Method {x['sections']['methods']} / Result {x['sections']['results']})"); done += 1
         print(f"{cqid} {d}: PDF {len(pdfs)}件 → 本文抽出済 {done}件"); total += done
-    print(f"\n合計 {total} 件を登録・抽出済み")
+    print(f"\n合計 {total}件を登録・抽出済み")
     if empty:
-        print("PDF が 1 件もない CQ:\n  " + "\n  ".join(empty))
+        print("PDF が 1件もない CQ:\n  " + "\n  ".join(empty))
 
 
 def norm(s):
@@ -117,7 +117,7 @@ def main_pdf_dir(folder, email):
                 except Exception as e:
                     need_ocr.append(f"{os.path.basename(f)} (OCR 失敗: {e})")
             print(f"  {cqid} {pmid}: {os.path.basename(f)} → " + (f"{x['pages']}頁 {x['paragraphs']}段落(Method {x['sections']['methods']} / Result {x['sections']['results']}) {x.get('status', '')}" if "error" not in x else x["error"])); done += 1
-    print(f"\n登録 {done} 件(CQ×論文)")
+    print(f"\n登録 {done}件(CQ×論文)")
     if need_ocr:
         print("文字を取り出せない PDF(画像)。Mac の文字認識で本文を入れる: pip install pypdfium2 ocrmac のあと、同じ命令をもう一度実行\n  " + "\n  ".join(sorted(set(need_ocr))))
     if unmatched:

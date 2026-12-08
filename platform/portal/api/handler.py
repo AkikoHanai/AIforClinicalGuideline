@@ -40,6 +40,7 @@ ROLE_ADMIN = {"統括委員会", "事務局"}
 ROLE_LEAD = ROLE_ADMIN | {"SR委員長"}
 ROLE_GROUP = {"統括委員会", "作成グループ"}  # 推奨作成(EtD・投票)
 GROUPS = ["統括委員会", "SR委員長", "作成グループ", "SR委員", "総説執筆者", "外部評価委員"]   # 選べる役割。「事務局」は、人の役割ではない(統括委員長が操作する Claude Code)。以前に付けた利用者のために、権限の判定(ROLE_ADMIN)には残す
+ROLE_LABEL = {"総説執筆者": "総論の執筆者"}   # 役割の表示用の名称(作成経過の記録の文、画面)。記録とログインの役割の名前は、変えない(統括委員長の指示 2026-12-08 の表記の統一)
 FIXED_P = "がん化学療法を受ける患者"; FIXED_C = "無治療"   # 統括委員長の決定: P と C は全 CQ で同じ。I は CQ の介入。O は CIPN
 
 
@@ -356,7 +357,7 @@ def dashboard(user):
         nc = n["flow"]["s1_conflict"] + n["flow"]["s2_conflict"]
         if nc and (lead or mine):
             approvals.append({"kind": "スクリーニングの協議の結論", "target": f"{c['title']}", "record": f"2名の判定が不一致の文献 {nc}件(一次 {n['flow']['s1_conflict']}件、二次 {n['flow']['s2_conflict']}件)。協議の結論の記録なし",
-                              "approver": "担当委員2名の協議と、第三者の意見(SR委員長への報告)", "can": True, "page": "screening", "q": {"cq": c["id"], "show": "conflict"}})
+                              "approver": "担当の委員 2名の協議と、第三者の意見(SR委員長への報告)", "can": True, "page": "screening", "q": {"cq": c["id"], "show": "conflict"}})
         # いま行う作業: この利用者の作業を、時期ごとに数え、残りがある最初の時期の作業だけを返す
         mineit = {k: [] for k, _ in PERIODS}
         def add(k, label, cnt, page, q=None):
@@ -385,7 +386,7 @@ def dashboard(user):
             now_.insert(0, {"cq": "", "title": "全ての CQ", "period": "6", "items": [{"label": f"第{int(r['round'])}回の投票" + (f"(締切 {r['deadline']})" if r.get("deadline") else ""), "n": my_votes[0]["items"], "unit": "項目", "page": "vote", "q": {}}]})
     if g & ROLE_ADMIN and sr_view:   # 投票の運営(統括委員会): 受付中は終了と集計、全ての CQ の EtD の下書きが提出済みなら開始
         tgt = [x for x in out_cq if x.get("kind") != "FRQ"]
-        if live: now_.insert(0, {"cq": "", "title": "全ての CQ", "period": "6", "items": [{"label": f"第{int(live['round'])}回の投票の終了と集計(投票済み {len(query('VOTED', 'ALL#' + str(live['round']) + '#'))} / {len(live['voters'])} 名)", "page": "vote", "q": {}}]})
+        if live: now_.insert(0, {"cq": "", "title": "全ての CQ", "period": "6", "items": [{"label": f"第{int(live['round'])}回の投票の終了と集計(投票済み {len(query('VOTED', 'ALL#' + str(live['round']) + '#'))} / {len(live['voters'])}名)", "page": "vote", "q": {}}]})
         elif tgt and all(x["counts"]["etd_status"] == ETD_SUBMITTED for x in tgt if x["id"] not in decided) and any(x["id"] not in decided for x in tgt) and vote_next(rounds, tgt)[0]:
             now_.insert(0, {"cq": "", "title": "全ての CQ", "period": "6", "items": [{"label": "投票の開始(対象の CQ の EtD の下書きが、全て提出済み)", "page": "vote", "q": {}}]})
     soron = sorted(query("SORON"), key=lambda s: s["key"]) if soron_view else []
@@ -454,7 +455,7 @@ def route(method, parts, body, user):
     if not g and head not in ("me", "access"):
         raise Forbidden("このアカウントは、委員の記録に登録されていません。ログインし直し、委員の一覧から氏名を選んで、登録してください")
     if g and g <= {"総説執筆者", "外部評価委員"} and head not in SORON_ONLY:
-        raise Forbidden("総説の流れの画面だけを利用できます")
+        raise Forbidden("総論の流れの画面だけを利用できます")
     if g and g <= {"SR委員"} and head not in SR_ONLY:
         raise Forbidden("SRの流れの画面だけを利用できます")
     if head == "me":
@@ -574,7 +575,7 @@ def grants(body, old=None):
 
 
 def grant_text(roles, cqs, soron):
-    return "役割: " + ("・".join(roles) or "なし") + "。変更できる CQ・FRQ: " + ("、".join(cq_name(x) for x in cqs) or "なし") + "。変更できる総論: " + ("、".join(soron) or "なし")
+    return "役割: " + ("・".join(ROLE_LABEL.get(r, r) for r in roles) or "なし") + "。変更できる CQ・FRQ: " + ("、".join(cq_name(x) for x in cqs) or "なし") + "。変更できる総論: " + ("、".join(soron) or "なし")
 
 
 def member(mid):
@@ -909,7 +910,7 @@ def vote(method, parts, body, user):
         require(user, ROLE_ADMIN)
         if live: return resp(409, {"error": "受付中の回があります。終了してから、次の回を開始します"})
         n, items = vote_next(rounds, cqs)
-        if not n: return resp(409, {"error": f"投票は最大 {VOTE_MAX_ROUNDS} 回です。第{VOTE_MAX_ROUNDS}回で成立に至らなかった項目は、「推奨なし」です"})
+        if not n: return resp(409, {"error": f"投票は最大 {VOTE_MAX_ROUNDS}回です。第{VOTE_MAX_ROUNDS}回で成立に至らなかった項目は、「推奨なし」です"})
         if not items: return resp(409, {"error": "全ての CQ の推奨の強さが、成立しています"})
         ms = vote_members(); coi = coi_records(); rows = etd_rows(items); pools = {c["id"]: vote_pool(c, ms, coi) for c in items}
         blk = vote_blockers(rows, pools)
@@ -1103,7 +1104,7 @@ def papers(method, parts, body, user):
         if not p or not p.get("s3_key"): return resp(404, {"error": "PDFが未登録です"})
         url = s3().generate_presigned_url("get_object", Params={"Bucket": BUCKET, "Key": p["s3_key"], "ResponseContentType": "application/pdf", "ResponseContentDisposition": "inline"}, ExpiresIn=900)
         audit(user, "PDFの閲覧", f"{cqid} / PMID {pmid}"); return resp(200, {"url": url})
-    if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("この CQ の担当委員、SR委員長、統括委員会に限ります")
+    if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("この CQ の担当の委員、SR委員長、統括委員会に限ります")
     if method == "POST" and sub == "prepare":
         # POST /papers/<cq>/0/prepare  この CQ の、AI下書きがない文献の下書きの用意を、裏で始める(「論文」の画面の「AI下書きを作る」)
         for r in query("F45", f"{cqid}#"):   # 下書きを作れなかった記録は、もう一度試みる(試みた回数を、0 に戻す)
@@ -1150,13 +1151,13 @@ def papers(method, parts, body, user):
                 put("PAPER", p["sk"], p); audit(user, "研究特性の下書きの修正", f"{cqid} / PMID {pmid}", "、".join(f"{k}={v}" for k, v in ch.items() if v)[:300])
                 kick_prepare(cqid, user, f"研究特性の下書きの修正 PMID {pmid}"); return resp(200, paper_view(p, user, info_chars(p)[0]))
             # AI が下書きし、担当の委員が、相手の内容を見ずに、それぞれ承認する。2名の承認が一致した内容が、研究特性になる
-            if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("この CQ の担当委員に限ります")
+            if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("この CQ の担当の委員に限ります")
             ok = dict(p.get("chars_ok") or {}); ok[user["pid"]] = {"chars": ch, "at": now(), "name": who_name}; p["chars_ok"] = ok   # 承認した人のキーは、委員の記録の番号(氏名は表示用)
             same, who = agreed({n: v["chars"] for n, v in ok.items()})
             for k in ("chars", "chars_agreed_by", "chars_agreed_names", "chars_by", "chars_at", "chars_checked_by", "chars_checked_at"): p.pop(k, None)
             if same: nm = labels(who, {k: v.get("name", "") for k, v in ok.items()}); who = sorted(who, key=lambda k: nm[k]); p["chars"] = same; p["chars_agreed_by"] = who; p["chars_agreed_names"] = [nm[k] for k in who]
         put("PAPER", p["sk"], p)
-        if "chars" in body: audit(user, "研究特性の承認", f"{cqid} / PMID {pmid}", "2名の承認が一致(" + "・".join(p["chars_agreed_names"]) + ")" if p.get("chars_agreed_by") else f"承認 {len(p.get('chars_ok') or {})} 名")
+        if "chars" in body: audit(user, "研究特性の承認", f"{cqid} / PMID {pmid}", "2名の承認が一致(" + "・".join(p["chars_agreed_names"]) + ")" if p.get("chars_agreed_by") else f"承認 {len(p.get('chars_ok') or {})}名")
         return resp(200, paper_view(p, user, info_chars(p)[0]))
     if method == "POST" and sub == "reextract":
         # POST /papers/<cq>/<pmid>/reextract  論文情報(研究特性)を、論文の段落(PDF の本文。なければ抄録)から、AI で読み取り直す(非同期)
@@ -1355,7 +1356,7 @@ def f45(method, parts, body, user):
                           "paper": p, "item_keys": ITEM_KEYS, "item_ja": ITEM_JA})
     if method == "PUT" and not sub:
         if not user["name"]: return resp(400, {"error": "氏名が登録されていません。統括委員長に連絡してください"})
-        if not (is_assignee(user, c) or lead): raise Forbidden("この CQ の担当委員に限ります")
+        if not (is_assignee(user, c) or lead): raise Forbidden("この CQ の担当の委員に限ります")
         mine = recs.get(me) or {}
         if mine.get("submitted") and not lead and body.get("submitted") is not False:
             return resp(409, {"error": "提出済みです。変更は照合で行います"})
@@ -1383,7 +1384,7 @@ def f45(method, parts, body, user):
                "note": str(body.get("note", "")), "fixed_by": user["name"], "fixed_by_member": me, "fixed_by_uid": user["uid"], "based_on": submitted, "based_on_names": [nm[k] for k in submitted]}
         put("F45", f45_key(cqid, pmid, outcome, "確定"), rec); audit(user, "SR-5の確定(照合)", f"{cqid} / PMID {pmid} / {outcome}", summarize_items(items)); kick_prepare(cqid, user, f"SR-5 の確定 PMID {pmid}"); return resp(200, rec)
     if method == "POST" and sub == "draft":
-        if not (is_assignee(user, c) or lead): raise Forbidden("この CQ の担当委員に限ります")
+        if not (is_assignee(user, c) or lead): raise Forbidden("この CQ の担当の委員に限ります")
         if not p.get("text_key"): return resp(409, {"error": "本文がありません。「論文」で PDF を登録してください"})   # 本文は、PDF から抽出した本文、または抄録(先に用意した文献)
         request_draft(user, cqid, pmid, outcome)
         audit(user, "SR-5の下書きを依頼", f"{cqid} / PMID {pmid} / {outcome}"); return resp(202, {"status": "作成中"})
@@ -1463,14 +1464,14 @@ def sr8(method, parts, body, user):
         return resp(200, {"cq": cqid, "outcomes": out, "sr8_keys": SR8_KEYS, "sr8_ja": SR8_JA})
     if method == "POST" and parts[3:4] == ["draft"]:
         # POST /sr8/<cq>/<outcome>/draft  AI下書きの作成(確定した SR-5 を根拠にする。非同期)
-        if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("SRチーム(担当委員・SR委員長)に限ります")
+        if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("SRチーム(担当の委員・SR委員長)に限ります")
         if not evidence_rows(cqid, parts[2])[0]: return resp(409, {"error": "根拠にする SR-5(確定した記録、または AI下書き)がありません"})
         request_sr8_draft(user, cqid, parts[2], force=True); return resp(202, {"status": "作成中"})
     if method == "PUT" and len(parts) > 2:
         # AI が下書きし、担当の委員が、相手の内容を見ずに、それぞれ承認する。2名の承認(判定と数値)が一致した内容が、SR-8 になる
         o = parts[2]
         if o not in (c.get("outcomes") or []): return resp(400, {"error": "アウトカムがありません"})
-        if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("SRチーム(担当委員・SR委員長)に限ります")
+        if not (is_assignee(user, c) or set(user["groups"]) & ROLE_LEAD): raise Forbidden("SRチーム(担当の委員・SR委員長)に限ります")
         if not user["name"]: return resp(400, {"error": "氏名が登録されていません。統括委員長に連絡してください"})
         me = user["pid"]; rec = {"cq": cqid, "outcome": o, "by": me, "by_name": user["name"]}   # 承認した人のキーは、委員の記録の番号(氏名は表示用)
         for k in ("rob", "inconsistency", "imprecision", "indirectness", "publication_bias"):
@@ -1492,7 +1493,7 @@ def sr8(method, parts, body, user):
         nm = labels(who, {k: oks[k].get("by_name", "") for k in who}) if who else {}; who = sorted(who, key=lambda k: nm[k]); names = [nm[k] for k in who]
         if same: put("SR8", f"{cqid}#{o}", {**{k: v for k, v in oks[who[-1] if me not in who else me].items() if k not in ("pk", "sk", "updated_at", "by_name")}, "by": "・".join(names), "agreed_by": who, "agreed_names": names})
         elif get("SR8", f"{cqid}#{o}"): table().delete_item(Key={"pk": "SR8", "sk": f"{cqid}#{o}"})
-        audit(user, "SR-8の承認", f"{cqid} / {o}", f"確実性 {rec['certainty'] or '—'}。" + ("2名の承認が一致(" + "・".join(names) + ")" if same else f"承認 {len(oks)} 名"))
+        audit(user, "SR-8の承認", f"{cqid} / {o}", f"確実性 {rec['certainty'] or '—'}。" + ("2名の承認が一致(" + "・".join(names) + ")" if same else f"承認 {len(oks)}名"))
         if same: kick_prepare(cqid, user, f"SR-8 の承認が一致 {o}")   # 推奨文案の下書きを、2名の承認が一致した SR-8 から作り直す
         return resp(200, {**rec, "agreed_by": names})
     return resp(405, {"error": "方法が不正です"})
@@ -1558,7 +1559,7 @@ def gl2023(method, parts, body, user):
             put("GL2023", cqid, m); n += 1
         stale = [g["sk"] for g in query("GL2023") if g["sk"] not in merged and g["sk"] not in set(dir2id.values())]  # 企画書の項目IDでない古い記録(以前の取り込み)を消す
         for sk in stale: table().delete_item(Key={"pk": "GL2023", "sk": sk})
-        audit(user, "2023年版の記述の取り込み", "全CQ", f"{n}件" + (f"、古い記録 {len(stale)} 件を削除" if stale else "")); return resp(200, {"imported": n, "removed": stale})
+        audit(user, "2023年版の記述の取り込み", "全CQ", f"{n}件" + (f"、古い記録 {len(stale)}件を削除" if stale else "")); return resp(200, {"imported": n, "removed": stale})
     return resp(405, {"error": "方法が不正です"})
 
 
@@ -1586,7 +1587,7 @@ def gl2023_soron(method, parts, body, user):
         keys = {str(it.get("key", "")).strip() for it in items}
         stale = [g["sk"] for g in query("GL2023S") if g["sk"] not in keys] if len(keys) >= 10 else []   # 全体の取り込みのときだけ、一覧にない古い記録を消す
         for sk in stale: table().delete_item(Key={"pk": "GL2023S", "sk": sk})
-        audit(user, "2023年版総論の取り込み", "総論", f"{len(items)}件" + (f"、古い記録 {len(stale)} 件を削除({'・'.join(stale)})" if stale else "")); return resp(200, {"imported": len(items), "removed": stale, "upload_urls": urls})
+        audit(user, "2023年版総論の取り込み", "総論", f"{len(items)}件" + (f"、古い記録 {len(stale)}件を削除({'・'.join(stale)})" if stale else "")); return resp(200, {"imported": len(items), "removed": stale, "upload_urls": urls})
     return resp(405, {"error": "方法が不正です"})
 
 
@@ -1751,7 +1752,7 @@ def form_data(cqid, c):
     ai_open = [(cd, r1, r2) for cd, r1, r2 in L["all"] if cd["pmid"] not in s2 and (cd.get("ai_s1") or {}).get("decision") == "採用候補" and r1["decision"] != "除外"]   # AI 採用候補で、委員の一次の結果の記録がない文献
     def row3(cd, r1, r2, ai):
         p = view.get(cd["pmid"]) or papers.get(cd["pmid"]) or {}; ch = p.get("chars") or {}; agreed = bool((papers.get(cd["pmid"]) or {}).get("chars_agreed_by"))
-        com = ["AI 採用候補(委員の判定前)"] if ai else [f"二次: {r2['decision']}({r2.get('by', '')})" if r2["decision"] else f"二次の結果の記録なし(判定 {r2['n']} 名)"]
+        com = ["AI 採用候補(委員の判定前)"] if ai else [f"二次: {r2['decision']}({r2.get('by', '')})" if r2["decision"] else f"二次の結果の記録なし(判定 {r2['n']}名)"]
         if cd.get("direct"): com.append(f"一次を経ずに追加({cd.get('source', '')})")
         if any(ch.values()) and not agreed: com.append("研究特性は、" + ("AI下書き" if not any(((papers.get(cd["pmid"]) or {}).get("chars") or {}).values()) else "委員の入力") + "(2名の承認前)")
         n = ch.get("n_total"); o = "、".join(dict.fromkeys(outs_of.get(cd["pmid"], [])))
@@ -1995,8 +1996,9 @@ SR_READ = {"統括委員会", "事務局", "SR委員長", "SR委員", "作成グ
 DOCS = [("操作マニュアル", "全委員", None), ("手順書_時期1", "SR委員", SR_READ), ("手順書_時期2", "SR委員", SR_READ), ("SR委員長の業務手順", "SR委員長", ROLE_LEAD),
         ("論文PDFの入手", "SR委員", {"統括委員会", "事務局", "SR委員長", "SR委員"}), ("手順書_時期3", "SR委員", SR_READ), ("手順書_時期4", "SR委員", SR_READ),
         ("手順書_時期5", "SR委員", SR_READ), ("手順書_時期6", "作成グループ", {"統括委員会", "事務局", "作成グループ"}),
-        ("総説執筆者の手順書", "総論の執筆者", {"統括委員会", "事務局", "総説執筆者"}), ("用語の定義", "全委員", None), ("統括委員会の検討事項", "統括委員会", ROLE_ADMIN)]
-DOC_OLD_NAMES = {"統括委員会の検討事項": ["2_統括委員会へのお願い_スケジュールとアプリの精査.docx"], "手順書_時期1": ["4_SR委員の手順書.docx"]}   # 名前を変えた文書の、以前のファイル名(共有ドライブのファイルを、新しい名前に変えるため)
+        ("総論の執筆者の手順書", "総論の執筆者", {"統括委員会", "事務局", "総説執筆者"}), ("用語の定義", "全委員", None), ("統括委員会の検討事項", "統括委員会", ROLE_ADMIN)]
+DOC_OLD_NAMES = {"統括委員会の検討事項": ["2_統括委員会へのお願い_スケジュールとアプリの精査.docx"], "手順書_時期1": ["4_SR委員の手順書.docx"],
+                 "総論の執筆者の手順書": ["5_総説執筆者の手順書.docx"], "論文PDFの入手": ["6_論文PDFの入手と配置の手順.docx"]}   # 名前を変えた文書の、以前のファイル名(共有ドライブのファイルを、新しい名前に変えるため)
 
 
 def doc_list(g, kind, show_missing):
@@ -2016,7 +2018,8 @@ def doc_list(g, kind, show_missing):
             if o: out.append({**row(o, "Scope"), "old_names": olds})   # old_names: 名称が変わった項目の、以前のファイル名
             elif show_missing: out.append(miss(pre, "Scope"))
         if kind == "scope": return out
-    objs = s3().list_objects_v2(Bucket=BUCKET, Prefix="docs/").get("Contents", [])
+    olds = {n for v in DOC_OLD_NAMES.values() for n in v}   # 以前の名前のファイルが残っていても、一覧に出さない(新しい名前のファイルだけを出す)
+    objs = [x for x in s3().list_objects_v2(Bucket=BUCKET, Prefix="docs/").get("Contents", []) if x["Key"].split("/", 1)[1] not in olds]
     for k, target, roles in DOCS:
         if roles is not None and not (g & roles): continue
         o = next((x for x in objs if k in x["Key"]), None)
@@ -2516,7 +2519,7 @@ def run_search(ev):
             put("SEARCH", f"{cqid}#{sid}", {"cq": cqid, "id": sid, "plan_id": s_["id"], "database": "PubMed", "date": today, "searcher": "プログラム(検索計画の式と期間)", "period": f"{s_.get('start', '')}〜{s_.get('end', '')}", "query": term, "hits": n,
                                            "note": str(s_.get("formula_kind", "")), "created_by": who})
             audit(user, "検索の実行", cqid, f"PubMed {today} {n}件 期間 {s_.get('start', '')}〜{s_.get('end', '')} 式: {term}"[:1000])
-            r = import_candidates(user, cqid, "検索(PubMed)", [{"pmid": i, **meta.get(i, {}), **({"ai_s1": ai_screen(cqid, meta[i])} if i in meta else {})} for i in ids], search_id=sid) or {"added": 0, "duplicates": 0, "error": f"対象が {MAX_CANDS} 件を超えるため、登録していません"}
+            r = import_candidates(user, cqid, "検索(PubMed)", [{"pmid": i, **meta.get(i, {}), **({"ai_s1": ai_screen(cqid, meta[i])} if i in meta else {})} for i in ids], search_id=sid) or {"added": 0, "duplicates": 0, "error": f"対象が {MAX_CANDS}件を超えるため、登録していません"}
             out.append({"plan_id": s_["id"], "hits": n, **r})
         put("SEARCHRUN", cqid, {"cq": cqid, "status": "完了", "by": who, "at": now(), "results": out})
     except Exception as e:
@@ -2679,7 +2682,7 @@ def redo_sr(user, version, old_queries=None):
             bw.delete_item(Key={"pk": "SEARCHRUN", "sk": cqid}); bw.delete_item(Key={"pk": "AISCR", "sk": cqid}); bw.delete_item(Key={"pk": "PREP", "sk": cqid})
         bump(cqid); out[cqid] = {"title": c["title"], "searches": len(srch), "removed": len(drop), "kept": len(keep)}
         for k in ("searches", "removed", "kept"): tot[k] += out[cqid][k]
-        audit(user, "SR のやり直し", cqid, f"{version} 版。プログラムが登録した検索の記録 {len(srch)}件と、データベース検索の文献 {len(drop)}件を除いた。委員の判定または登録がある文献 {len(keep)}件は残した")
+        audit(user, "SR のやり直し", cqid, f"{version}版。プログラムが登録した検索の記録 {len(srch)}件と、データベース検索の文献 {len(drop)}件を除いた。委員の判定または登録がある文献 {len(keep)}件は残した")
     put("SRMETA", "version", {"version": version, "at": now(), "by": user.get("name") or user.get("email", ""), **tot})
     return {"version": version, "reset": True, **tot, "items": out}
 
@@ -2771,7 +2774,7 @@ def search(method, parts, body, user):
         return resp(200, get("SEARCHRUN", cqid))
     if method == "GET":
         return resp(200, sorted(query("SEARCH", f"{cqid}#"), key=lambda r: (r.get("date", ""), r["sk"])))
-    if not can_edit_cq(user, c): raise Forbidden("この CQ の担当委員、SR委員長、統括委員会に限ります")
+    if not can_edit_cq(user, c): raise Forbidden("この CQ の担当の委員、SR委員長、統括委員会に限ります")
     if method == "DELETE" and len(parts) > 2:
         require(user, ROLE_LEAD)
         r = get("SEARCH", f"{cqid}#{parts[2]}")
@@ -2914,10 +2917,10 @@ def screening(method, parts, body, user):
         return resp(200, {"cq": cqid, "can_edit": mine or lead, "reviewer": mine, "pair": pair_status(c, cands, recs), "candidates": [cand_row(cd, recs.get(cd["pmid"], []), me, mine, lead) for cd in cands], "flow": f, "reasons": SCREEN_REASONS, "reasons_s2_only": S2_ONLY_REASONS, "sources": SCREEN_SOURCES})
     if method == "GET" and parts[3:4] == ["abstract"]:
         a = get("ABS", f"{cqid}#{re.sub(r'[^0-9]', '', sub)}"); return resp(200, {"abstract": (a or {}).get("abstract", "")})
-    if not (mine or lead): raise Forbidden("この CQ の担当委員、SR委員長、統括委員会に限ります")
+    if not (mine or lead): raise Forbidden("この CQ の担当の委員、SR委員長、統括委員会に限ります")
     if method == "POST" and sub == "ai-confirm":
         # AI の一次スクリーニングで「除外」になった文献を、自分の一次の判定(除外。除外理由は AI の除外理由)として記録する。記録は、この委員の判定である(AI の結果は下書き)
-        if not mine or not name: raise Forbidden("判定を入力できるのは、この CQ の担当委員です")
+        if not mine or not name: raise Forbidden("判定を入力できるのは、この CQ の担当の委員です")
         cands, recs = screen_data(cqid); n = 0
         for cd in cands:
             ai = cd.get("ai_s1") or {}
@@ -2933,9 +2936,9 @@ def screening(method, parts, body, user):
         if src not in DB_SOURCES and not why: return resp(400, {"error": "データベース検索以外の文献は、追加の理由が必要です"})
         if direct and src in DB_SOURCES: return resp(400, {"error": "データベース検索の文献は、一次スクリーニングを経ます"})
         items = [{k: v for k, v in it.items() if k != "ai_s1"} for it in (body.get("items") or []) if isinstance(it, dict)]   # AI の一次スクリーニングの結果は、プログラムだけが付ける(画面から受け取らない)
-        if len(items) > 1000: return resp(400, {"error": "1回に取り込めるのは 1000 件までです"})
+        if len(items) > 1000: return resp(400, {"error": "1回に取り込めるのは 1000件までです"})
         r = import_candidates(user, cqid, src, items, search_id=str(body.get("search_id", "")), direct=direct, why=why)
-        if r is None: return resp(409, {"error": f"1つの CQ の対象は {MAX_CANDS} 件までです。検索式を統括委員会で確認してください"})
+        if r is None: return resp(409, {"error": f"1つの CQ の対象は {MAX_CANDS}件までです。検索式を統括委員会で確認してください"})
         if direct and r["added"]: r["prep"] = kick_prepare(cqid, user, f"一次を経ない文献の追加 {r['added']}件")   # 一次を経ない文献は、「論文」に入れ、抄録から AI下書きを用意する
         return resp(200, r)
     if method == "POST" and sub == "fetch":
@@ -2970,7 +2973,7 @@ def screening(method, parts, body, user):
         audit(user, f"スクリーニングの協議の結論({STAGE_JA[st]})", f"{cqid} / PMID {pmid}", f"{before['decision'] or before.get('state') or '結果なし'} → {dec}" + (f"(除外理由: {reason})" if dec == "除外" else "") + f"。協議: {why}。第三者の意見({opinion_by}): {opinion[:300]}")
         return resp(200, {"ok": True, **stage_result(cd, rs, st), "row": cand_row(cd, rs, me, mine, lead), "prep": prep})
     if method == "PUT":
-        if not mine or not name: raise Forbidden("判定を入力できるのは、この CQ の担当委員です(SR委員長は協議の結論を記録できます)")
+        if not mine or not name: raise Forbidden("判定を入力できるのは、この CQ の担当の委員です(SR委員長は協議の結論を記録できます)")
         excl = lambda rs_: "除外" in (stage_result(cd, rs_, "s1")["decision"], stage_result(cd, rs_, "s2")["decision"]); was = (is_target(cd, rs), excl(rs))   # 判定を記録する前の、この文献の結果
         r = next((x for x in rs if x["reviewer"] == me), None) or {"cq": cqid, "pmid": pmid, "reviewer": me, "s1": {}, "s2": {}, "ft": "未入手", "note": "", "history": []}
         r["reviewer_name"] = name
@@ -3014,8 +3017,8 @@ def screening_lists(cqid):
         who = lambda st: who_decisions(rs, st, fin)
         return {"pmid": c["pmid"], "title": c.get("title", ""), "authors": c.get("authors_all") or c.get("authors", ""), "journal": c.get("journal", ""), "year": c.get("year", ""), "doi": c.get("doi", ""),
                 "source": c.get("source", ""), "search": f"{sr.get('date', '')} {sr.get('database', '')}".strip(), "added_why": c.get("added_why", ""),
-                "s1": "一次を経ない" if c.get("direct") else (r1["decision"] or r1.get("state") or f"判定 {r1['n']} 名"), "s1_reason": r1.get("reason", ""), "s1_by": r1.get("by", ""), "s1_who": who("s1"),
-                "s2": (r2["decision"] or r2.get("state") or f"判定 {r2['n']} 名") if to_s2(c, r1) else "", "s2_reason": r2.get("reason", ""), "s2_by": r2.get("by", ""), "s2_who": who("s2"),
+                "s1": "一次を経ない" if c.get("direct") else (r1["decision"] or r1.get("state") or f"判定 {r1['n']}名"), "s1_reason": r1.get("reason", ""), "s1_by": r1.get("by", ""), "s1_who": who("s1"),
+                "s2": (r2["decision"] or r2.get("state") or f"判定 {r2['n']}名") if to_s2(c, r1) else "", "s2_reason": r2.get("reason", ""), "s2_by": r2.get("by", ""), "s2_who": who("s2"),
                 "why": " / ".join(f"{STAGE_JA[st]}: {fin[st].get('why', '')}({fin[st].get('by', '')})。第三者の意見({fin[st].get('opinion_by', '')}): {fin[st].get('opinion', '')}" for st in ("s1", "s2") if fin.get(st))}
     dups = [{"pmid": pm, "title": (title.get(pm) or {}).get("title", ""), "authors": (title.get(pm) or {}).get("authors_all") or (title.get(pm) or {}).get("authors", ""), "at": b.get("at", ""), "source": b.get("source", ""),
              "search": f"{searches.get(b.get('search_id') or '', {}).get('date', '')}".strip()} for b in batches for pm in (b.get("duplicates") or [])]

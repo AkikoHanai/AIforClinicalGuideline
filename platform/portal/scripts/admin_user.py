@@ -1,8 +1,8 @@
 """統括委員長の利用者を Cognito に作り、統括委員会のグループに入れる。必要なら初期データ(企画書)を入れる。
   python3 platform/portal/scripts/admin_user.py <メールアドレス> <氏名>           招待メールを送る
   python3 platform/portal/scripts/admin_user.py --users                          利用者プールの利用者の一覧(メールアドレス・氏名・グループ)
-  python3 platform/portal/scripts/admin_user.py --diagnose [<メールアドレス>]    サインインできない原因を調べる(ログイン画面の設定との一致、利用者の状態、大文字・小文字の違い、サインイン試験)
-  python3 platform/portal/scripts/admin_user.py --password [<メールアドレス>]     既存の利用者のパスワードを直接設定し、直後にサインイン試験をする(確認コード不要)
+  python3 platform/portal/scripts/admin_user.py --diagnose [<メールアドレス>]    ログインできない原因を調べる(ログイン画面の設定との一致、利用者の状態、大文字・小文字の違い、ログイン試験)
+  python3 platform/portal/scripts/admin_user.py --password [<メールアドレス>]     既存の利用者のパスワードを直接設定し、直後にログイン試験をする(確認コード不要)
   python3 platform/portal/scripts/admin_user.py --chair <メールアドレス> <氏名>   統括委員長の利用者を作り(なければ)、パスワードを設定し、統括委員会に入れる(招待メールは送らない)
   python3 platform/portal/scripts/admin_user.py --seed <メールアドレス>            その利用者として POST /admin/seed を実行(仮パスワードの入力を求める)
   python3 platform/portal/scripts/admin_user.py --gl2023 <etd_2023.json> <メールアドレス>   2023年版の記述(run_jascc.sh first が作る)を取り込む
@@ -82,7 +82,7 @@ def ask_password():
 
 
 def chair(email, name, force=False):
-    """統括委員長の利用者を作り(なければ。招待メールは送らない)、パスワードを設定し、統括委員会のグループに入れる。サインインできないときに使う。"""
+    """統括委員長の利用者を作り(なければ。招待メールは送らない)、パスワードを設定し、統括委員会のグループに入れる。ログインできないときに使う。"""
     if not EMAIL_RE.fullmatch(email): sys.exit(f"メールアドレスの形ではありません: {email}")
     near = [x for x in suggest(email) if x != email]
     if near and not force and find_user(email)[0] is None: sys.exit(f"綴りが近い利用者が、既にいます: {' / '.join(near)}\n(綴りの間違いで、別の利用者を作らないため止めました。その利用者なら --password を使ってください。別の利用者として作る場合は、コマンドの最後に --force を付けてください)")
@@ -96,7 +96,7 @@ def chair(email, name, force=False):
         print("既に登録されています:", email)
     reset_password(email)
     idp.admin_add_user_to_group(UserPoolId=OUT["UserPoolId"], Username=email, GroupName="統括委員会")
-    print("統括委員会のグループに入れました。ポータルで、このメールアドレスとパスワードでサインインしてください")
+    print("統括委員会のグループに入れました。ポータルで、このメールアドレスとパスワードでログインしてください")
 
 
 def suggest(email):
@@ -113,7 +113,7 @@ def not_found_message(email):
 
 
 def find_user(email):
-    """利用者を探す。この利用者プールは、サインインで大文字・小文字を区別する(Akiko@… と akiko@… は別の利用者)。完全一致がなければ、大文字・小文字を無視して探す。
+    """利用者を探す。この利用者プールは、ログインで大文字・小文字を区別する(Akiko@… と akiko@… は別の利用者)。完全一致がなければ、大文字・小文字を無視して探す。
     戻り値: (保存されているメールアドレス, 一致した全員のリスト)"""
     try:
         idp.admin_get_user(UserPoolId=OUT["UserPoolId"], Username=email); exact = [email]
@@ -140,18 +140,18 @@ def login_test(email, password):
         return False, f"{type(e).__name__}: {str(e)[:200]}"
     ch = r.get("ChallengeName")
     if ch == "NEW_PASSWORD_REQUIRED": return False, "初回のパスワード変更が求められています(--password で設定し直してください)"
-    if ch in ("SOFTWARE_TOKEN_MFA", "MFA_SETUP", "SMS_MFA"): return True, f"パスワードは正しい。サインインのとき、多要素認証({ch})のコードも入力が必要です"
-    return True, "サインインできました(パスワードは正しい)"
+    if ch in ("SOFTWARE_TOKEN_MFA", "MFA_SETUP", "SMS_MFA"): return True, f"パスワードは正しい。ログインのとき、多要素認証({ch})のコードも入力が必要です"
+    return True, "ログインできました(パスワードは正しい)"
 
 
 def reset_password(email=None):
-    """既存の利用者のパスワードを、直接(確認コード・メールなしで)設定し、設定した直後に、実際のサインイン試験を行う。
-    メールアドレスの大文字・小文字が違うときは、保存されているものを使い、サインインで入力するメールアドレスを示す。"""
+    """既存の利用者のパスワードを、直接(確認コード・メールなしで)設定し、設定した直後に、実際のログイン試験を行う。
+    メールアドレスの大文字・小文字が違うときは、保存されているものを使い、ログインで入力するメールアドレスを示す。"""
     if email is None: email = resolve_email(None)
     stored, allm = find_user(email)
     if not stored: sys.exit(f"利用者プールに、このメールアドレスの利用者がいません: {email}\n{not_found_message(email)}")
-    if len(allm) > 1: print("【注意】大文字・小文字だけが違う利用者が複数います(サインインでは別の利用者として扱われます):", *allm, sep="\n  ")
-    if stored != email: print(f"【注意】入力は {email} ですが、保存されているメールアドレスは {stored} です。サインインでは、この表記(大文字・小文字を含む)を入力してください")
+    if len(allm) > 1: print("【注意】大文字・小文字だけが違う利用者が複数います(ログインでは別の利用者として扱われます):", *allm, sep="\n  ")
+    if stored != email: print(f"【注意】入力は {email} ですが、保存されているメールアドレスは {stored} です。ログインでは、この表記(大文字・小文字を含む)を入力してください")
     u = idp.admin_get_user(UserPoolId=OUT["UserPoolId"], Username=stored)
     if not u.get("Enabled", True): idp.admin_enable_user(UserPoolId=OUT["UserPoolId"], Username=stored); print("無効になっていた利用者を、有効にしました")
     if u.get("UserStatus") == "UNCONFIRMED":
@@ -166,14 +166,14 @@ def reset_password(email=None):
             print("利用者プールの規則に合いません:", str(e).split(":", 1)[-1].strip())
     print("パスワードを設定しました:", stored)
     ok, msg = login_test(stored, pw)
-    print(("【確認OK】" if ok else "【確認NG】") + f" 設定した直後のサインイン試験: {msg}")
+    print(("【確認OK】" if ok else "【確認NG】") + f" 設定した直後のログイン試験: {msg}")
     print(f"利用者プール {OUT['UserPoolId']} / クライアント {OUT['ClientId']}")
-    if ok: print(f"ポータルでは、メールアドレス「{stored}」(大文字・小文字もそのまま)と、いま設定したパスワードでサインインしてください")
-    else: print("サインインできない原因は、上の説明のとおりです。--diagnose でも詳しく確認できます")
+    if ok: print(f"ポータルでは、メールアドレス「{stored}」(大文字・小文字もそのまま)と、いま設定したパスワードでログインしてください")
+    else: print("ログインできない原因は、上の説明のとおりです。--diagnose でも詳しく確認できます")
 
 
 def diagnose(email=None):
-    """サインインできない原因を調べる: ログイン画面の設定との一致、利用者の状態(大文字・小文字の違いを含む)、実際のサインイン試験。"""
+    """ログインできない原因を調べる: ログイン画面の設定との一致、利用者の状態(大文字・小文字の違いを含む)、実際のログイン試験。"""
     print(f"outputs.json: 利用者プール {OUT['UserPoolId']} / クライアント {OUT['ClientId']}")
     live = live_config(OUT["SiteUrl"]) if OUT.get("SiteUrl") else None
     print(f"ログイン画面({OUT.get('SiteUrl', '')}): " + (f"利用者プール {live.get('userPoolId')} / クライアント {live.get('clientId')} / ドメイン {live.get('domain')}" if live else "設定を取得できませんでした"))
@@ -188,10 +188,10 @@ def diagnose(email=None):
     for m in allm:
         u = idp.admin_get_user(UserPoolId=OUT["UserPoolId"], Username=m); at = {a["Name"]: a["Value"] for a in u.get("UserAttributes", [])}
         print(f"利用者 {m}: 状態 {u['UserStatus']}、{'有効' if u.get('Enabled', True) else '無効'}、メール確認 {at.get('email_verified', '')}、多要素認証 {u.get('UserMFASettingList') or 'なし'}、氏名 {at.get('name', '')}")
-    if len(allm) > 1: print("【注意】大文字・小文字だけが違う利用者が複数います。サインインでは別の利用者として扱われます")
-    if stored != email: print(f"【注意】入力は {email} ですが、保存されているのは {stored} です。サインインの画面では、保存されている表記を入力してください")
-    pw = getpass.getpass(f"サインイン試験をします。{stored} のパスワードを入力(試験をしないときは、そのまま Enter。入力は表示されません): ")
-    print(f"サインインで入力するメールアドレス: {stored}")
+    if len(allm) > 1: print("【注意】大文字・小文字だけが違う利用者が複数います。ログインでは別の利用者として扱われます")
+    if stored != email: print(f"【注意】入力は {email} ですが、保存されているのは {stored} です。ログインの画面では、保存されている表記を入力してください")
+    pw = getpass.getpass(f"ログイン試験をします。{stored} のパスワードを入力(試験をしないときは、そのまま Enter。入力は表示されません): ")
+    print(f"ログインで入力するメールアドレス: {stored}")
     if pw:
         ok, msg = login_test(stored, pw); print(("【OK】" if ok else "【NG】"), msg)
 
@@ -346,8 +346,8 @@ def outcomes(email, name="CIPN"):
         if cur: other.append(f"{c['id']}({'、'.join(cur)})"); continue
         r = tok.call("PUT", "/cq/" + c["id"], {"outcomes": [name], "pico": {**c.get("pico", {}), "O": c.get("pico", {}).get("O") or name}})
         (done if "error" not in r else other).append(c["id"] if "error" not in r else f"{c['id']}: {r['error']}")
-    print(f"アウトカム「{name}」を登録: {len(done)} 件 {' '.join(done)}")
-    print(f"登録済み(変更なし): {len(same)} 件 {' '.join(same)}")
+    print(f"アウトカム「{name}」を登録: {len(done)}件 {' '.join(done)}")
+    print(f"登録済み(変更なし): {len(same)}件 {' '.join(same)}")
     if other: print("別のアウトカムが登録済み、または失敗(変更していない):\n  " + "\n  ".join(other))
 
 

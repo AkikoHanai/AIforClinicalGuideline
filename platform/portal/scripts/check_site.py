@@ -86,7 +86,7 @@ def main():
             for rt in ag.get_routes(ApiId=a["ApiId"])["Items"]: print(f"  ルート {rt['RouteKey']}: 認可 {rt.get('AuthorizationType')}")
             for au in ag.get_authorizers(ApiId=a["ApiId"])["Items"]: print(f"  認可: {au.get('AuthorizerType')} audience={au.get('JwtConfiguration', {}).get('Audience')} issuer={au.get('JwtConfiguration', {}).get('Issuer')}")
             if live and live.get("clientId") not in [x for au in ag.get_authorizers(ApiId=a["ApiId"])["Items"] for x in au.get("JwtConfiguration", {}).get("Audience", [])]:
-                say("NG", "API の認可(audience)に、ログイン画面のクライアントがありません。サインインしても API が 401 を返します")
+                say("NG", "API の認可(audience)に、ログイン画面のクライアントがありません。ログインしても API が 401 を返します")
         lam = boto3.client("lambda", region_name="ap-northeast-1")
         for f in lam.list_functions()["Functions"]:
             if f["FunctionName"].startswith("jascc-gl-portal-Api"): print(f"  Lambda {f['FunctionName']}: 状態 {f.get('State')}/{f.get('LastUpdateStatus')}、実行時間の上限 {f['Timeout']}秒、更新 {f['LastModified']}")

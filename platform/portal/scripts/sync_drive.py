@@ -247,7 +247,7 @@ def drive_attr(path):
 
 def register_links(tok, docs, ids=drive_attr, wait=300, sleep=time.sleep):
     """転送した文書(Scope・手順書)の Google Drive 上の URL を、ポータルに登録する(ポータルの「Google Drive」のリンクになる)。
-    docs: {ファイル名: (置いた場所, 登録済みの URL)}。同期前のファイルは、同期が終わるまで、wait 秒まで待つ(もう一度実行しなくてよいように)。戻り値: (登録した件数, URL を取得できなかったファイル名, ID を 1 件でも読めたか)"""
+    docs: {ファイル名: (置いた場所, 登録済みの URL)}。同期前のファイルは、同期が終わるまで、wait 秒まで待つ(もう一度実行しなくてよいように)。戻り値: (登録した件数, URL を取得できなかったファイル名, ID を 1件でも読めたか)"""
     links, pending, seen, t = {}, {n: p for n, (p, _) in docs.items()}, False, 0
     while pending:
         local = False   # 同期前(local- で始まる ID)のファイルがあるか
@@ -255,7 +255,7 @@ def register_links(tok, docs, ids=drive_attr, wait=300, sleep=time.sleep):
             v = ids(path); seen = seen or bool(v); local = local or bool(v and v.startswith("local-")) or (not v and seen and t < 30)   # 置いた直後は、ID がまだ付いていないことがある
             if v and not v.startswith("local-"): links[name] = f"https://drive.google.com/file/d/{v}/view"; del pending[name]
         if not pending or not local or t >= wait: break
-        if t and t % 30 == 0: print(f"  Google Drive の同期を待っています(残り {len(pending)} 件。最長 {wait // 60} 分)", flush=True)
+        if t and t % 30 == 0: print(f"  Google Drive の同期を待っています(残り {len(pending)}件。最長 {wait // 60}分)", flush=True)
         sleep(5); t += 5
     new = {n: u for n, u in links.items() if u != docs[n][1]}
     if new: tok.call("PUT", "/docs/links", {"links": new})
@@ -326,7 +326,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
         place(os.path.join(folder, "状態.txt"), txt.encode("utf-8"), copied, skipped, dry, overwrite=True)
         files = tok.call("GET", f"/soron/{s['key']}/files")
         for v in (files if isinstance(files, list) else []):
-            stamp = v["at"][:19].replace("-", "").replace(":", "").replace("T", "-")                 # 秒まで + 版IDの末尾(同じ時刻の 2 つの版を、上書きしないため)
+            stamp = v["at"][:19].replace("-", "").replace(":", "").replace("T", "-")                 # 秒まで + 版IDの末尾(同じ時刻の 2つの版を、上書きしないため)
             dest = os.path.join(folder, f"{stamp}_{str(v['version'])[-6:]}_{safe(v['key'])}")
             if os.path.exists(dest) and os.path.getsize(dest) == v["size"]: skipped.append(dest); continue
             r = tok.call("GET", f"/soron/{s['key']}/download-url?v={v['version']}&name={urllib.request.quote(v['key'])}")
@@ -400,17 +400,17 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
                 aside.append(keep_aside(dest, cur, dry))
         place(dest, data, copied, skipped, dry, overwrite=True)
     up = sync_updates(tok, L, dry=dry, fetch=fetch, upload=upload); copied += up["placed"]; placed.update(up["files"])   # ガイドラインと総論の Update 版
-    print(("【転送の内容の表示だけ。ファイルは置いていません】\n" if dry else "") + f"転送 {len(copied)} 件、変更なしで飛ばした {len(skipped)} 件")
+    print(("【転送の内容の表示だけ。ファイルは置いていません】\n" if dry else "") + f"転送 {len(copied)}件、変更なしで飛ばした {len(skipped)}件")
     for p in copied: print("  置いた:" if not dry else "  置く:", rel(p))
-    if RENAMED: print(f"企画書で名称が変わった項目のファイルの名前を変え{'る' if dry else 'た'}: {len(RENAMED)} 件"); [print("  ", rel(a), "→", os.path.basename(b)) for a, b in RENAMED]; RENAMED.clear()
-    if MOVED: print(f"配る相手が変わった手順書を、以前のフォルダから片づけ{'る' if dry else 'た'}: {len(MOVED)} 件"); [print("  ", rel(a), "→", b) for a, b in MOVED]; MOVED.clear()
-    if pushed: print(f"Google Drive で編集された Scope を、ポータルに反映{'する' if dry else 'した'}: {len(pushed)} 件")
+    if RENAMED: print(f"企画書で名称が変わった項目のファイルの名前を変え{'る' if dry else 'た'}: {len(RENAMED)}件"); [print("  ", rel(a), "→", os.path.basename(b)) for a, b in RENAMED]; RENAMED.clear()
+    if MOVED: print(f"配る相手が変わった手順書を、以前のフォルダから片づけ{'る' if dry else 'た'}: {len(MOVED)}件"); [print("  ", rel(a), "→", b) for a, b in MOVED]; MOVED.clear()
+    if pushed: print(f"Google Drive で編集された Scope を、ポータルに反映{'する' if dry else 'した'}: {len(pushed)}件")
     for p in pushed: print("  反映:", rel(p))
-    if up["pushed"]: print(f"共有ドライブで編集された Update 版(ガイドライン・総論)を、ポータルに反映{'する' if dry else 'した'}: {len(up['pushed'])} 件")
+    if up["pushed"]: print(f"共有ドライブで編集された Update 版(ガイドライン・総論)を、ポータルに反映{'する' if dry else 'した'}: {len(up['pushed'])}件")
     for p in up["pushed"]: print("  反映:", rel(p))
-    if resets: print(f"生成した版に戻{'す' if dry else 'した'}: {len(resets)} 件"); [print("  ", rel(p)) for p in resets]
-    if aside: print(f"編集された版を、別の名前で残{'す' if dry else 'した'}: {len(aside)} 件"); [print("  ", rel(p)) for p in aside]
-    if unknown: print(f"ポータルと内容が違うが、編集の有無を判定できないため、置き換えていない(git の履歴を読めない): {len(unknown)} 件"); [print("  ", rel(p)) for p in unknown]
+    if resets: print(f"生成した版に戻{'す' if dry else 'した'}: {len(resets)}件"); [print("  ", rel(p)) for p in resets]
+    if aside: print(f"編集された版を、別の名前で残{'す' if dry else 'した'}: {len(aside)}件"); [print("  ", rel(p)) for p in aside]
+    if unknown: print(f"ポータルと内容が違うが、編集の有無を判定できないため、置き換えていない(git の履歴を読めない): {len(unknown)}件"); [print("  ", rel(p)) for p in unknown]
     if gsheets: print("Google スプレッドシート形式に変換されたファイルは、ポータルに反映できません。Excel 形式(.xlsx)のファイルを編集してください:"); [print("  ", rel(p)) for p in gsheets]
     if not dry and (copied or skipped or pushed or up["pushed"]):
         tok.call("POST", "/sync/log", {"copied": len(copied), "skipped": len(skipped), "detail": "; ".join([rel(p) for p in copied] + ["ドライブ→ポータル: " + rel(p) for p in pushed + up["pushed"]])[:800]})
@@ -418,7 +418,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
         n, pending, seen = register_links(tok, placed, ids, wait)
         if not seen: print("Google Drive のリンク: 登録していません(このフォルダのファイルから、Google Drive の ID を読めない)")
         else:
-            print(f"Google Drive のリンク: 新規に登録 {n} 件、登録済み {len(placed) - len(pending) - n} 件" + (f"、未登録 {len(pending)} 件" if pending else ""))
+            print(f"Google Drive のリンク: 新規に登録 {n}件、登録済み {len(placed) - len(pending) - n}件" + (f"、未登録 {len(pending)}件" if pending else ""))
             if pending: print("  未登録のファイルは、Google Drive の同期が終わっていません。同期の後に、./fetch.sh をもう一度実行してください: " + "、".join(pending[:5]) + (" ほか" if len(pending) > 5 else ""))
     return copied, skipped
 

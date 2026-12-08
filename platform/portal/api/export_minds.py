@@ -63,7 +63,7 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
     style(ws, widths=[46, 8, 90])
 
     ws = wb.create_sheet("スクリーニング")
-    ws.append(["PMID", "タイトル", "著者・誌名・年", "出典", "追加の理由", "一次の結果", "一次の除外理由", "一次の決め方", "二次の結果", "二次の除外理由", "二次の決め方", "担当委員の判定(一次)", "担当委員の判定(二次)", "協議の内容"])
+    ws.append(["PMID", "タイトル", "著者・誌名・年", "出典", "追加の理由", "一次の結果", "一次の除外理由", "一次の決め方", "二次の結果", "二次の除外理由", "二次の決め方", "担当の委員の判定(一次)", "担当の委員の判定(二次)", "協議の内容"])
     for r in sc["rows"]:
         ws.append([r["pmid"], r.get("title", ""), r.get("citation", ""), r.get("source", ""), r.get("added_why", ""), r["s1"].get("decision", ""), r["s1"].get("reason", ""), r["s1"].get("by", "") or r["s1"].get("state", ""),
                    r["s2"].get("decision", ""), r["s2"].get("reason", ""), r["s2"].get("by", "") or r["s2"].get("state", ""), r.get("s1_reviewers", ""), r.get("s2_reviewers", ""), r.get("why", "")])
@@ -181,7 +181,7 @@ LIST_HEAD = ["No", "PMID", "タイトル", "著者", "誌名", "年", "DOI", "�
 
 
 def build_screening(cq, d, at):
-    """d: handler.screening_lists の戻り値。流れ図の件数と、枠ごとの文献の一覧(PMID・タイトル・著者)を 1 つのブックにする。件数は一覧の行数と一致する。"""
+    """d: handler.screening_lists の戻り値。流れ図の件数と、枠ごとの文献の一覧(PMID・タイトル・著者)を 1つのブックにする。件数は一覧の行数と一致する。"""
     f = d["flow"]; L = d["lists"]; wb = openpyxl.Workbook()
     ws = wb.active; ws.title = "流れ図の件数"
     ws.append(["CQ", f"{cq['id']} {cq['title']}", "", "出力日時", at]); ws.append(["枠", "件数", "一覧のシート", "一覧の行数", "件数と行数"])
@@ -191,7 +191,7 @@ def build_screening(cq, d, at):
     rows += [(label, len(L[k]), name, len(L[k])) for name, k, label in SCREEN_SHEETS]
     for label, n, sheet, m in rows: ws.append([label, n, sheet, m, "一致" if int(n) == int(m) else "不一致"])
     ws.append([]); ws.append(["Minds様式との対応", "検索の記録 = SR-1 データベース検索結果。流れ図の件数 = SR-2 文献検索フローチャート。E 二次の対象・H 採用の一覧 = SR-3 二次スクリーニング後の一覧表の材料"])
-    ws.append(["注", "結果は、2名の判定の一致、または協議の結論である。1名だけの判定は結果にしない。一次を経ずに加えた文献(" + str(f["direct"]) + " 件)は、B に含めず、E に含める。"])
+    ws.append(["注", "結果は、2名の判定の一致、または協議の結論である。1名だけの判定は結果にしない。一次を経ずに加えた文献(" + str(f["direct"]) + "件)は、B に含めず、E に含める。"])
     style(ws, header_rows=2, widths=[62, 10, 44, 12, 12])
 
     ws = wb.create_sheet("検索の記録")

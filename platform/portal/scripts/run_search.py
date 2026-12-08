@@ -24,7 +24,7 @@ def term(q, a, b): return f'({q}) AND ("{d2s(a)}"[dp] : "{d2s(b)}"[dp])'
 
 
 def all_pmids(q, a, b, limit=None):
-    """期間 a〜b の検索結果の PMID を全て取る。件数が上限を超える期間は、2つに分けて取り、合わせる(PubMed は 1 回の検索で約 1 万件までしか返さないため)。
+    """期間 a〜b の検索結果の PMID を全て取る。件数が上限を超える期間は、2つに分けて取り、合わせる(PubMed は 1回の検索で約 1 万件までしか返さないため)。
     戻り値: (PMID の一覧, その期間の件数)"""
     limit = limit or pubmed.ESEARCH_MAX
     n = pubmed.esearch(term(q, a, b))["count"]
@@ -42,7 +42,7 @@ def count_all(plan):
         r = pubmed.esearch(s["full_query"]); rows.append((s, r))
         print(f"{s['id']:5} | {s['cq']} {s['cq_name']} | {r['count']} | {'案' if s.get('proposal') else '確認済み' if s['confirmed'] else '未確認'} | {s['start']}〜{s['end']} | {s['formula_kind']}")
         for n in s["notes"]: print(f"        注意: {n}")
-        if r["count"] > MAX_IMPORT: print(f"        注意: 件数が {MAX_IMPORT} 件を超える。ポータルに登録できない。式を統括委員会で確認する")
+        if r["count"] > MAX_IMPORT: print(f"        注意: 件数が {MAX_IMPORT}件を超える。ポータルに登録できない。式を統括委員会で確認する")
     return rows
 
 
@@ -64,7 +64,7 @@ def fetch_all(plan, out, only=None, limit=None):
             w = csv.writer(fh); w.writerow(["No", "PMID", "タイトル", "著者", "誌名", "年", "DOI"])
             for i, r in enumerate(recs, 1): w.writerow([i, r["pmid"], r["title"], r["authors_all"] or r["authors"], r["journal"], r["year"], r["doi"]])
         summary.append([s["id"], s["cq"], s["cq_name"], at, "PubMed", f"{s['start']}〜{s['end']}", s["full_query"], first["count"], len(ids), "一致" if ok else "不一致", len(missing), "確認済み" if s["confirmed"] else "未確認", first["translation"]])
-        print(f"{s['id']} {s['cq_name']}: 件数 {first['count']}、取得した文献 {len(ids)}({'一致' if ok else '不一致。登録しない'})" + (f"、書誌を取得できなかった PMID {len(missing)} 件" if missing else ""))
+        print(f"{s['id']} {s['cq_name']}: 件数 {first['count']}、取得した文献 {len(ids)}({'一致' if ok else '不一致。登録しない'})" + (f"、書誌を取得できなかった PMID {len(missing)}件" if missing else ""))
     with open(os.path.join(out, "検索の記録.csv"), "w", encoding="utf-8-sig", newline="") as fh:
         w = csv.writer(fh); w.writerow(["ID", "CQ", "名称", "検索日時", "データベース", "検索期間", "検索式", "件数", "取得した文献", "件数と文献の数", "書誌を取得できなかった PMID", "式の確認", "PubMed が解釈した式"]); w.writerows(summary)
     print("保存先:", out); return summary
@@ -76,7 +76,7 @@ def import_all(tok, folder, searcher, batch=200):
     for f in sorted(x for x in os.listdir(folder) if x.endswith(".json")):
         d = json.load(open(os.path.join(folder, f), encoding="utf-8")); s = d["plan"]; cq = s["cq"]
         if not d["match"]: print(f"{s['id']}: 件数と文献の数が一致しないため、登録しない"); continue
-        if d["count"] > MAX_IMPORT: print(f"{s['id']}: {d['count']} 件。上限 {MAX_IMPORT} 件を超えるため、登録しない"); continue
+        if d["count"] > MAX_IMPORT: print(f"{s['id']}: {d['count']}件。上限 {MAX_IMPORT}件を超えるため、登録しない"); continue
         if any(x.get("query") == s["full_query"] and x.get("date") == d["searched_at"][:10] for x in tok.call("GET", f"/search/{cq}")):
             print(f"{s['id']}: 同じ検索日・検索式の記録が登録済みのため、飛ばす"); continue
         note = f"{s['id']}。{s['formula_kind']}。式の出典: {s['formula_source']}。開始日の根拠: {s['start_basis']}。検索日時 {d['searched_at']}" + ("" if s["confirmed"] else "。式は未確認")
@@ -87,7 +87,7 @@ def import_all(tok, folder, searcher, batch=200):
             x = tok.call("POST", f"/screening/{cq}/candidates", {"source": "検索(PubMed)", "search_id": r["id"], "items": d["records"][i:i + batch]})
             if "error" in x: print(f"{s['id']}: {x['error']}"); break
             added += x["added"]; dup += x["duplicates"]
-        print(f"{s['id']} {s['cq_name']}: 検索の記録 {d['count']} 件。新たに登録 {added} 件、登録済みのため除いた重複 {dup} 件、差 {d['count'] - added - dup}")
+        print(f"{s['id']} {s['cq_name']}: 検索の記録 {d['count']}件。新たに登録 {added}件、登録済みのため除いた重複 {dup}件、差 {d['count'] - added - dup}")
         done.append((s["id"], d["count"], added, dup))
     return done
 
@@ -109,7 +109,7 @@ def run_in_portal(tok, wait=1200, sleep=None, ai_wait=None, workers=4):
     while started and t < wait:   # 検索は、ポータルの側で順に進む。終わるまで待つ
         left = [c for c in started if (tok.call("GET", f"/search/{c['id']}/run") or {}).get("status") == "実行中"]
         if not left: break
-        print(f"  検索を実行中: 残り {len(left)} 件の CQ・FRQ"); sleep(10); t += 10
+        print(f"  検索を実行中: 残り {len(left)}件の CQ・FRQ"); sleep(10); t += 10
     for c in started:
         r = tok.call("GET", f"/search/{c['id']}/run") or {}
         if r.get("status") != "完了": bad.append(f"{c['title']}: {r.get('status', '')} {r.get('error', '')}".strip())

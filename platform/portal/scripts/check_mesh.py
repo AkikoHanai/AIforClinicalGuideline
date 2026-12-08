@@ -12,7 +12,7 @@ plan = json.load(open(os.path.join(ROOT, "data", "search_plan.json"), encoding="
 rows, seen = [], {}
 for s in plan:
     r = pubmed.esearch(s["full_query"])
-    print(f"{s['id']} {s['cq_name']}: {r['count']} 件({'確認済み' if s['confirmed'] else '未確認'})")
+    print(f"{s['id']} {s['cq_name']}: {r['count']}件({'確認済み' if s['confirmed'] else '未確認'})")
     if r["warnings"]: print("   PubMed の警告:", json.dumps(r["warnings"], ensure_ascii=False))
     # 見出し語: [Mesh] を付けた語と、「見出し語/副標目」の形の語。式を OR・AND・NOT・括弧で区切って 1 語ずつ取り出す
     toks = [t.strip() for t in re.split(r"\s+(?:OR|AND|NOT)\s+|[()]", s["query"]) if t.strip()]

@@ -41,7 +41,7 @@ def main(folder):
             found.setdefault(pmid, []).append(os.path.basename(f)); rows.append([os.path.basename(f), pmid, "・".join(sorted(refs[pmid]["cqs"])), how])
         else:
             unmatched.append((os.path.basename(f), f"PMID {pmid}: 2023年版の引用文献にない(新規論文)" if pmid else how)); rows.append([os.path.basename(f), pmid or "", "", how])
-    print(f"PDF {len(pdfs)} 件 / 2023年版の引用文献 {len(refs)} 件(PMID あり)\n")
+    print(f"PDF {len(pdfs)}件 / 2023年版の引用文献 {len(refs)}件(PMID あり)\n")
     print("CQ | 必要 | あり | 不足")
     total_missing = 0
     for cqid in sorted(by_cq, key=lambda c: (c[0] != "P", c[0] != "N", c)):
@@ -52,7 +52,7 @@ def main(folder):
     print(f"\n不足の合計(CQ×論文): {total_missing} / 複数のCQフォルダに入っている論文(CQが複数の文献の複製): {len(dup)}")
     for p, fs in dup.items(): print(f"    PMID {p}: {', '.join(fs)}")
     if unmatched:
-        print(f"\n照合できなかった PDF({len(unmatched)} 件。新規論文は <CQフォルダ>/PMID.pdf にする):")
+        print(f"\n照合できなかった PDF({len(unmatched)}件。新規論文は <CQフォルダ>/PMID.pdf にする):")
         for n, why in unmatched: print(f"    {n}: {why}")
     out = os.path.join(folder, "_照合結果.csv")
     with open(out, "w", newline="", encoding="utf-8-sig") as fh:

@@ -74,7 +74,7 @@ def cq_blocks(it, d, with_2023=True):
     B += [("label", "記載" if frq else "推奨文"), ("p", rec)]
     if not frq:
         B.append(("p", f"推奨の強さ: {e.get('strength') or NONE}　エビデンスの確実性: {e.get('certainty') or NONE}"))
-        B.append(("p", f"投票: 第{v['round']}回、参加 {v.get('denominator', '')} / {v.get('eligible', '')} 名、最多の選択肢 {v.get('agreement', '')}%" if v.get("round") else "投票: 記録なし"))
+        B.append(("p", f"投票: 第{v['round']}回、参加 {v.get('denominator', '')} / {v.get('eligible', '')}名、最多の選択肢 {v.get('agreement', '')}%" if v.get("round") else "投票: 記録なし"))
     B += [("label", "解説"), ("p", narr), ("label", "文献")]
     B += [("p", f"{i}) {r}") for i, r in enumerate(refs(d.get("papers") or [], d.get("cands") or {}), 1)] or [("p", "採用した論文の登録: なし")]
     if with_2023 and g and (e.get("rec_draft") or e.get("narrative")):
