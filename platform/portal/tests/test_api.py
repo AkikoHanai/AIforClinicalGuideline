@@ -1673,6 +1673,7 @@ def test_notation_is_the_same_in_documents_and_screens(env):
     assert "総論の執筆者の手順書\n" in docs["5_総論の執筆者の手順書.docx"] and "論文PDFの入手と登録の手順\n" in docs["7_論文PDFの入手と登録の手順.docx"]
     assert docs["1_操作マニュアル.docx"].count("「総論の執筆者の手順書」") == 2 and all("「総論の執筆者の手順書」" in t for n, t in docs.items() if n.startswith("総論")) and 'manual("3. 手順", "総論の執筆者の手順書")' in js
     # ポータルの一覧: 新しい名前のファイルだけを出す。共有ドライブのファイルの名前を変えるために、以前の名前を付ける
+    sd = open(os.path.join(HERE, "..", "scripts", "sync_drive.py"), encoding="utf-8").read(); assert "名称の変更(項目の名称、総論のタイトル、手順書の名前)に合わせて、ファイルの名前を変え" in sd and "企画書で名称が変わった項目のファイルの名前を変え" not in sd   # 手順書の名前の変更を、企画書の項目の名称の変更と表示しない(2026-12-08 の fetch.sh の表示)
     s3c = boto3.client("s3")
     for n in ("5_総説執筆者の手順書.docx", "6_論文PDFの入手と配置の手順.docx", "5_総論の執筆者の手順書.docx", "7_論文PDFの入手と登録の手順.docx"): s3c.put_object(Bucket=H.BUCKET, Key="docs/" + n, Body=b"x")
     L = {x["name"]: x for x in call("GET", "/docs?kind=all")[1]}

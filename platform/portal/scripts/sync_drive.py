@@ -156,7 +156,7 @@ def regroup(base, folder, name, generated, dry=False):
 
 
 def carry(dest, olds, dry=False, stem="", suffix=""):
-    """企画書で名称が変わった項目のファイルを、新しい名前に変える(共有ドライブでの編集と、Google Drive のリンクを引き継ぐ。古い名前のファイルを残さない)。
+    """名称が変わったもの(企画書の項目の名称、総論のタイトル、手順書の名前)のファイルを、新しい名前に変える(共有ドライブでの編集と、Google Drive のリンクを引き継ぐ。古い名前のファイルを残さない)。
     olds: 以前のファイル名。stem・suffix: 名前の先頭と末尾(総論はタイトルが名前に入るため、「総論J-2_」で始まり suffix で終わるファイルが 1つだけのとき、それを引き継ぐ)。"""
     if os.path.exists(dest): return False
     folder = os.path.dirname(dest); cand = [os.path.join(folder, o) for o in olds or []]
@@ -402,7 +402,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
     up = sync_updates(tok, L, dry=dry, fetch=fetch, upload=upload); copied += up["placed"]; placed.update(up["files"])   # ガイドラインと総論の Update 版
     print(("【転送の内容の表示だけ。ファイルは置いていません】\n" if dry else "") + f"転送 {len(copied)}件、変更なしで飛ばした {len(skipped)}件")
     for p in copied: print("  置いた:" if not dry else "  置く:", rel(p))
-    if RENAMED: print(f"企画書で名称が変わった項目のファイルの名前を変え{'る' if dry else 'た'}: {len(RENAMED)}件"); [print("  ", rel(a), "→", os.path.basename(b)) for a, b in RENAMED]; RENAMED.clear()
+    if RENAMED: print(f"名称の変更(項目の名称、総論のタイトル、手順書の名前)に合わせて、ファイルの名前を変え{'る' if dry else 'た'}: {len(RENAMED)}件"); [print("  ", rel(a), "→", os.path.basename(b)) for a, b in RENAMED]; RENAMED.clear()
     if MOVED: print(f"配る相手が変わった手順書を、以前のフォルダから片づけ{'る' if dry else 'た'}: {len(MOVED)}件"); [print("  ", rel(a), "→", b) for a, b in MOVED]; MOVED.clear()
     if pushed: print(f"Google Drive で編集された Scope を、ポータルに反映{'する' if dry else 'した'}: {len(pushed)}件")
     for p in pushed: print("  反映:", rel(p))
