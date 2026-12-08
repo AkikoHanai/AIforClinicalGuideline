@@ -1647,6 +1647,32 @@ def test_renamed_items_keep_their_files_in_drive(env, tmp_path):
     SD.RENAMED.clear()
 
 
+def test_soron_h_is_assigned_to_funasaka(env):
+    """統括委員長の指示(2026-12-08):「総論Hを船坂知華子先生変更して」。総論 H「CIPNの評価」の担当は、船坂知華子。
+    委員の記録は、名簿から作る(役割は総論の執筆者、変更できる総論は H)。華井明子の、企画書から作る内容に、総論 H は入らない。"""
+    import json as J, zipfile
+    root = os.path.join(HERE, "..", ".."); plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8"))
+    assert plan["総論"]["H"] == "CIPNの評価:船坂" and J.load(open(os.path.join(HERE, "..", "api", "approved_plan.json"), encoding="utf-8")) == plan
+    assert H.roster()[H.roster_member("船坂")] == "船坂知華子" and H.member_plan("船坂知華子") == {"roles": ["総説執筆者"], "cqs": [], "soron": ["H"]}
+    assert H.member_plan("華井明子")["soron"] == ["M"] and "統括委員会" in H.member_plan("華井明子")["roles"]
+    sH = next(x for x in call("GET", "/soron")[1] if x["key"] == "H"); assert (sH["title"], sH["author"]) == ("CIPNの評価", "船坂")
+    m = next(x for x in call("GET", "/users")[1] if x["name"] == "船坂知華子"); assert (m["roles"], m["cqs"], m["soron"], m["accounts"]) == (["総説執筆者"], [], ["H"], [])
+    # 船坂知華子の記録に登録したアカウントは、総論 H を変更できる。他の総論は、変更できない
+    W = dict(email="funasaka@example.org", groups=("総説執筆者",)); c, r = call("POST", "/users", {"id": m["id"], "email": W["email"]}); assert c == 200 and (r["roles"], r["soron"]) == (["総説執筆者"], ["H"]) and len(r["accounts"]) == 1
+    assert call("PUT", "/soron/H", {"status": "執筆中"}, W)[1]["status"] == "執筆中" and call("PUT", "/soron/M", {"status": "執筆中"}, W)[0] == 403
+    assert [x["key"] for x in call("GET", "/dashboard", who=W)[1]["my_soron"]] == ["H"]
+    # 以前の版で作った記録(総論 H が華井明子)は、プログラムが変えない。setup_portal.sh が、企画書と違う記録として氏名を表示する
+    h = next(x for x in call("GET", "/users")[1] if x["name"] == "華井明子"); hp = H.member_plan("華井明子")
+    call("POST", "/users", {"id": h["id"], "roles": hp["roles"], "cqs": hp["cqs"], "soron": ["H", "M"]}); assert "華井明子" in call("POST", "/admin/migrate-users")[1]["differs"]
+    assert next(x for x in call("GET", "/users")[1] if x["name"] == "華井明子")["soron"] == ["H", "M"]
+    call("POST", "/users", {"id": h["id"], "soron": ["M"]}); assert "華井明子" not in call("POST", "/admin/migrate-users")[1]["differs"]   # 統括委員長が「利用者」の画面で、総論 H を外した後
+    # 依頼書と、総論の執筆者の手順書の表
+    def text(path):
+        return re.sub(r"<[^>]+>", "", zipfile.ZipFile(path).read("word/document.xml").decode("utf-8"))
+    t = text(os.path.join(root, "soron", "out", "総論H_CIPNの評価.docx")); assert "ご担当: 船坂 先生" in t and "ご担当: 華井 先生" not in t
+    t = text(next(os.path.join(root, "manuals", "out", f) for f in os.listdir(os.path.join(root, "manuals", "out")) if f.startswith("5_"))); assert "CIPNの評価船坂" in t and "CIPNの評価華井" not in t
+
+
 def test_account_is_registered_when_a_name_is_selected_at_first_login(env, monkeypatch):
     """統括委員長の指示(2026-12-05):「初回のログインで自分の氏名を選び、その場で登録される(承認なし。統括委員長は後から確認)ように。一人２つのメールアドレスで運用したり秘書が対応することもあるので」。
     初回のログインで、委員の一覧から氏名を選ぶと、その場で、その委員の記録に、アカウントの UID が登録される。申請と承認の操作は、ない。1人の委員の記録に、複数のアカウントを登録できる。
