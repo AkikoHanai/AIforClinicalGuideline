@@ -132,6 +132,27 @@ def place(dest, data, copied, skipped, dry, overwrite=False):
 
 
 RENAMED = []   # 名称が変わったため、名前を変えたファイル(表示用)
+MOVED = []     # 配る相手(対象)が変わったため、フォルダを移した、または以前のフォルダから除いた手順書(表示用): (以前の場所, 扱い)
+
+
+def regroup(base, folder, name, generated, dry=False):
+    """配る相手(対象)が変わった手順書を、以前の対象のフォルダに残さない(古い版が、共有ドライブに 2つ目として残るため)。
+    base: 「マニュアル」のフォルダ。folder: いまの対象のフォルダ。以前の対象のフォルダに、同じ名前のファイルがあるとき:
+      いまのフォルダにまだない → いまのフォルダに移す(Google Drive のリンクを引き継ぐ)。
+      いまのフォルダに既にある → 以前のフォルダのファイルが、生成した版のままなら除く。人が編集した版、または判定できない版は、そのまま残して知らせる。"""
+    if not os.path.isdir(base): return
+    dest = os.path.join(folder, name)
+    for sub in sorted(os.listdir(base)):
+        old = os.path.join(base, sub, name)
+        if nfc(os.path.join(base, sub)) == nfc(folder) or not os.path.isfile(old): continue
+        if not os.path.exists(dest):
+            if not dry: os.makedirs(folder, exist_ok=True); os.rename(old, dest)
+            MOVED.append((old, "対象のフォルダに移した: " + os.path.basename(folder))); continue
+        gens = generated(name)
+        if gens is not None and doc_digest(open(old, "rb").read()) in gens:
+            if not dry: os.remove(old)
+            MOVED.append((old, "以前の対象のフォルダの古い版を除いた"))
+        else: MOVED.append((old, "以前の対象のフォルダに、編集された版が残っています(内容を確かめて、手で移すか、除いてください)"))
 
 
 def carry(dest, olds, dry=False, stem="", suffix=""):
@@ -350,7 +371,9 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
         name = d["name"]; scope = d["target"] == "Scope"
         if scope:   # SC-1〜SC-4 は、第3章の様式ごとのフォルダ(chap3_SC_1_… など)。なければ Chap3_スコープ、なければ ポータル出力/Scope
             m_ = re.match(r"SC-([1-4])", name); folder = (L.find([f"chap3_SC_{m_.group(1)}"], prefix=True) if m_ else None) or L.find(["Chap3_スコープ"]) or L.top("Scope")
-        else: folder = os.path.join(L.top("マニュアル"), safe(d["target"]))   # 対象(全委員・SR委員・総論の執筆者・統括委員会など)ごとのフォルダ
+        else:
+            folder = os.path.join(L.top("マニュアル"), safe(d["target"]))   # 対象(全委員・SR委員・総論の執筆者・統括委員会など)ごとのフォルダ
+            regroup(L.top("マニュアル"), folder, name, generated, dry)        # 対象が変わった手順書を、以前の対象のフォルダに残さない
         dest = os.path.join(folder, name); placed[name] = (dest, d.get("drive", "")); carry(dest, d.get("old_names"), dry)
         cur = open(dest, "rb").read() if os.path.exists(dest) else None
         if scope and os.path.isdir(folder): gsheets += [os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".gsheet") and nfc(f).startswith(os.path.splitext(name)[0]) and os.path.join(folder, f) not in gsheets]
@@ -380,6 +403,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
     print(("【転送の内容の表示だけ。ファイルは置いていません】\n" if dry else "") + f"転送 {len(copied)} 件、変更なしで飛ばした {len(skipped)} 件")
     for p in copied: print("  置いた:" if not dry else "  置く:", rel(p))
     if RENAMED: print(f"企画書で名称が変わった項目のファイルの名前を変え{'る' if dry else 'た'}: {len(RENAMED)} 件"); [print("  ", rel(a), "→", os.path.basename(b)) for a, b in RENAMED]; RENAMED.clear()
+    if MOVED: print(f"配る相手が変わった手順書を、以前のフォルダから片づけ{'る' if dry else 'た'}: {len(MOVED)} 件"); [print("  ", rel(a), "→", b) for a, b in MOVED]; MOVED.clear()
     if pushed: print(f"Google Drive で編集された Scope を、ポータルに反映{'する' if dry else 'した'}: {len(pushed)} 件")
     for p in pushed: print("  反映:", rel(p))
     if up["pushed"]: print(f"共有ドライブで編集された Update 版(ガイドライン・総論)を、ポータルに反映{'する' if dry else 'した'}: {len(up['pushed'])} 件")

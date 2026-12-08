@@ -708,6 +708,14 @@ def test_sync_to_shared_drive(env, tmp_path):
     st = open(os.path.join(drive, [f for f in sub if f.endswith("状態.txt")][0]), encoding="utf-8").read(); assert "査読コメント" in st and "表1の出典を追記してください" in st and "状態: 修正中" not in st or True
     assert os.path.exists(os.path.join(drive, "ポータル出力", "マニュアル", "SR委員", "4_手順書_時期1_一次スクリーニング.docx")) and any(f.startswith(os.path.join("ポータル出力", "CQ1-牛車腎気丸")) and f.endswith("文献選択の別添_牛車腎気丸による予防.xlsx") for f in files)
     cp2, sk2 = SD.sync(Tok(), drive, fetch=fetch); assert not [p for p in cp2 if "総論" in p or "マニュアル" in p] and len(sk2) >= 4                  # 転送済みは飛ばす
+    # 配る相手(対象)が変わった手順書(時期⑤ EtD: 作成グループ → SR委員。2026-12-07)は、以前の対象のフォルダに、古い版を残さない(統括委員長の実行の出力 2026-12-08 で、古い版が残ることを確認)
+    man = os.path.join(drive, "ポータル出力", "マニュアル"); n5 = "4_手順書_時期5_EtD.docx"; new5 = os.path.join(man, "SR委員", n5); old5 = os.path.join(man, "作成グループ", n5); os.makedirs(os.path.dirname(old5), exist_ok=True)
+    cur5 = open(os.path.join(HERE, "..", "..", "manuals", "out", n5), "rb").read(); s3c.put_object(Bucket=H.BUCKET, Key="docs/" + n5, Body=cur5); gen = lambda name: {SD.doc_digest(cur5)} if name == n5 else SD.generated_digests(name)
+    open(old5, "wb").write(cur5); SD.sync(Tok(), drive, fetch=fetch, generated=gen); assert not os.path.exists(old5) and open(new5, "rb").read() == cur5          # いまのフォルダにまだない: 以前のフォルダのファイルを移す
+    open(old5, "wb").write(cur5); SD.sync(Tok(), drive, fetch=fetch, generated=gen); assert not os.path.exists(old5) and open(new5, "rb").read() == cur5          # いまのフォルダにある。以前のフォルダの版は、生成した版のまま: 除く
+    open(old5, "wb").write(b"edited by a member"); SD.sync(Tok(), drive, fetch=fetch, generated=gen); assert open(old5, "rb").read() == b"edited by a member"       # 人が編集した版: 残して知らせる
+    SD.sync(Tok(), drive, fetch=fetch, generated=lambda name: None); assert os.path.exists(old5); os.remove(old5)                                                    # 編集の有無を判定できない版: 残す
+    n_before = len(rel()); open(old5, "wb").write(cur5); SD.sync(Tok(), drive, dry=True, fetch=fetch, generated=gen); assert os.path.exists(old5) and len(rel()) == n_before + 1; os.remove(old5)   # 表示だけ(--dry-run)は、何も変えない
     n = len(rel()); SD.sync(Tok(), str(tmp_path / "d2"), dry=True, fetch=fetch) if os.path.isdir(str(tmp_path / "d2")) else None; assert len(rel()) == n
     assert any(a["action"] == "共有ドライブへの転送" and "転送" in a["detail"] for a in call("GET", "/audit")[1])
     assert call("POST", "/sync/log", {"copied": 1}, R1)[0] == 403
