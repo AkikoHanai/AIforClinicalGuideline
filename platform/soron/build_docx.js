@@ -79,8 +79,11 @@ function body(u) {
 }
 
 const footer = (t) => new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [run(t + "　", { size: 16 }), new TextRun({ children: [PageNumber.CURRENT], font: MIN, size: 16 })] })] });
-// 敬称: 企画書の担当(姓)に「先生」を付ける。委員会への依頼は、そのまま書く
-const honor = (who) => /委員会/.test(who) ? who.replace(/に依頼$/, "") + "(ご依頼先)" : who.split("・").map((n) => n + " 先生").join("、");
+// 敬称: 企画書の担当を、名簿の氏名にして、「先生」を付ける。委員会への依頼は、そのまま書く
+// 人の名前は、名簿の氏名で書く(統括委員長の指摘 2026-12-09)
+const ROSTER = [...new Set(Object.values(plan["体制"]).flat().map((m) => m.replace(/\(.*$/, "").trim()))];
+const full = (x) => { const hit = ROSTER.filter((n) => n.startsWith(x)); return hit.length === 1 ? hit[0] : x; };
+const honor = (who) => /委員会/.test(who) ? who.replace(/に依頼$/, "") + "(ご依頼先)" : who.split("・").map((n) => full(n) + " 先生").join("、");
 const polite = (items) => items.map((t, i) => new Paragraph({ children: [run(`${i + 1}. ${t}`)], indent: { left: 420, hanging: 420 }, spacing: { after: 60 } }));
 const safe = (s) => s.replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, "");
 
@@ -91,7 +94,7 @@ async function main() {
   for (const u of units) {
     const is2028 = !!plan["総論"][u.key];
     const label = u.key.replace("_", "-");
-    const src = `2023年版 ${u.chapter_title}` + (u.section_title ? ` の「${u.section_title}」` : "") + `(第2章 総論、章のページ pp.${u.chapter_pages}、執筆 ${u.author2023 || "記載なし"})`;
+    const src = `2023年版 ${u.chapter_title}` + (u.section_title ? ` の「${u.section_title}」` : "") + `(第2章 総論、章のページ pp.${u.chapter_pages}、執筆 ${(u.author2023 || "記載なし").replace(/[\s　]+/g, "")})`;   // 氏名は、姓と名の間の空白を除いて書く(ほかの箇所の氏名と同じ表記)
     const v = u.verify, c = u.counts;
     const children = [
       new Paragraph({ children: [run(plan["タイトル"] + "　第2章 総論　改訂原稿のご執筆のお願い", { size: 18 })] }),
@@ -106,7 +109,7 @@ async function main() {
         "表は、紙面の画像の下に、編集できる表をお付けしております。表を変更される場合は、編集用の表をご修正ください。図を変更される場合は、新しい図を挿入してください。",
         "下の表に、改訂の要点をご記入ください。",
         "原稿は、GL作成ポータルの「総論の執筆・査読」の画面からご提出ください。書き方は、同じポータルの「手順書」にある「総論の執筆者の手順書」に記載しております。"]),
-      para("ご不明の点は、統括委員長(華井)までお問い合わせください。ご多用のところ恐れ入りますが、よろしくお願い申し上げます。", { indent: { firstLine: 210 }, spacing: { before: 80, after: 160 } }),
+      para("ご不明の点は、統括委員長(華井明子)までお問い合わせください。ご多用のところ恐れ入りますが、よろしくお願い申し上げます。", { indent: { firstLine: 210 }, spacing: { before: 80, after: 160 } }),
       memoTable(),
       head("2. 2023年版の全文(原文のまま)", HeadingLevel.HEADING_1, 26),
       new Paragraph({ children: [run(`注記(2023年版の全文の収載について): 段落 ${c.paragraphs}、文献 ${c.refs}、表・図 ${c.figs}。文字は刊行版 PDF から取り出し、別の方法で取り出した文字と照合しております(2023年版の章 ${u.letter2023}: ${v.pdf_chars} 字のうち、欠落 ${v.missing} 字)。` +
@@ -136,7 +139,7 @@ async function main() {
       ...polite(["引用される文献には、PMID をお書き添えください。",
         "下の表に、執筆の要点をご記入ください。",
         "原稿は、GL作成ポータルの「総論の執筆・査読」の画面からご提出ください。書き方は、同じポータルの「手順書」にある「総論の執筆者の手順書」に記載しております。"]),
-      para("ご不明の点は、統括委員長(華井)までお問い合わせください。ご多用のところ恐れ入りますが、よろしくお願い申し上げます。", { indent: { firstLine: 210 }, spacing: { before: 80, after: 160 } }),
+      para("ご不明の点は、統括委員長(華井明子)までお問い合わせください。ご多用のところ恐れ入りますが、よろしくお願い申し上げます。", { indent: { firstLine: 210 }, spacing: { before: 80, after: 160 } }),
       memoTable(true),
     ];
     const name = `総論${key}_${safe(title)}_新設.docx`;

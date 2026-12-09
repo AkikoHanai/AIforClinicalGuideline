@@ -1188,6 +1188,11 @@ def test_docs_missing_list_and_setup_verify(env):
     assert sorted(kinds) == ["FRQ"] * 5 + ["SR"] * 10 and H.get("ETD", "F1")["ai_draft"]["based_on"] == {"sr8": 0, "sr8_drafts": 0, "f45_final": 0, "f45_drafts": 0, "gl2023": True}
     res = SP.verify(Tok()); assert all(o for o, _ in res), [m for o, m in res if not o]
     assert any(m.startswith("SR-8 と推奨文案の AI下書き: SR-8 0/15項目、推奨文案 15/15項目") for _, m in res)
+    # 氏名の表記(本番の記録で確かめる。統括委員長の指摘 2026-12-09): 担当・監修・総論の担当が名簿の氏名になり、委員の記録の氏名が名簿と同じなら OK。違うものは、【確認】として出す
+    line = next(m for o, m in res if m.startswith("氏名の表記")); assert "担当・監修・総論の担当の表記 35件を、名簿の氏名(フルネーム)で表示。委員の記録 39件の氏名は、名簿と同じ" in line and "【確認】" not in line, line
+    c1 = H.get("CQ", "P1"); H.put("CQ", "P1", {**c1, "assignees": ["元雄", "草場"]}); H.put("MEMBER", "T901", {"id": "T901", "name": "元雄　良治", "roles": [], "cqs": [], "soron": []})
+    ok_, line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("氏名の表記")); assert ok_ is False and "【確認】名簿の氏名にならない表記: 草場" in line and "【確認】名簿と違う、委員の記録の氏名: 元雄　良治" in line, line
+    H.put("CQ", "P1", c1); H.table().delete_item(Key={"pk": "MEMBER", "sk": "T901"})
 
 
 def test_scope_is_shared_with_all_members(env):
@@ -1391,7 +1396,7 @@ def test_member_manuals_state_only_decided_facts():
     members = {n: t for n, t in docs.items() if not n.startswith("2_")}; assert len(members) == 10
     for n, t in members.items():   # 仕組みの説明、根拠の注記、統括委員長の操作を書かない
         for ng in ("統括委員長の決定", "根拠:", "企画書", "前回Scope", "ポータルが行うこと", "python3", "fetch.sh", "Cognito", "DynamoDB", "である。"): assert ng not in t, (n, ng)
-        assert "統括委員長(華井)に連絡してください" in t and "委員の間だけで扱ってください" in t and ("統括委員長からのメールにあるアドレス" in t or n.startswith(("4_", "7_"))), n   # ログインの手順は、操作マニュアルにある(時期ごとの手順書には、その時期の作業だけを書く)
+        assert "統括委員長(華井明子)に連絡してください" in t and "委員の間だけで扱ってください" in t and ("統括委員長からのメールにあるアドレス" in t or n.startswith(("4_", "7_"))), n   # ログインの手順は、操作マニュアルにある(時期ごとの手順書には、その時期の作業だけを書く)
     plan_ = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
     # 手順書は、作業の時期ごとの文書(統括委員長の決定 2026-12-07)。1つの文書には、同じ時期に行う作業だけを書く
     PD = {i: next(t for n, t in docs.items() if n.startswith(f"4_手順書_時期{i}_")) for i in range(1, 7)}; sr = PD[1]
@@ -1412,11 +1417,11 @@ def test_member_manuals_state_only_decided_facts():
     assert all(lens[i] < lim for i, lim in {1: 2900, 2: 2300, 3: 2500, 4: 1200, 5: 1100, 6: 1600}.items()), lens   # 長くしない(時期①は、規則の表(4.2。語の一覧)を除いて数える)
     # 統括委員長の指示(2026-11-29): 文献の検索と登録は、統括委員長の作業ではない。SR委員の仕事は、一次・二次スクリーニングの確認と、ハンドサーチの追加。Minds にない運用は、論文 PDF の取り寄せの依頼だけ
     assert "AI が、一次スクリーニングの下書き(採用候補、判定なし、除外)を付けて" in sr and "採用語の欠如または除外語の出現のみを根拠とした除外は行わない" in sr and "allodynia" in sr and "Charcot-Marie-Tooth" in sr and "その確認と修正をお願いします" in sr and "AI の結果は下書きです" in sr and "(A または (B かつ C)) かつ D" in sr
-    assert "統括委員長(華井)に取り寄せを依頼してください" in PD[2] and "ハンドサーチで見つけた文献も、この時期に追加します" in PD[2]
+    assert "統括委員長(華井明子)に取り寄せを依頼してください" in PD[2] and "ハンドサーチで見つけた文献も、この時期に追加します" in PD[2]
     for n, t in members.items():
         for ng in ("統括委員長が行い", "検索を実行", "推奨文案と解説の下書き", "タイトルの選別", "タイトルフィルタ", "COI 申告書", "メールでお知らせ", "状況を聞き", "アウトカムを理由に"): assert ng not in t, (n, ng)   # 根拠のない記載を書かない
     assert "SR-5" not in docs["3_SR委員長の業務手順.docx"] and "第三者としてのご意見" in docs["3_SR委員長の業務手順.docx"]
-    for it in plan_["SR項目"] + plan_["FRQ項目"]: assert it["名称"] in sr and "・".join(it["担当"] + (["公募"] if it.get("公募") else [])) in sr, it["名称"]     # 誰が担当かを、氏名で示す
+    for it in plan_["SR項目"] + plan_["FRQ項目"]: assert it["名称"] in sr and "・".join(H.full_names(it["担当"]) + (["公募"] if it.get("公募") else [])) in sr, it["名称"]     # 誰が担当かを、名簿の氏名(フルネーム)で示す
     assert all(len(t) < 1700 for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}   # 長くしない
     # 投票の手順書(時期⑥)は、誰が開始し、誰が投票し、誰が終了し、何が決まるかを書く(統括委員長の指摘 2026-12-07)。「会議は開きません」は誤り
     for must in ("統括委員会が、全ての CQ の EtD の下書きの提出と、委員の COI を確認して、投票を開始します", "投票者は、統括委員会が COI を確認した、統括委員会と作成グループの委員です", "統括委員会が、投票を終了します", "ポータルが、CQ ごとに票を集計し、推奨の強さの成立を判定します",
@@ -1690,6 +1695,48 @@ def test_notation_is_the_same_in_documents_and_screens(env):
     for w in ("PICO で表す", "Minds の個別研究評価シート(介入研究)。バイアスリスク 10項目、非直接性 5項目", "全ての CQ を 1回で投票する", "投票者の 75% 以上", "票の 80% 以上", "最大 3回。3回目も不成立の CQ", "その CQ の SR を担当した委員", "不明の 6区分", "の 4段階", "1つの表", "盲検化の 2項目は、0 と -1 の 2段階で評価する"): assert w in g, w   # 最後の語: 手順書・画面と同じ内容(盲検化は 0 と -1)
 
 
+def test_names_are_shown_as_full_names(env):
+    """統括委員長の指摘(2026-12-09):「一人だけ苗字のみの表記になってたり、変な表記揺れがないかも確認できてない？？」。
+    企画書の担当表・監修・総論の執筆者の表記は、姓だけで、同じ姓の人がいるときだけ氏名(例:「松岡宏・松坂」)。表示では、名簿の氏名(フルネーム)にそろえる。企画書の機械可読版と、CQ の記録の表記は、変えない。"""
+    import json as J, zipfile, glob
+    root = os.path.join(HERE, "..", ".."); plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); roster = set(H.roster().values())
+    names = call("GET", "/meta")[1]["names"]
+    assert names["松坂"] == "松坂和正" and names["松岡宏"] == "松岡宏" and names["中川貴之"] == "中川貴之" and names["古川"] == "古川孝広" and names["船坂"] == "船坂知華子" and set(names.values()) <= roster
+    for it in plan["SR項目"] + plan["FRQ項目"]: assert all(a in names for a in it["担当"]), it["名称"]                                              # 担当表の表記は、全て、名簿の 1人の氏名になる
+    assert all(x in names for v in plan["総論"].values() for x in v.rpartition(":")[2].split("・") if "委員会" not in x)
+    assert H.full_names(["松岡宏", "松坂", "公募"]) == ["松岡宏", "松坂和正", "公募"] and H.shown_category("薬物療法による予防(監修:古川)") == "薬物療法による予防(監修:古川孝広)" and H.shown_category("FRQ(監修:華井)") == "FRQ(監修:華井明子)"
+    assert H.get("CQ", "F2")["assignees"] == ["松岡宏", "松坂"] and call("GET", "/meta", who=dict(email="w@example.org", groups=("総説執筆者",)))[0] in (200, 403)   # 記録の表記(企画書の担当表)は、そのまま
+    # 画面: 担当、監修、総論の担当、承認した委員の表示を、名簿の氏名で出す
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    for t in ('const full = (a) => (S.meta?.names || {})[a] || String(a || "");', "(c?.assignees || []).map(full)", 'kanshu = (c) => full(', "esc(fulls(s.author))", 'const sei = (n) => String(n || "");'): assert t in js, t
+    assert "startsWith(a)) || String(n" not in js                                                                                          # 氏名を、姓に縮める処理は、置かない
+    # 文書: 手順書と、総論の依頼書に、名簿の委員を、姓だけで書いた箇所がない(2023年版の本文の引用を除く)
+    def text(path): return re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")))
+    sur = {}
+    for f in roster:
+        c = [x for x in names if f.startswith(x) and x != f]
+        if c: sur.setdefault(max(c, key=len), []).append(f)
+    for s_, fs in (("鈴木", ["鈴木克喜", "鈴木雅雄"]), ("中川", ["中川貴之", "中川夏樹"]), ("松岡", ["松岡宏", "松岡歩"])): sur[s_] = fs
+    bad = []
+    for d in ("manuals", "procedures", "soron"):
+        for f in sorted(glob.glob(os.path.join(root, d, "out", "*.docx"))):
+            t = text(f); t = t.split("2. 2023年版の全文")[0] if d == "soron" else t                                                            # 依頼書は、依頼の文(2023年版の全文の前)
+            for s_, fs in sur.items():
+                for m in re.finditer(re.escape(s_), t):
+                    if not any(t[m.end():].startswith(x[len(s_):]) for x in fs): bad.append((os.path.basename(f), t[max(0, m.start() - 10):m.end() + 8]))
+    assert not bad, bad[:10]
+    man = {os.path.basename(f): text(f) for f in glob.glob(os.path.join(root, "manuals", "out", "*.docx"))}
+    assert "元雄良治・菊池健" in man["4_手順書_時期1_一次スクリーニング.docx"] and "松岡宏・松坂和正" in man["3_SR委員長の業務手順.docx"] and "神林祐子・縄田修一・坂下博之" in man["5_総論の執筆者の手順書.docx"] and "結論と、SR委員長の意見を記録します" in man["3_SR委員長の業務手順.docx"] and "SR委員長 中川夏樹 先生へ" in man["3_SR委員長の業務手順.docx"]
+    assert all("統括委員長(華井明子)" in t or n.startswith(("2_", "3_", "5_")) for n, t in man.items()) and not [n for n, t in man.items() if "(華井)" in t]
+    g = text(os.path.join(root, "soron", "out", "総論G_各薬剤によるCIPNの症状.docx")); assert "ご担当: 神林祐子 先生、縄田修一 先生、坂下博之 先生" in g and "統括委員長(華井明子)までお問い合わせください" in g and "執筆 神林祐子・縄田修一)" in g
+    # Minds書類(Excel)の担当と区分も、名簿の氏名
+    import openpyxl, io as _io
+    c, r = call("GET", "/export/F2"); assert c == 200
+    key = __import__("urllib.parse", fromlist=["x"]).unquote(r["url"].split("?")[0].split("amazonaws.com/", 1)[1]) if "amazonaws.com/" in r["url"] else r["key"]
+    ws = openpyxl.load_workbook(_io.BytesIO(boto3.client("s3").get_object(Bucket=H.BUCKET, Key=r["key"])["Body"].read()))["CQ"]; cells = {ws.cell(i, 1).value: ws.cell(i, 2).value for i in range(1, 12)}
+    assert cells["担当"] == "松岡宏・松坂和正" and cells["区分"] == "FRQ(監修:華井明子)"
+
+
 def test_soron_h_is_assigned_to_funasaka(env):
     """統括委員長の指示(2026-12-08):「総論Hを船坂知華子先生変更して」。総論 H「CIPNの評価」の担当は、船坂知華子。
     委員の記録は、名簿から作る(役割は総論の執筆者、変更できる総論は H)。華井明子の、企画書から作る内容に、総論 H は入らない。"""
@@ -1712,8 +1759,8 @@ def test_soron_h_is_assigned_to_funasaka(env):
     # 依頼書と、総論の執筆者の手順書の表
     def text(path):
         return re.sub(r"<[^>]+>", "", zipfile.ZipFile(path).read("word/document.xml").decode("utf-8"))
-    t = text(os.path.join(root, "soron", "out", "総論H_CIPNの評価.docx")); assert "ご担当: 船坂 先生" in t and "ご担当: 華井 先生" not in t
-    t = text(next(os.path.join(root, "manuals", "out", f) for f in os.listdir(os.path.join(root, "manuals", "out")) if f.startswith("5_"))); assert "CIPNの評価船坂" in t and "CIPNの評価華井" not in t
+    t = text(os.path.join(root, "soron", "out", "総論H_CIPNの評価.docx")); assert "ご担当: 船坂知華子 先生" in t and "ご担当: 華井明子 先生" not in t
+    t = text(next(os.path.join(root, "manuals", "out", f) for f in os.listdir(os.path.join(root, "manuals", "out")) if f.startswith("5_"))); assert "CIPNの評価船坂知華子" in t and "CIPNの評価華井" not in t
 
 
 def test_account_is_registered_when_a_name_is_selected_at_first_login(env, monkeypatch):
@@ -2389,7 +2436,7 @@ def test_cq_lists_are_grouped_by_the_plan_sections_with_supervisors(env):
     import zipfile
     xml = zipfile.ZipFile(os.path.join(HERE, "..", "..", "manuals", "out", "4_手順書_時期1_一次スクリーニング.docx")).read("word/document.xml").decode("utf-8")
     row = lambda *cells: "".join(re.findall(r">([^<]+)<", "".join(re.findall(r"<w:tr[ >].*?</w:tr>", xml, re.S)))).count("".join(cells))
-    assert row("区分", "CQ・FRQ", "ご担当", "監修") == 1 and row("FRQ", "鍼灸による予防", "田辺・鈴木雅雄", "華井") == 1 and row("薬物療法による治療", "デュロキセチンによる治療", "神林・武井", "吉田") == 1
+    assert row("区分", "CQ・FRQ", "ご担当", "監修") == 1 and row("FRQ", "鍼灸による予防", "田辺裕子・鈴木雅雄", "華井明子") == 1 and row("薬物療法による治療", "デュロキセチンによる治療", "神林祐子・武井大輔", "吉田陽一郎") == 1   # 手順書の担当表は、名簿の氏名(フルネーム)
 
 
 def test_paper_list_reflects_screening_records_and_bibliography(env, monkeypatch):
@@ -2971,6 +3018,6 @@ def test_screening_decisions_and_update_word_are_imported(env):
     for t in ("登録する委員", "「受け取る」で、ファイルを受け取る。Word・Excel で直して、保存する", "表示された内容を確かめて、「記録する」を押す", "直す箇所(${r.problems.length}件)", "記録する委員: ", "(代行。操作する人: ${esc(S.me.name)})", "の記録として記録しました", "ops.slice(i, i + 50)", 'manual("4. Word・Excel で作業するとき", "操作マニュアル")', "f.size > 3500000"): assert t in js, t
     import zipfile
     man = re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", zipfile.ZipFile(os.path.join(HERE, "..", "..", "manuals", "out", "1_操作マニュアル.docx")).read("word/document.xml").decode("utf-8")))
-    for t in ("4. Word・Excel で作業するとき\n", "時期①〜⑤の作業は、Word・Excel のファイルでも行えます。", "統括委員長(華井)は、先生からメールで受け取ったファイルを、その先生の記録として登録します(代行)。", "共有ドライブの様式のファイルは、ポータルの記録から作り直されます。", "5. 困ったとき\n", "6. お願い\n"): assert t in man, t
+    for t in ("4. Word・Excel で作業するとき\n", "時期①〜⑤の作業は、メニューの「Word・Excel の取り込み」で、Word・Excel のファイルでも行えます。", "統括委員長(華井明子)は、先生からメールで受け取ったファイルを、その先生の記録として登録します(代行)。", "共有ドライブの様式のファイルは、ポータルの記録から作り直されます。", "5. 困ったとき\n", "6. お願い\n"): assert t in man, t
     # 1回に記録できるのは 100件まで(画面が、分けて送る)。SR委員だけの利用者も、取り込みの入口を使える
     assert call("POST", "/import/P1/write", {"kind": "screening", "mode": "record", "ops": [{}] * 101}, R1)[0] == 400 and "import" in H.SR_ONLY

@@ -41,13 +41,16 @@ const head = (name, sub) => [new Paragraph({ children: [T(TITLE, { size: 18 })] 
   new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: name, font: FONT, bold: true, size: 34 })], spacing: { before: 100, after: 80 } }), P(sub)];
 // CQ か FRQ かは、企画書のどちらの表にあるかで決まる。担当の決まっていない枠は「公募」(企画書の表記)
 const ITEMS = [...plan["SR項目"].map(it => ({ ...it, frq: false })), ...plan["FRQ項目"].map(it => ({ ...it, frq: true }))];
-const tanto = it => [...it["担当"], ...(it["公募"] ? ["公募"] : [])];
+// 人の名前は、名簿の氏名で書く(統括委員長の指摘 2026-12-09)。企画書の担当表の表記(姓)が、名簿の 1人を指すときに、その氏名にする
+const ROSTER = [...new Set(Object.values(plan["体制"]).flat().map(m => m.replace(/\(.*$/, "").trim()))];
+const full = (x) => { const hit = ROSTER.filter(n => n.startsWith(x)); return hit.length === 1 ? hit[0] : x; };
+const tanto = it => [...it["担当"].map(full), ...(it["公募"] ? ["公募"] : [])];
 
 // ==================================================================== 1 操作マニュアル(全委員)
 // 委員の先生方にお願いする作業の手順だけを書く。仕組みの説明、根拠の注記、統括委員長の操作(README)は書かない
 const steps = (arr) => arr.map((t, i) => new Paragraph({ children: [T(`${i + 1}. ${t}`)], indent: { left: 440, hanging: 360 }, spacing: { after: 60 } }));
 const REV = "2026年12月9日 改訂";
-const CHAIR = "統括委員長(華井)";
+const CHAIR = "統括委員長(華井明子)";
 const LOGIN = ["統括委員長からのメールにあるアドレスを、ブラウザで開き、「ログイン」を押してください。",
   "「Sign up」を押し、メールアドレスとパスワードを決めてください。メールに届く確認コードを入力すると、アカウントができます。",
   "委員の一覧から、氏名を選び、「登録する」を押してください。使えるようになります。"];
@@ -75,7 +78,7 @@ A.push(table([3300, 2700, 2300, 1300], [["時期", "行う人", "画面(メニ�
  ["⑥ 推奨の投票", "統括委員会・作成グループ(COI を確認した委員)", "推奨の投票", "時期⑥"]], { size: 18 }));
 A.push(P("総論の執筆は、この順番とは別に進みます(「総論の執筆者の手順書」)。"));
 A.push(H1("4. Word・Excel で作業するとき"));
-A.push(P("時期①〜⑤の作業は、Word・Excel のファイルでも行えます。メニューの「Word・Excel の取り込み」で行います。"));
+A.push(P("時期①〜⑤の作業は、メニューの「Word・Excel の取り込み」で、Word・Excel のファイルでも行えます。"));
 A.push(...steps(["「受け取る」を押して、ファイルを受け取ります。",
   "Word・Excel で直して保存し、「直したファイル」で選びます。",
   "画面に出た内容を確かめて、「記録する」のボタンを押します。"]));
@@ -115,7 +118,7 @@ C.push(table([500, 4500, 4600], [["No", "決定を待つ事項", "現在の扱�
  ["14", "2023年版の引用文献として「論文」に登録した文献を、SR-5 で評価するか", "「論文」に登録した文献の全てを、SR-5 の対象として数えています。担当の先生のホームの「SR-5 未提出」の件数に入ります"]], { size: 17 }));
 
 // ==================================================================== 3 SR委員長の業務手順
-const kanshu = (it) => ((it["区分"] || "").match(/監修:(.+?)\)/) || [])[1] || it["監修"] || "—";   // FRQ の監修は、統括委員長の決定(2026-12-02)
+const kanshu = (it) => full(((it["区分"] || "").match(/監修:(.+?)\)/) || [])[1] || it["監修"] || "—");   // FRQ の監修は、統括委員長の決定(2026-12-02)
 const kubun = (it) => (it["区分"] || "FRQ").replace(/\(監修:.*\)$/, "");                              // 企画書 2_1 の区分
 const TANTO_TABLE = table([2500, 3700, 2300, 1100], [["区分", "CQ・FRQ", "ご担当", "監修"], ...ITEMS.map(it => [kubun(it), it["名称"], tanto(it).join("・"), kanshu(it)])], { size: 16 });
 const SRC = head("SR委員長の業務手順", "SR委員長 中川夏樹 先生へ　／　" + REV);
@@ -126,7 +129,7 @@ SRC.push(H1("2. 手順"));
 SRC.push(...steps(["メニューの「スクリーニング・流れ図」を開き、「CQ」で相談のあった項目を選びます。",
   "「不一致」を押します。判定が分かれた文献と、担当の先生方の判定が出ます。",
   "タイトルと抄録(二次スクリーニングは全文)を読み、担当の先生に意見を伝えてください。",
-  "担当の先生が、結論と、中川先生の意見を記録します。中川先生が、文献の行の「協議の結論を記録する」で記録することもできます。"]));
+  "担当の先生が、結論と、SR委員長の意見を記録します。SR委員長が、文献の行の「協議の結論を記録する」で記録することもできます。"]));
 SRC.push(H1("3. ご担当の一覧"));
 SRC.push(TANTO_TABLE);
 SRC.push(H1("4. お願い"));
@@ -308,7 +311,7 @@ M6.push(H1("4. お願い"));
 const WR = head("総論の執筆者の手順書", "総論をご執筆の先生方へ　／　" + REV);
 WR.push(P("ご担当の総論について、2023年版の改訂原稿のご執筆をお願いします。依頼書(Word)に、2023年版の該当箇所の全文が入っています。その全文を直接修正したものが、原稿になります。"));
 WR.push(H1("1. ご担当"));
-WR.push(table([900, 5900, 2800], [["節", "タイトル", "ご担当"], ...Object.entries(plan["総論"]).map(([k, v]) => [k.replace("_", "-"), v.slice(0, v.lastIndexOf(":")), v.slice(v.lastIndexOf(":") + 1)])], { size: 17 }));
+WR.push(table([900, 5900, 2800], [["節", "タイトル", "ご担当"], ...Object.entries(plan["総論"]).map(([k, v]) => [k.replace("_", "-"), v.slice(0, v.lastIndexOf(":")), v.slice(v.lastIndexOf(":") + 1).split("・").map(full).join("・")])], { size: 17 }));
 WR.push(P("K と N は、今回新設する節です。"));
 WR.push(H1("2. はじめに(初回だけ)"));
 WR.push(...steps(LOGIN));

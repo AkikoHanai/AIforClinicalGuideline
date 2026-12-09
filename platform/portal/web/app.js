@@ -72,8 +72,10 @@
   const okLine = (names, state, c) => `承認: ${(names || []).map((n) => esc(sei(n, c))).join("・") || "なし"}${state ? `(${state})` : ""}`;   // 担当の委員の承認の状況
   const diffs = (mine, others, labels, c) => Object.entries(others || {}).map(([n, o]) => { const d = Object.keys(labels).filter((k) => String((o || {})[k] ?? "") !== String((mine || {})[k] ?? "")); return d.length ? `<div>${esc(sei(n, c))} との違い: ${d.map((k) => `${esc(labels[k])} ${esc(String((o || {})[k] ?? "") || "空欄")}`).join("、")}</div>` : ""; }).join("");
   const vsel = (cur, attrs = "") => sel([0, -1, -2], cur === null || cur === undefined ? "" : cur, attrs, true);
-  const tanto = (c) => [...(c?.assignees || []), ...(Number(c?.open_call) ? ["公募"] : [])].join("・");   // 担当(企画書の担当表)。決まっていない枠は「公募」
-  const kubun = (c) => String(c?.category || "").replace(/\(監修:.*\)$/, ""), kanshu = (c) => (String(c?.category || "").match(/\(監修:(.+?)\)$/) || [])[1] || "";   // 企画書 2_1 の区分と、監修
+  const full = (a) => (S.meta?.names || {})[a] || String(a || "");   // 企画書の担当表の表記(姓)を、名簿の氏名で表示する(統括委員長の指摘 2026-12-09。表示用)
+  const fulls = (t) => String(t || "").split("・").map(full).join("・");
+  const tanto = (c) => [...(c?.assignees || []).map(full), ...(Number(c?.open_call) ? ["公募"] : [])].join("・");   // 担当(企画書の担当表。名簿の氏名で表示する)。決まっていない枠は「公募」
+  const kubun = (c) => String(c?.category || "").replace(/\(監修:.*\)$/, ""), kanshu = (c) => full((String(c?.category || "").match(/\(監修:(.+?)\)$/) || [])[1] || "");   // 企画書 2_1 の区分と、監修
   const groups = (list) => list.reduce((g, c) => { const k = kubun(c), last = g[g.length - 1]; if (last && last.k === k) last.rows.push(c); else g.push({ k, sup: kanshu(c), rows: [c] }); return g; }, []);   // 区分ごとにまとめる(順は、企画書の順のまま)
   const kubunCells = (g, i) => i ? "" : `<td rowspan="${g.rows.length}">${esc(g.k)}</td><td rowspan="${g.rows.length}">${esc(g.sup || "—")}</td>`;   // 区分と監修の欄(区分の最初の行に、まとめて出す)
   const cqSelect = (cur, id) => `<select id="${id}">${groups(S.cqs).map((g) => `<optgroup label="${esc(g.k)}">${g.rows.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? "selected" : ""}>${esc(c.title)}</option>`).join("")}</optgroup>`).join("")}</select> <span class="small">担当: ${esc(tanto(S.cqs.find((c) => c.id === cur)))}</span>`;
@@ -83,7 +85,7 @@
     const body = fig ? `<div class="pfig"><b>${esc(p.text.slice(1, i))}</b>${p.text.slice(i + 1).split(" ／ ").filter((r) => r.trim()).map((r) => `<div>${esc(r)}</div>`).join("")}</div>`
       : `<div class="${p.kind === "sign" ? "psign" : p.kind === "ref" ? "pref" : ""}">${sup(p.text)}</div>`;
     return `${hd}<div class="para"><span class="pid">${esc(p.id)}</span>${body}</div>`; };
-  const sei = (n, c) => (c?.assignees || []).find((a) => String(n || "").startsWith(a)) || String(n || "");   // 表の中では、企画書の担当表の表記(姓)で出す
+  const sei = (n) => String(n || "");   // 表の中でも、委員の氏名(名簿の氏名)で出す(以前は、企画書の担当表の表記(姓)に縮めていた)
   const impLink = (cqid) => `<a class="tag" href="#import?cq=${esc(cqid)}">Word・Excel で作業する</a>`;   // Word・Excel で直したファイルを取り込む画面(統括委員長の指示 2026-12-09)
   const manual = (h, period, label) => { const doc = /^[1-6]$/.test(String(period)) ? "手順書_時期" + period : period; return `<a class="tag" href="#view?doc=${encodeURIComponent(doc)}&h=${encodeURIComponent(h)}">${label || "手順書"}</a>`; };   // 手順書の該当の章を、画面に表示する
   const docLinks = (d) => d.available === false ? "未登録" : `<a href="#view?name=${encodeURIComponent(d.name)}">開く</a>${d.drive ? ` <a href="${esc(d.drive)}" target="_blank" rel="noopener">Google Drive</a>` : ""} <a href="${esc(d.url)}">ダウンロード</a>`;
@@ -498,7 +500,7 @@
         ${can("統括委員会", "事務局", "総説執筆者") ? `<div class="row">${manual("3. 手順", "総論の執筆者の手順書")}</div>` : ""}
         <table><tr><th>項目</th><th>タイトル</th><th>担当</th><th>状態</th><th>期限</th><th>最新の原稿</th><th>査読コメント</th><th>備考</th><th></th></tr>
         ${rows.map((s) => { const o = ownSoron(s); const ed = o || admin;
-          return `<tr data-key="${esc(s.key)}"><td class="nw">${esc(s.label)}</td><td class="w">${esc(s.title)}</td><td class="nw">${esc(s.author)}</td>
+          return `<tr data-key="${esc(s.key)}"><td class="nw">${esc(s.label)}</td><td class="w">${esc(s.title)}</td><td class="nw">${esc(fulls(s.author))}</td>
             <td>${ed ? sel(S.meta.soron_states.filter((x) => admin || x !== "完了"), s.status, "data-status") : tag(s.status)}</td>
             <td>${ed ? `<input type="date" data-due value="${esc(s.due || "")}">` : esc(s.due || "")}</td>
             <td class="small">${s.file ? `<a href="#" data-dl="${esc(s.key)}">${esc(s.file)}</a><br>${esc((s.file_at || "").slice(0, 16))} ${esc(s.file_by || "")}` : "—"}${ed ? `<br><input type="file" data-up accept=".docx,.doc,.pdf"> <button data-act="upload">提出</button>` : ""}</td>

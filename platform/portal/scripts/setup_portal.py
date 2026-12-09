@@ -38,6 +38,17 @@ def verify(tok):
     diff = [it["名称"] for it, kind in want if (have.get(it["id"], {}).get("title"), list(have.get(it["id"], {}).get("assignees") or []), have.get(it["id"], {}).get("kind")) != (it["名称"], it["担当"], kind)]
     diff += [f"総論{k}" for k, v in P["総論"].items() if (lambda s: (s.get("title"), s.get("author")))(next((x for x in plan if x.get("key") == k), {})) != (v.rpartition(":")[0], v.rpartition(":")[2])]
     out.append((not diff and len(have) == len(want), f"企画書の項目と担当: CQ {len(P['SR項目'])}件・FRQ {len(P['FRQ項目'])}件、総論 {len(P['総論'])}件" + ("。企画書と同じ" if not diff else f"。企画書と違う: {', '.join(diff)}")))
+    # 氏名の表記(本番の記録で確かめる。統括委員長の指摘 2026-12-09): 画面に出す担当・監修・総論の担当が、名簿の氏名(フルネーム)になるか。委員の記録の氏名が、名簿の氏名と同じか
+    import re
+    meta = tok.call("GET", "/meta"); names = (meta.get("names") if isinstance(meta, dict) else None) or {}
+    roster = {re.sub(r"\(.*", "", m).strip() for lst in P["体制"].values() for m in lst}
+    shown = [a for c in cqs for a in (c.get("assignees") or [])] + re.findall(r"監修:(.+?)\)", " ".join(str(c.get("category") or "") for c in cqs)) + [x for s_ in plan for x in str(s_.get("author") or "").split("・") if x and "委員会" not in x]
+    short = sorted({a for a in shown if names.get(a, a) not in roster})
+    users = tok.call("GET", "/users"); users = users if isinstance(users, list) else []
+    odd = sorted({str(u.get("name", "")) for u in users if u.get("name") not in roster})
+    if not names: out.append((False, "氏名の表記: ポータルが、氏名の表示の対応を返さない(以前の版)。./deploy_portal.sh を実行してから、もう一度 ./setup_portal.sh を実行してください"))
+    else: out.append((not short and not odd and bool(shown), f"氏名の表記: 担当・監修・総論の担当の表記 {len(set(shown))}件を、名簿の氏名(フルネーム)で表示。委員の記録 {len(users)}件の氏名は、名簿と同じ"
+                      + (f"。【確認】名簿の氏名にならない表記: {'、'.join(short)}" if short else "") + (f"。【確認】名簿と違う、委員の記録の氏名: {'、'.join(odd)}" if odd else "")))
     # 検索と文献の登録(記録された件数): 検索計画の全ての検索に記録があり、検索の件数 = 登録 + 重複 で、タイトルスクリーニングの残りがないこと
     sr = tok.call("GET", "/admin/sr-status"); sr = sr if isinstance(sr, dict) and "error" not in sr else {}
     for v in sr.values():

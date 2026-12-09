@@ -465,7 +465,7 @@ def route(method, parts, body, user):
         return resp(200, user)
     if head == "meta":
         return resp(200, {"stages": CQ_STAGES, "soron_states": SORON_STATES, "phases": PHASES, "groups": GROUPS, "item_keys": ITEM_KEYS, "item_ja": ITEM_JA,
-                          "chemo_classes": CHEMO_CLASSES, "sr8_keys": SR8_KEYS, "sr8_ja": SR8_JA, "etd_considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT, "periods": [{"no": k, "mark": PERIOD_MARK[k], "name": v} for k, v in PERIODS]})
+                          "chemo_classes": CHEMO_CLASSES, "names": plan_names(), "sr8_keys": SR8_KEYS, "sr8_ja": SR8_JA, "etd_considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT, "periods": [{"no": k, "mark": PERIOD_MARK[k], "name": v} for k, v in PERIODS]})
     if head == "dashboard":
         return resp(200, dashboard(user))
     if head == "admin" and parts[1:2] == ["seed"] and method == "POST":
@@ -976,6 +976,28 @@ def roster_member(notation):
     0人、または 2人以上のときは、空を返す(誰も、担当として扱わない)。同じ姓の別の人や、名簿にない人を、担当として扱わないため。"""
     k = name_key(notation); hit = [n for n in roster() if n.startswith(k)] if k else []
     return hit[0] if len(hit) == 1 else ""
+
+
+def plan_names():
+    """企画書の担当表・監修・総論の執筆者の表記(姓。同じ姓の人がいるときだけ氏名) → 名簿の氏名。画面と出力で、人の名前を、名簿の氏名にそろえて表示するために使う
+    (統括委員長の指摘 2026-12-09:「一人だけ苗字のみの表記になってたり、変な表記揺れ」)。表示用であり、人の識別にも、権限の判定にも使わない。名簿の 1人を指す表記だけを入れる。"""
+    plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8")); r = roster(); out = {}
+    nots = [a_ for it in plan_items(plan) for a_ in it["担当"]] + [it["監修"] for it in plan_items(plan) if it.get("監修")] + re.findall(r"監修:(.+?)\)", " ".join(str(it.get("区分") or "") for it in plan_items(plan)))
+    nots += [x for v in plan["総論"].values() for x in re.split("[・]", v.rpartition(":")[2]) if x]
+    for x in nots:
+        k = roster_member(x)
+        if k: out[x] = r[k]
+    return out
+
+
+def full_names(notations):
+    """表記の一覧を、名簿の氏名にする(名簿の 1人を指す表記だけ。ほかは、そのまま)。"""
+    m = plan_names(); return [m.get(x, x) for x in notations]
+
+
+def shown_category(cat):
+    """区分の表記「…(監修:古川)」の監修を、名簿の氏名にする(表示用)。"""
+    m = plan_names(); return re.sub(r"監修:(.+?)\)", lambda x: "監修:" + m.get(x.group(1), x.group(1)) + ")", str(cat or ""))
 
 
 def is_assignee(user, c):
@@ -1723,7 +1745,8 @@ def minds_book(cqid, c):
     scr = {"searches": sorted(query("SEARCH", f"{cqid}#"), key=lambda r: r.get("date", "")), "flow": flow(cqid, cands, recs), "rows": rows}
     sr8_ok = query("SR8", f"{cqid}#"); have = {r.get("outcome") for r in sr8_ok}
     sr8_ai = [r for r in query("SR8AI", f"{cqid}#") if r.get("status") == "下書き" and r.get("outcome") not in have]   # 2名の承認の前のアウトカムは、SR-8 の AI下書きを載せる
-    return export_minds.build(c, papers, finals, sr8_ok, get("ETD", cqid), get("GL2023", cqid), aud, screening=scr, drafts=drafts, sr8_drafts=sr8_ai)
+    shown = {**c, "assignees": full_names(c.get("assignees") or []), "category": shown_category(c.get("category", ""))}   # 担当と監修は、名簿の氏名で出す(表示用)
+    return export_minds.build(shown, papers, finals, sr8_ok, get("ETD", cqid), get("GL2023", cqid), aud, screening=scr, drafts=drafts, sr8_drafts=sr8_ai)
 
 
 # Minds 様式ごとの出力(共有ドライブの 新規ガイドライン作成/Chap4_SR/SR_n、Chap6_推奨 に、CQ ごとのファイルとして置く)
