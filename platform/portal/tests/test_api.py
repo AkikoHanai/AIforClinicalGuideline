@@ -2970,6 +2970,6 @@ def test_screening_decisions_and_update_word_are_imported(env):
     for t in ("登録する委員", "「受け取る」で、ファイルを受け取る。Word・Excel で直して、保存する", "表示された内容を確かめて、「記録する」を押す", "直す箇所(${r.problems.length}件)", "記録する委員: ", "(代行。操作する人: ${esc(S.me.name)})", "の記録として記録しました", "ops.slice(i, i + 50)", 'manual("4. Word・Excel で作業するとき", "操作マニュアル")', "f.size > 3500000"): assert t in js, t
     import zipfile
     man = re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", zipfile.ZipFile(os.path.join(HERE, "..", "..", "manuals", "out", "1_操作マニュアル.docx")).read("word/document.xml").decode("utf-8")))
-    for t in ("4. Word・Excel で作業するとき\n", "時期①〜⑤の作業は、Word・Excel のファイルでも行えます。", "統括委員長(華井)は、先生から受け取ったファイルを、その先生の記録として登録できます(代行)。", "共有ドライブの様式のファイルは、ポータルの記録から作り直されます。", "5. 困ったとき\n", "6. お願い\n"): assert t in man, t
+    for t in ("4. Word・Excel で作業するとき\n", "時期①〜⑤の作業は、Word・Excel のファイルでも行えます。", "統括委員長(華井)は、先生からメールで受け取ったファイルを、その先生の記録として登録します(代行)。", "共有ドライブの様式のファイルは、ポータルの記録から作り直されます。", "5. 困ったとき\n", "6. お願い\n"): assert t in man, t
     # 1回に記録できるのは 100件まで(画面が、分けて送る)。SR委員だけの利用者も、取り込みの入口を使える
     assert call("POST", "/import/P1/write", {"kind": "screening", "mode": "record", "ops": [{}] * 101}, R1)[0] == 400 and "import" in H.SR_ONLY
