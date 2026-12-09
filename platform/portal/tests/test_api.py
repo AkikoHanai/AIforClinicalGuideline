@@ -2931,7 +2931,8 @@ def test_screening_decisions_and_update_word_are_imported(env):
     pk = call("POST", "/import/P1/read", {"kind": "screening", "member": m2, "name": "菊池先生_判定.xlsx", "data": _b64(_xlsx(kb, kfill))})[1]; assert pk["proxy"] is True and pk["member"]["name"] == "菊池健" and len(pk["ops"]) == 2
     assert call("POST", "/import/P1/write", {"kind": "screening", "member": m2, "mode": "record", "name": "菊池先生_判定.xlsx", "ops": pk["ops"]})[1]["recorded"] == 2
     k = H.get("SCR", f"P1#61000002#{m2}"); assert k["reviewer"] == m2 and k["reviewer_name"] == "菊池健" and k["s1"]["decision"] == "除外"
-    au = [a for a in H.query("AUDIT") if a.get("for_member") == m2]; assert {a["action"] for a in au} == {"スクリーニングの判定(一次)", "Word・Excel の取り込み", "取り込み用のファイルの出力"} and all(a["actor"] == "華井明子" and a["detail"].startswith("代行: 菊池健 の内容を、華井明子 が登録。") for a in au)
+    au = [a for a in H.query("AUDIT") if a.get("for_member") == m2]; assert {a["action"] for a in au} == {"スクリーニングの判定(一次)", "Word・Excel の取り込み"} and all(a["actor"] == "華井明子" and a["detail"].startswith("代行: 菊池健 の内容を、華井明子 が登録。") for a in au)
+    out_ = [a for a in H.query("AUDIT") if a["action"] == "取り込み用のファイルの出力" and a["actor"] == "華井明子"]; assert out_ and all(a["detail"] == "スクリーニングの判定(判定用の一覧。Excel)。対象の委員: 菊池健" and not a.get("for_member") for a in out_)   # ファイルの出力は、登録ではない(「代行…が登録」と記録しない)
     row = next(x for x in call("GET", "/screening/P1", who=R1)[1]["candidates"] if x["pmid"] == "61000002"); assert row["s1"]["decision"] == "除外"                                 # 2名の判定が一致: 結果になる
     # 2名の判定がそろった文献は、取り込みで変えられない(画面の「協議の結論」で記録する)
     def late(wb_): w_ = wb_["判定"]; w_["I5"].value = "採用"; w_["N5"].value = "見直した"

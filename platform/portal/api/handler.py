@@ -3269,7 +3269,7 @@ def imports(method, parts, body, user):
             s3().put_object(Bucket=BUCKET, Key=key, Body=data, ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         if not key: return resp(404, {"error": "受け取るファイルの作成に失敗しました"})
         url = s3().generate_presigned_url("get_object", Params={"Bucket": BUCKET, "Key": key, "ResponseContentDisposition": "attachment; filename*=UTF-8''" + __import__("urllib.parse", fromlist=["x"]).quote(name)}, ExpiresIn=900)
-        audit(actor, "取り込み用のファイルの出力", cqid, labels_[kind]); return resp(200, {"url": url, "name": name, "member": who, "proxy": proxy})
+        audit(user, "取り込み用のファイルの出力", cqid, f"{labels_[kind]}。対象の委員: {actor['name']}"); return resp(200, {"url": url, "name": name, "member": who, "proxy": proxy})   # 出力は、登録ではない: 操作した人の記録にし、「代行…が登録」の文を付けない
     if sub == "read":
         name = re.sub(r"[\\/\x00-\x1f]", "_", str(body.get("name", "")))[:120]; key = ""
         if kind == "etd" and body.get("source") == "update":
