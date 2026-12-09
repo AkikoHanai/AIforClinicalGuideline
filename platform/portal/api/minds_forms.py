@@ -72,6 +72,11 @@ def _num(x):
     except (TypeError, ValueError): return None
 
 
+def _int(x):
+    """人数の欄: 数字だけの文字(委員が画面で入力した値)は、数にする(Excel で、数として扱えるように)。"""
+    return int(x) if isinstance(x, str) and x.isdigit() else x
+
+
 def _pct(n, d):
     n, d = _num(n), _num(d); return round(100 * n / d, 1) if n is not None and d else ""
 
@@ -218,6 +223,21 @@ def sr4(d):
     return _bytes(wb)
 
 
+def item_reason(it):
+    """SR-5 のコメントの行の、項目の根拠の文(本文の引用と段落の ID)。"""
+    it = it or {}
+    return " ".join(x for x in (str(it.get("quote") or "")[:200], "[" + ", ".join(it.get("evidence") or []) + "]" if it.get("evidence") else "") if x)
+
+
+def sr5_lines(r, K):
+    """SR-5 のコメントの行(研究ごとに 1つのセル)に書く行: 記録の状態、備考、-1・-2 の項目の根拠(「項目名(値): 根拠」)。
+    state_text があれば、それを状態の行にする(委員が受け取る、その委員の評価を入れたファイル)。"""
+    it = r.get("items") or {}
+    state = r.get("state_text") or ("確定" if r.get("state") == "確定" else DRAFT + "(委員の確定前" + ("。抄録から" if r.get("basis") == "抄録" else "") + ")")
+    why = [f"{ja}({(it.get(k) or {}).get('v')}): " + item_reason(it.get(k)) for k, ja in zip(K, ITEM_JA) if (it.get(k) or {}).get("v") in (-1, -2) and ((it.get(k) or {}).get("quote") or (it.get(k) or {}).get("evidence"))]
+    return [state] + ([r["note"]] if r.get("note") else []) + why
+
+
 def sr5(d):
     """SR-5-1 評価シート 介入研究(二値変数用)。アウトカムごとに、1枚のシート。確定した記録がない研究は、AI下書きを記入し、コメントの行に、その旨を書く。
     コメントの行は、研究ごとに 1行。-1・-2 の項目の根拠(本文の引用と段落の ID)を、1つのセルにまとめて書く。"""
@@ -237,11 +257,8 @@ def sr5(d):
             for col, k in zip(range(3, 3 + len(K)), K): ws.cell(row, col).value = _v((it.get(k) or {}).get("v"))
             ci = f"{_v(e.get('ci_low'))}〜{_v(e.get('ci_high'))}" if e.get("ci_low") not in (None, "") and e.get("ci_high") not in (None, "") else ""
             if ci and str(e.get("ci_level") or "") not in ("", "95"): ci += f"({_v(e.get('ci_level'))}%信頼区間)"   # 論文の信頼区間が 95% でないとき、水準を書く(様式の列の名は、95%信頼区間)
-            for col, val in zip("RSTUVWXYZ", (cnt.get("ctrl_den"), cnt.get("ctrl_num"), _pct(cnt.get("ctrl_num"), cnt.get("ctrl_den")), cnt.get("int_den"), cnt.get("int_num"), _pct(cnt.get("int_num"), cnt.get("int_den")), e.get("measure"), e.get("value"), ci)): _put(ws, f"{col}{row}", val)
-            state = "確定" if r.get("state") == "確定" else DRAFT + "(委員の確定前" + ("。抄録から" if r.get("basis") == "抄録" else "") + ")"
-            why = [f"{ja}({(it.get(k) or {}).get('v')}): " + " ".join(x for x in (str((it.get(k) or {}).get("quote") or "")[:200], "[" + ", ".join((it.get(k) or {}).get("evidence") or []) + "]" if (it.get(k) or {}).get("evidence") else "") if x)
-                   for k, ja in zip(K, ITEM_JA) if (it.get(k) or {}).get("v") in (-1, -2) and ((it.get(k) or {}).get("quote") or (it.get(k) or {}).get("evidence"))]
-            _text(ws, f"A{c0 + j}", code(p), horizontal="center"); _text(ws, f"B{c0 + j}", "\n".join([state] + ([r["note"]] if r.get("note") else []) + why))
+            for col, val in zip("RSTUVWXYZ", (_int(cnt.get("ctrl_den")), _int(cnt.get("ctrl_num")), _pct(cnt.get("ctrl_num"), cnt.get("ctrl_den")), _int(cnt.get("int_den")), _int(cnt.get("int_num")), _pct(cnt.get("int_num"), cnt.get("int_den")), e.get("measure"), e.get("value"), ci)): _put(ws, f"{col}{row}", val)
+            _text(ws, f"A{c0 + j}", code(p), horizontal="center"); _text(ws, f"B{c0 + j}", "\n".join(sr5_lines(r, K)))
     return _bytes(wb)
 
 
@@ -259,7 +276,7 @@ def sr8(d):
                 r.get("eff_type", ""), r.get("eff_val", ""), r.get("eff_ci", ""), CERT_SR8.get(str(r.get("certainty") or "")[:1], ""), r.get("importance"), r.get("note", ""), "", r.get("abs_val", ""), r.get("abs_ci", ""))
         for col, val in zip(range(1, 24), vals): ws.cell(row, col).value = _v(val)
         _text(ws, f"A{row}", r["outcome"], horizontal="center"); _text(ws, f"B{row}", r.get("design_n", ""), horizontal="center"); _text(ws, f"T{row}", r.get("note", ""))
-        rs = r.get("reasons") or {}; state = "2名の承認が一致" if r.get("state") == "確定" else DRAFT + "(委員の承認前" + (f"。SR-5 の AI下書き {_v(r.get('drafts'))}件を含む" if r.get("drafts") else "") + ")"
+        rs = r.get("reasons") or {}; state = r.get("state_text") or ("2名の承認が一致" if r.get("state") == "確定" else DRAFT + "(委員の承認前" + (f"。SR-5 の AI下書き {_v(r.get('drafts'))}件を含む" if r.get("drafts") else "") + ")")
         body = [state] + ([f"人数: {r['sums_note']}"] if r.get("sums_note") else []) + [f"{ja}: {rs[k]}" for k, ja in SR8_JA if rs.get(k)] + [f"{ja}: {r[k]}" for k, ja in (("effect_summary", "効果の要約"), ("strata", "化学療法の分類ごとの結論")) if r.get(k)]
         _text(ws, f"A{c0 + j}", r["outcome"], horizontal="center"); _text(ws, f"B{c0 + j}", "\n".join(body))
     return _bytes(wb)

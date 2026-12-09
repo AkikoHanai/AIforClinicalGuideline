@@ -2787,3 +2787,189 @@ def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_ca
     assert out["chars"]["design"] == "RCT" and out["chars"]["n_total"] == "65" and out["chars"]["chemo_class"] == "タキサン系" and out["src"]["design"] == {"evidence": ["1-a001"], "quote": "randomized"} and "[1-a001] (methods, p.0) Sixty-five patients were randomized." in seen[-1] and "推測で埋めない" in draft45.INFO_SYSTEM
     monkeypatch.setattr(draft45, "converse", lambda system, prompt, max_tokens, model_id=None, **k: "{}")
     with pytest.raises(ValueError, match="研究特性を読み取れませんでした"): draft45.extract_info("牛車腎気丸", "p", "i", [{"id": "1-a001", "section": "methods", "page": 0, "text": "t"}])
+
+
+def _b64(data): return __import__("base64").b64encode(data).decode()
+
+
+def _import_file(kind, who, member=None):
+    """取り込み用のファイルを受け取り、(ファイル名, 内容, 応答) を返す"""
+    c, r = call("POST", "/import/P1/file", {"kind": kind, **({"member": member} if member else {})}, who); assert c == 200, r
+    key = __import__("urllib.parse", fromlist=["x"]).unquote(r["url"].split("?")[0].split(H.BUCKET + "/", 1)[-1]) if H.BUCKET + "/" in r["url"].split("?")[0] else __import__("urllib.parse", fromlist=["x"]).unquote(r["url"].split("?")[0].split("amazonaws.com/", 1)[1])
+    return r["name"], boto3.client("s3").get_object(Bucket=H.BUCKET, Key=key)["Body"].read(), r
+
+
+def _xlsx(data, edit):
+    import openpyxl, io as _io
+    wb = openpyxl.load_workbook(_io.BytesIO(data)); edit(wb); b = _io.BytesIO(); wb.save(b); return b.getvalue()
+
+
+def test_sr5_and_sr8_excel_files_are_imported_as_the_member_s_evaluation(env):
+    """統括委員長の指示(2026-12-09):「なるべく今まで通りWordとEXCELで作成したいというニーズ」「いずれも要望がある可能性があります。私が代行でもかまいません」。
+    委員は、公式テンプレートの Excel(その委員の評価、なければ AI下書き)を受け取り、Excel で直す。ポータルは、ファイルを読んで、記録する内容と、直す箇所を示す(確認)。
+    記録は、画面の「一時保存」「承認する」と同じ処理で行う(権限、相手の内容を返さないこと、2名の内容の一致による確定)。統括委員会は、委員の代わりに登録できる(代行)。作成経過の記録に、操作した人と、代行であることが残る。"""
+    outs = H.get("CQ", "P1")["outcomes"]; o = outs[0]; items = lambda v=0: {k: {"v": v, "evidence": ["x-a001"], "quote": "引用の文"} for k in H.ITEM_KEYS}
+    for pm in ("51000001", "51000002"):
+        H.put("PAPER", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": f"T{pm}", "authors": "Kono T, Hata T", "year": "2013", "chars": {}})
+        H.put("F45", H.f45_key("P1", pm, o, "AI"), {"cq": "P1", "pmid": pm, "outcome": o, "reviewer": "AI", "status": "下書き", "items": {**items(), "concealment": {"v": -1, "evidence": ["x-m002"], "quote": "割付の隠蔽の記載がない"}}, "design": "RCT", "study": {"instrument": "CTCAE"},
+                                                            "counts": {"ctrl_den": 58, "ctrl_num": 21, "int_den": 60, "int_num": 12}, "effect": {"measure": "RR", "value": "0.55", "ci_low": "0.3", "ci_high": "1.01"}, "basis": "抄録"})
+    m1, m2 = mid("元雄良治"), mid("菊池健")
+    # 1. 受け取るファイル: 公式テンプレートの SR-5。アウトカムごとのシートに、AI下書きが入っている
+    name, base, r = _import_file("sr5", R1); assert name == "chap4_SR_5_牛車腎気丸による予防_元雄良治.xlsx" and r["member"] == {"id": m1, "name": "元雄良治"} and r["proxy"] is False
+    import openpyxl, io as _io
+    ws = openpyxl.load_workbook(_io.BytesIO(base)).worksheets[0]; assert ws["C8"].value == o and "PMID 51000001" in ws["A12"].value and ws["C12"].value == 0 and ws["D12"].value == -1 and ws["R12"].value == 58 and ws["Z12"].value == "0.3〜1.01"
+    com = next(r_ for r_ in range(13, ws.max_row + 1) if str(ws[f"B{r_}"].value or "").startswith("コメント")); assert ws[f"B{com + 1}"].value.split("\n") == ["AI下書き(委員の確定前。抄録から)", "コンシールメント(-1): 割付の隠蔽の記載がない [x-m002]"]
+    # 2. 元雄が、Excel で直す: 1件目のランダム化を -1 に、対照群分子を 20 に。コメントの行に、理由(「項目名(値): 理由」)と、備考を書く
+    def edit(wb):
+        w = wb.worksheets[0]; w["C12"].value = -1; w["S12"].value = 20; w[f"B{com + 1}"].value = w[f"B{com + 1}"].value + "\nランダム化(-1): 封筒法の記載だけである\n脱落の理由の記載を確認した"
+    mine = _xlsx(base, edit)
+    c, p = call("POST", "/import/P1/read", {"kind": "sr5", "name": "元雄_SR5.xlsx", "data": _b64(mine)}, R1); assert c == 200 and p["problems"] == [] and p["member"]["name"] == "元雄良治" and p["proxy"] is False and p["label"].startswith("SR-5")
+    rows = {x["label"]: x for x in p["rows"] if x["group"] == o}; assert len(rows) == 2 and rows["Kono T 2013 (PMID 51000001)"]["changes"] == ["ランダム化: 0 → -1", "対照群分子: 21 → 20", "備考(コメントの行に書いた文)"] and rows["Kono T 2013 (PMID 51000002)"]["changes"] == []
+    ops = {x["pmid"]: x for x in p["ops"] if x["outcome"] == o}; assert ops["51000001"]["changed"] == 3 and ops["51000002"]["changed"] == 0 and [m[0] for m in p["modes"]] == ["save", "approve"]
+    b1 = ops["51000001"]["body"]; assert b1["items"]["randomization"] == {"v": -1, "evidence": [], "quote": "封筒法の記載だけである"} and b1["items"]["concealment"] == {"v": -1, "evidence": ["x-m002"], "quote": "割付の隠蔽の記載がない"} and b1["note"] == "脱落の理由の記載を確認した"
+    assert b1["counts"] == {"ctrl_den": "58", "ctrl_num": "20", "int_den": "60", "int_num": "12"} and b1["effect"] == {"measure": "RR", "value": "0.55", "ci_low": "0.3", "ci_high": "1.01", "ci_level": ""} and b1["instrument"] == "CTCAE"
+    assert not [x for x in H.query("F45", "P1#") if x["reviewer"] not in ("AI",)] and boto3.client("s3").get_object(Bucket=H.BUCKET, Key=p["file"])["Body"].read() == mine   # 確認だけでは、記録しない。元のファイルは、残す
+    # 3. 直した行を、一時保存として記録する(画面の「直した行を一時保存する」と同じ)
+    c, w = call("POST", "/import/P1/write", {"kind": "sr5", "mode": "save", "name": "元雄_SR5.xlsx", "ops": [ops["51000001"]]}, R1); assert c == 200 and w["results"] == [{"key": f"51000001|{o}", "ok": True, "msg": "一時保存"}] and w["recorded"] == 1 and w["failed"] == 0
+    d1 = {x["pmid"]: x for x in call("GET", "/f45/P1", who=R1)[1]["rows"]}; assert d1["51000001"]["mine"]["items"]["randomization"]["v"] == -1 and d1["51000001"]["mine"]["reviewer"] == m1 and not d1["51000001"]["submitted_me"] and d1["51000002"]["mine"] is None
+    # 受け取り直したファイルには、一時保存した自分の評価が入る(Excel と画面を、行き来できる)
+    _, again, _ = _import_file("sr5", R1); ws2 = openpyxl.load_workbook(_io.BytesIO(again)).worksheets[0]; assert ws2["C12"].value == -1 and ws2["S12"].value == 20 and ws2[f"B{com + 1}"].value.split("\n")[:2] == ["元雄良治 の評価(一時保存)", "脱落の理由の記載を確認した"]
+    assert call("POST", "/import/P1/read", {"kind": "sr5", "name": "x.xlsx", "data": _b64(again)}, R1)[1]["rows"][0]["changes"] == []                                           # 自分の記録と同じ内容: 変更なし
+    # 菊池のファイルには、元雄の評価は入らない(AI下書き)
+    _, kik, rk = _import_file("sr5", R2); assert openpyxl.load_workbook(_io.BytesIO(kik)).worksheets[0]["C12"].value == 0 and rk["member"]["name"] == "菊池健"
+    # 4. 代行: 統括委員長が、菊池の Excel(下書きのまま)を、菊池の承認として登録する
+    c, pk = call("POST", "/import/P1/read", {"kind": "sr5", "member": m2, "name": "菊池先生_SR5.xlsx", "data": _b64(kik)}); assert c == 200 and pk["proxy"] is True and pk["member"] == {"id": m2, "name": "菊池健"} and pk["problems"] == []
+    c, wk = call("POST", "/import/P1/write", {"kind": "sr5", "member": m2, "mode": "approve", "name": "菊池先生_SR5.xlsx", "ops": [x for x in pk["ops"] if x["outcome"] == o]}); assert c == 200 and [x["msg"] for x in wk["results"]] == ["承認", "承認"] and wk["proxy"] is True
+    rec = H.get("F45", H.f45_key("P1", "51000002", o, m2)); assert rec["reviewer"] == m2 and rec["reviewer_name"] == "菊池健" and rec["submitted"] is True
+    au = [a for a in H.query("AUDIT") if a.get("for_member") == m2]; assert {a["action"] for a in au} == {"SR-5の提出", "Word・Excel の取り込み"} and all(a["actor"] == "華井明子" and a["uid"] == uid_of(CHAIR["email"]) and a["detail"].startswith("代行: 菊池健 の内容を、華井明子 が登録。") for a in au)
+    assert any(a["action"] == "Word・Excel の取り込み" and "ファイル: 菊池先生_SR5.xlsx。記録 2件" in a["detail"] and a["target"] == "牛車腎気丸による予防" for a in au)
+    assert not [a for a in H.query("AUDIT") if a.get("for_member") and a["actor"] != "華井明子"] and call("POST", "/import/P1/read", {"kind": "sr5", "member": m2, "name": "x.xlsx", "data": _b64(kik)}, R1)[0] == 403   # 代行は、統括委員会だけ
+    assert call("POST", "/import/P1/read", {"kind": "sr5", "member": "M999", "name": "x.xlsx", "data": _b64(kik)})[0] == 404
+    # 5. 元雄が、全ての行を承認として記録する: 2件目は、2名の内容が一致して確定。1件目は、内容が違う(画面で照合する)
+    p2 = call("POST", "/import/P1/read", {"kind": "sr5", "name": "元雄_SR5.xlsx", "data": _b64(mine)}, R1)[1]
+    w2 = call("POST", "/import/P1/write", {"kind": "sr5", "mode": "approve", "name": "元雄_SR5.xlsx", "ops": [x for x in p2["ops"] if x["outcome"] == o]}, R1)[1]; assert [x["msg"] for x in w2["results"]] == ["承認", "2名の内容が一致し、確定"]
+    d2 = {x["pmid"]: x for x in call("GET", "/f45/P1", who=R1)[1]["rows"]}; assert d2["51000002"]["final"]["fixed_by"] == "2名の承認が一致" and d2["51000001"]["reconcile"] and d2["51000001"]["final"] is None
+    p3 = call("POST", "/import/P1/read", {"kind": "sr5", "name": "元雄_SR5.xlsx", "data": _b64(mine)}, R1)[1]; assert {x["label"]: x["skip"] for x in p3["rows"] if x["group"] == o} == {"Kono T 2013 (PMID 51000001)": "2名の内容が違う(画面で照合する)", "Kono T 2013 (PMID 51000002)": "確定済み"} and not [x for x in p3["ops"] if x["outcome"] == o]
+    # 6. 読めない値は、置き換えずに、直す箇所として示す。その行は、記録しない
+    H.put("PAPER", "P1#51000003", {"cq": "P1", "pmid": "51000003", "title": "T3", "authors": "Oki E", "year": "2015", "chars": {}}); H.put("F45", H.f45_key("P1", "51000003", o, "AI"), {"cq": "P1", "pmid": "51000003", "outcome": o, "reviewer": "AI", "status": "下書き", "items": items(), "counts": {}, "effect": {}})
+    _, b3, _ = _import_file("sr5", R1)
+    def bad(wb):
+        w = wb.worksheets[0]; r_ = next(i for i in range(12, 20) if "51000003" in str(w[f"A{i}"].value)); w[f"E{r_}"].value = -2; w[f"G{r_}"].value = "高"; w[f"R{r_}"].value = "約60"; w[f"Z{r_}"].value = "0.3から1.0"
+    pb = call("POST", "/import/P1/read", {"kind": "sr5", "name": "x.xlsx", "data": _b64(_xlsx(b3, bad))}, R1)[1]
+    assert len(pb["problems"]) == 1 and "Oki E 2015 (PMID 51000003)" in pb["problems"][0] and all(t in pb["problems"][0] for t in ("盲検化(参加者・医療提供者)「-2」", "ITT「高」", "対照群分母「約60」", "信頼区間「0.3から1.0」", "盲検化の 2項目は 0、-1")) and not [x for x in pb["ops"] if x["pmid"] == "51000003"]
+    assert "Excel のファイル(.xlsx)として開けるファイルを選んでください" in call("POST", "/import/P1/read", {"kind": "sr5", "name": "x.xlsx", "data": _b64(b"not a workbook")}, R1)[1]["problems"]
+    assert call("POST", "/import/P1/read", {"kind": "sr5", "name": "x.xlsx", "data": "A" * (H.IMPORT_MAX + 1)}, R1)[1]["error"] == "3.5MB までのファイルを選んでください" and H.IMPORT_MAX < 5_500_000   # ポータルの関数が 1回に受け取れる量(6MB)に収める
+    assert call("POST", "/import/P1/read", {"kind": "sr5", "name": "x.xlsx", "data": ""}, R1)[0] == 400 and call("POST", "/import/P1/read", {"kind": "zz", "data": "x"}, R1)[0] == 400 and call("POST", "/import/ZZ/read", {"kind": "sr5", "data": "x"}, R1)[0] == 404
+    # 担当でない委員(作成グループ)の Excel は、記録しない。統括委員長が自分の名前で取り込むと、SR委員長以上として記録できるが、担当の委員の承認にはしない(「登録する委員」で選ぶ)
+    G = dict(email="g@example.org", groups=("作成グループ",)); assert reg(G, "古川孝広")[0] == 200
+    assert "担当の委員と SR委員長" in call("POST", "/import/P1/read", {"kind": "sr5", "name": "x.xlsx", "data": _b64(b3)}, G)[1]["problems"][0] and call("POST", "/import/P1/write", {"kind": "sr5", "mode": "approve", "ops": [ops["51000001"]]}, G)[1]["results"][0]["ok"] is False
+    # 7. SR-8: アウトカムごとの行を直し、承認として記録する。元雄(本人)と、菊池(代行)の内容が一致すると、SR-8 になる
+    n8, s8, _ = _import_file("sr8", R1); assert n8 == "chap4_SR_8_牛車腎気丸による予防_元雄良治.xlsx"
+    w8 = openpyxl.load_workbook(_io.BytesIO(s8)).worksheets[0]; r8 = next(i for i in range(10, 16) if w8[f"A{i}"].value == o); c8 = next(i for i in range(r8, w8.max_row + 1) if str(w8[f"A{i}"].value or "").startswith("コメント"))
+    def e8(wb):
+        w = wb.worksheets[0]
+        for col, v in zip("CDEFGH", (-1, 0, -1, 0, 0, 0)): w[f"{col}{r8}"].value = v
+        w[f"O{r8}"].value = "RR"; w[f"P{r8}"].value = 0.62; w[f"Q{r8}"].value = "0.40〜0.95"; w[f"R{r8}"].value = "弱(C)"; w[f"S{r8}"].value = 8; w[f"T{r8}"].value = "RCT 3件"
+        row = next(i for i in range(c8 + 1, w.max_row + 1) if w[f"A{i}"].value == o); w[f"B{row}"].value = str(w[f"B{row}"].value or "") + "\n効果の要約: 発生が少ない\n化学療法の分類ごとの結論: 白金製剤で同じ"
+    x8 = _xlsx(s8, e8); p8 = call("POST", "/import/P1/read", {"kind": "sr8", "name": "SR8.xlsx", "data": _b64(x8)}, R1)[1]; assert p8["problems"] == [] and [m[0] for m in p8["modes"]] == ["approve"]
+    op8 = next(x for x in p8["ops"] if x["outcome"] == o); b8 = op8["body"]; assert (b8["rob"], b8["imprecision"], b8["upgrade"], b8["certainty"], b8["eff_val"], b8["eff_ci"], b8["importance"], b8["effect_summary"], b8["strata"]) == ("-1", "-1", "0", "C(弱)", "0.62", "0.40〜0.95", "8", "発生が少ない", "白金製剤で同じ")
+    assert any(x["label"] == o and "バイアスリスク: (空) → -1" in x["changes"] and "エビデンスの確実性(A〜D): (空) → C(弱)" in x["changes"] for x in p8["rows"]) and not H.query("SR8OK", "P1#")
+    assert call("POST", "/import/P1/write", {"kind": "sr8", "mode": "approve", "name": "SR8.xlsx", "ops": [op8]}, R1)[1]["results"] == [{"key": o, "ok": True, "msg": "承認"}] and H.get("SR8OK", f"P1#{o}#{m1}")["certainty"] == "C(弱)" and not H.get("SR8", f"P1#{o}")
+    pk8 = call("POST", "/import/P1/read", {"kind": "sr8", "member": m2, "name": "SR8_菊池.xlsx", "data": _b64(x8)})[1]; wk8 = call("POST", "/import/P1/write", {"kind": "sr8", "member": m2, "mode": "approve", "name": "SR8_菊池.xlsx", "ops": [x for x in pk8["ops"] if x["outcome"] == o]})[1]
+    assert wk8["results"] == [{"key": o, "ok": True, "msg": "2名の承認が一致"}] and H.get("SR8", f"P1#{o}")["agreed_names"] == ["元雄良治", "菊池健"] and H.get("SR8OK", f"P1#{o}#{m2}")["by_name"] == "菊池健"
+    assert any(a["action"] == "SR-8の承認" and a.get("for_member") == m2 and a["actor"] == "華井明子" for a in H.query("AUDIT"))
+    again8 = call("POST", "/import/P1/read", {"kind": "sr8", "name": "SR8.xlsx", "data": _b64(x8)}, R1)[1]; assert next(x for x in again8["rows"] if x["label"] == o)["skip"].startswith("2名の承認が一致した内容") and not [x for x in again8["ops"] if x["outcome"] == o]
+    def bad8(wb): w = wb.worksheets[0]; w[f"C{r8}"].value = "−３"; w[f"R{r8}"].value = "不明"; w[f"A{r8 + 1}"].value = "登録のないアウトカム"
+    H.table().delete_item(Key={"pk": "SR8", "sk": f"P1#{o}"}); pb8 = call("POST", "/import/P1/read", {"kind": "sr8", "name": "x.xlsx", "data": _b64(_xlsx(s8, bad8))}, R1)[1]
+    assert any("バイアスリスク「-3」" in t and "エビデンスの強さ「不明」" in t for t in pb8["problems"]) and any("登録のないアウトカム" in t for t in pb8["problems"])
+    # 取り込みの画面の内容: 代行で登録できる委員は、その項目の担当の委員(統括委員会だけに返す)
+    c, g = call("GET", "/import/P1"); assert c == 200 and g["proxy"] is True and [m["name"] for m in g["members"]] == sorted(["元雄良治", "菊池健"], key=lambda n: n) and [k for k, _ in g["kinds"]] == ["screening", "sr5", "sr8", "etd"] and g["update"] is None
+    g1 = call("GET", "/import/P1", who=R1)[1]; assert g1["proxy"] is False and g1["members"] == [] and g1["me"] == {"id": m1, "name": "元雄良治", "assignee": True}
+
+
+def test_screening_decisions_and_update_word_are_imported(env):
+    """統括委員長の指示(2026-12-09)。スクリーニング: 委員ごとの判定用の一覧(Excel)に、採否と除外理由を記入して取り込む。記録は、画面の判定の入力と同じ処理(除外理由、二次の対象、判定の変更の理由、2名がそろった後の扱い)。
+    推奨文・解説: Update 版(Word)の「推奨文」(FRQ は「記載」)と「解説」を、「EtD・推奨」の記録にする。提出として記録すると、状態が「協議中」になり、投票の前の提出の数に入る。統括委員会は、委員の代わりに登録できる。"""
+    import openpyxl, io as _io, imports as I, guideline
+    m1, m2 = mid("元雄良治"), mid("菊池健"); pms = ["61000001", "61000002", "61000003", "61000004", "61000005"]
+    for i, pm in enumerate(pms):
+        H.put("CAND", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": f"Title {i + 1}", "authors": "Kono T", "journal": "J Clin Oncol", "year": "2015", "source": "検索(PubMed)", "has_abstract": True, "ai_s1": {"decision": "採用候補" if i % 2 == 0 else "除外", "reason": "" if i % 2 == 0 else "がん患者でない"}})
+        H.put("ABS", f"P1#{pm}", {"abstract": f"Abstract of paper {i + 1}."})
+    # 1. 判定用の一覧: 委員ごとに作る。文献、AI の下書き、抄録、記入する列(選択肢つき)
+    name, base, r = _import_file("screening", R1); assert name == "スクリーニングの判定用の一覧_牛車腎気丸による予防_元雄良治.xlsx" and r["member"]["name"] == "元雄良治"
+    wb = openpyxl.load_workbook(_io.BytesIO(base)); ws = wb["判定"]; assert [c.value for c in ws[4]] == I.SCREEN_HEAD and [ws[f"A{i}"].value for i in range(5, 10)] == pms and ws["B5"].value == "Title 1" and ws["G6"].value == "除外" and ws["H6"].value == "がん患者でない" and ws["O5"].value == "Abstract of paper 1."
+    opt = wb["選択肢"]; r1_ = [x for x in H.SCREEN_REASONS if x not in H.S2_ONLY_REASONS]
+    assert "判定する委員: 元雄良治" in ws["G2"].value and [opt.cell(i, 1).value for i in range(1, len(r1_) + 1)] == r1_ and [opt.cell(i, 2).value for i in range(1, len(H.SCREEN_REASONS) + 1)] == H.SCREEN_REASONS and len(ws.data_validations.dataValidation) == 4   # 一次の除外理由の選択肢に、二次だけの理由は入れない
+    assert all(ws[f"I{i}"].value in (None, "") and ws[f"K{i}"].value in (None, "") for i in range(5, 10))
+    assert call("POST", "/import/P1/file", {"kind": "screening"})[0] == 400 and call("POST", "/import/P1/file", {"kind": "screening", "member": m2})[1]["name"].endswith("_菊池健.xlsx")   # 統括委員長は、担当の委員を選んで作る
+    p0 = call("POST", "/import/P1/read", {"kind": "screening", "name": "x.xlsx", "data": _b64(base)}, R1)[1]; assert p0["ops"] == [] and p0["rows"] == [] and p0["problems"][0].startswith("記入された内容(スクリーニングは、判定の列")   # 記入の前のファイル: 何を直すかを示す
+    # 2. 元雄が記入する: 採用、除外(理由あり)、除外(理由の記入もれ)、保留と二次の採用、二次だけ(一次の記録がない)、一覧にない PMID
+    def fill(wb_):
+        w = wb_["判定"]; w["I5"].value = "採用"; w["I6"].value = "除外"; w["J6"].value = "がん患者でない"; w["I7"].value = "除外"; w["I8"].value = "保留"; w["L8"].value = "採用"; w["L9"].value = "採用"
+        w.append(["99999999", "一覧にない文献", "", "", "", "", "", "", "採用"])
+    mine = _xlsx(base, fill); c, p = call("POST", "/import/P1/read", {"kind": "screening", "name": "元雄_判定.xlsx", "data": _b64(mine)}, R1); assert c == 200 and p["label"].startswith("スクリーニングの判定")
+    assert [(x["pmid"], x["stage"], x["decision"], x["reason"]) for x in p["ops"]] == [("61000001", "s1", "採用", ""), ("61000002", "s1", "除外", "がん患者でない"), ("61000004", "s1", "保留", ""), ("61000004", "s2", "採用", "")] and p["modes"] == [["record", "記入された判定を、記録する"]]
+    assert len(p["problems"]) == 3 and "7行(PMID 61000003)" in p["problems"][0] and "除外理由「」を、選択肢から選んでください" in p["problems"][0] and "9行(PMID 61000005)" in p["problems"][1] and "二次の判定は、一次が 採用・保留 の文献" in p["problems"][1] and "PMID 99999999" in p["problems"][2]
+    assert [(x["label"], x["changes"]) for x in p["rows"]] == [("一次の判定", ["採用 1件", "除外 1件", "保留 1件"]), ("二次の判定", ["採用 1件"])] and not H.query("SCR", "P1#")
+    # 3. 記録する(画面の判定の入力と同じ処理)
+    w = call("POST", "/import/P1/write", {"kind": "screening", "mode": "record", "name": "元雄_判定.xlsx", "ops": p["ops"]}, R1)[1]; assert w["recorded"] == 4 and w["failed"] == 0 and all(x["msg"] == "記録" for x in w["results"])
+    scr = {x["pmid"]: x for x in H.query("SCR", "P1#") if x["reviewer"] == m1}; assert scr["61000002"]["s1"]["decision"] == "除外" and scr["61000002"]["s1"]["reason"] == "がん患者でない" and scr["61000004"]["s2"]["decision"] == "採用" and scr["61000001"]["reviewer_name"] == "元雄良治"
+    p2 = call("POST", "/import/P1/read", {"kind": "screening", "name": "元雄_判定.xlsx", "data": _b64(mine)}, R1)[1]; assert p2["ops"] == [] and p2["modes"] == [] and {"label": "記録済みの判定と同じ行", "group": "", "changes": ["4件"], "skip": "記録済み"} in p2["rows"]
+    # 受け取り直した一覧には、自分の判定が入る。二次の対象の印が付く
+    _, again, _ = _import_file("screening", R1); wa = openpyxl.load_workbook(_io.BytesIO(again))["判定"]; assert (wa["I5"].value, wa["I6"].value, wa["J6"].value, wa["K5"].value, wa["K6"].value, wa["K8"].value, wa["L8"].value) == ("採用", "除外", "がん患者でない", "対象", None, "対象", "採用")
+    # 4. 記録済みの判定を変える行は、「判定を変える理由」が必要
+    def change(reason):
+        def f(wb_): w_ = wb_["判定"]; w_["I5"].value = "除外"; w_["J5"].value = "英語でない"; w_["N5"].value = reason
+        return f
+    pc = call("POST", "/import/P1/read", {"kind": "screening", "name": "x.xlsx", "data": _b64(_xlsx(again, change("")))}, R1)[1]; assert pc["ops"] == [] and "記録済みの一次の判定(採用)を変える行です。「判定を変える理由」の列に、理由を記入してください" in pc["problems"][0]
+    pc = call("POST", "/import/P1/read", {"kind": "screening", "name": "x.xlsx", "data": _b64(_xlsx(again, change("全文で確認した")))}, R1)[1]; assert [(x["pmid"], x["decision"], x["change_reason"]) for x in pc["ops"]] == [("61000001", "除外", "全文で確認した")]
+    assert call("POST", "/import/P1/write", {"kind": "screening", "mode": "record", "name": "x.xlsx", "ops": pc["ops"]}, R1)[1]["recorded"] == 1
+    h = H.get("SCR", f"P1#61000001#{m1}"); assert h["s1"] == {"decision": "除外", "reason": "英語でない", "at": h["s1"]["at"]} and h["history"][-1]["reason"] == "全文で確認した"
+    # 5. 代行: 統括委員長が、菊池の一覧を、菊池の判定として登録する。菊池の一覧には、元雄の判定は入らない
+    _, kb, _ = _import_file("screening", CHAIR, m2); wk = openpyxl.load_workbook(_io.BytesIO(kb))["判定"]; assert "判定する委員: 菊池健" in wk["G2"].value and all(wk[f"I{i}"].value in (None, "") for i in range(5, 10))
+    def kfill(wb_): w_ = wb_["判定"]; w_["I5"].value = "採用"; w_["I6"].value = "除外"; w_["J6"].value = "がん患者でない"
+    pk = call("POST", "/import/P1/read", {"kind": "screening", "member": m2, "name": "菊池先生_判定.xlsx", "data": _b64(_xlsx(kb, kfill))})[1]; assert pk["proxy"] is True and pk["member"]["name"] == "菊池健" and len(pk["ops"]) == 2
+    assert call("POST", "/import/P1/write", {"kind": "screening", "member": m2, "mode": "record", "name": "菊池先生_判定.xlsx", "ops": pk["ops"]})[1]["recorded"] == 2
+    k = H.get("SCR", f"P1#61000002#{m2}"); assert k["reviewer"] == m2 and k["reviewer_name"] == "菊池健" and k["s1"]["decision"] == "除外"
+    au = [a for a in H.query("AUDIT") if a.get("for_member") == m2]; assert {a["action"] for a in au} == {"スクリーニングの判定(一次)", "Word・Excel の取り込み", "取り込み用のファイルの出力"} and all(a["actor"] == "華井明子" and a["detail"].startswith("代行: 菊池健 の内容を、華井明子 が登録。") for a in au)
+    row = next(x for x in call("GET", "/screening/P1", who=R1)[1]["candidates"] if x["pmid"] == "61000002"); assert row["s1"]["decision"] == "除外"                                 # 2名の判定が一致: 結果になる
+    # 2名の判定がそろった文献は、取り込みで変えられない(画面の「協議の結論」で記録する)
+    def late(wb_): w_ = wb_["判定"]; w_["I5"].value = "採用"; w_["N5"].value = "見直した"
+    pl = call("POST", "/import/P1/read", {"kind": "screening", "name": "x.xlsx", "data": _b64(_xlsx(again, late))}, R1)[1]; assert pl["ops"] == [] and "2名の判定がそろっています。変更は、画面の「協議の結論」で記録します" in pl["problems"][0]
+    # 担当でない委員は、判定を記録できない
+    G = dict(email="g@example.org", groups=("作成グループ",)); assert reg(G, "古川孝広")[0] == 200; pg = call("POST", "/import/P1/read", {"kind": "screening", "name": "x.xlsx", "data": _b64(mine)}, G)[1]; assert pg["ops"] == [] and "担当の委員です" in pg["problems"][0]
+    assert "ポータルの「判定用の一覧(Excel)」を使ってください" in call("POST", "/import/P1/read", {"kind": "screening", "name": "x.xlsx", "data": _b64(_xlsx(base, lambda wb_: wb_["判定"].delete_rows(4)))}, R1)[1]["problems"][0]
+    # 6. 推奨文・解説(Word): Update 版の見出し「推奨文」「解説」の下の文を、EtD の記録にする
+    H.put("GL2023", "P1", {"cq": "P1", "rec": "2023年版の推奨文", "strength": "2", "certainty": "C(弱)", "paragraphs": [{"id": "GL2023-P1-p001", "text": "2023年版の解説"}]})
+    nu, u0, _ = _import_file("etd", R1); assert nu == "推奨_牛車腎気丸による予防_Update版.docx"
+    p0 = call("POST", "/import/P1/read", {"kind": "etd", "name": nu, "data": _b64(u0)}, R1)[1]; assert p0["ops"] == [] and p0["problems"] == ["推奨文と解説が、2023年版の記述と同じです。改訂した文を保存したファイルを選んでください"]   # 受け取ったままのファイル
+    doc = lambda rec, narr, first="推奨文": guideline.docx([("p", "がん薬物療法に伴う末梢神経障害診療ガイドライン2028年版"), ("title", "予防: 牛車腎気丸による予防"), ("p", "下の推奨文と解説は、2023年版の記述である。改訂して、2028年版の文にする。"), ("label", first), ("p", rec),
+                                                               ("p", "推奨の強さ: 未記入　エビデンスの確実性: 未記入"), ("p", "投票: 記録なし"), ("label", "解説")] + [("p", t) for t in narr] + [("table", [["表", "1"]]), ("label", "文献"), ("p", "1) Kono T. Title. PMID 61000001")])
+    d1 = doc("牛車腎気丸を投与しないことを弱く推奨する。", ["RCT は 5件ある。", "以上より、投与しないことを提案する。"])
+    pe = call("POST", "/import/P1/read", {"kind": "etd", "name": "推奨_牛車腎気丸_元雄.docx", "data": _b64(d1)}, R1)[1]; assert pe["problems"] == [] and pe["modes"] == [["save", "下書きとして記録する"], ["submit", "提出として記録する(状態を「協議中」にする)"]]
+    assert pe["ops"] == [{"key": "etd", "changed": 2, "body": {"rec_draft": "牛車腎気丸を投与しないことを弱く推奨する。", "narrative": "RCT は 5件ある。\n以上より、投与しないことを提案する。"}}]
+    assert [(x["label"], x["skip"]) for x in pe["rows"]] == [("推奨文", ""), ("解説(30字)", ""), ("表", "Word のファイルに残る(記録するのは、文だけ)")] and not (H.get("ETD", "P1") or {}).get("rec_draft")
+    we = call("POST", "/import/P1/write", {"kind": "etd", "mode": "submit", "name": "推奨_牛車腎気丸_元雄.docx", "ops": pe["ops"]}, R1)[1]; assert we["results"] == [{"key": "etd", "ok": True, "msg": "提出(協議中)"}]
+    e = H.get("ETD", "P1"); assert (e["rec_draft"], e["narrative"], e["status"]) == ("牛車腎気丸を投与しないことを弱く推奨する。", "RCT は 5件ある。\n以上より、投与しないことを提案する。", "協議中") and next(x for x in H.etd_rows([H.get("CQ", "P1")]))["submitted"] is True
+    # 共有ドライブで編集された Update 版(fetch.sh がポータルに反映した版)を、統括委員長が、菊池の名前で登録する(代行)
+    assert call("GET", "/import/P1")[1]["update"] is None and call("POST", "/import/P1/read", {"kind": "etd", "member": m2, "source": "update"})[0] == 404
+    d2 = doc("牛車腎気丸を投与しないことを強く推奨する。", ["RCT は 6件ある。"]); boto3.client("s3").put_object(Bucket=H.BUCKET, Key="update/cq/P1/Update版.docx", Body=d2); H.put("UPD", "cq/P1", {"key": "update/cq/P1/Update版.docx", "at": H.now(), "by": "共有ドライブで編集"})
+    assert call("GET", "/import/P1")[1]["update"]["by"] == "共有ドライブで編集"
+    pu = call("POST", "/import/P1/read", {"kind": "etd", "member": m2, "source": "update"})[1]; assert pu["proxy"] is True and pu["name"] == "共有ドライブで編集された Update 版" and pu["ops"][0]["body"]["rec_draft"] == "牛車腎気丸を投与しないことを強く推奨する。"
+    assert call("POST", "/import/P1/write", {"kind": "etd", "member": m2, "mode": "save", "name": pu["name"], "ops": pu["ops"]})[1]["results"] == [{"key": "etd", "ok": True, "msg": "下書き"}]
+    e2 = H.get("ETD", "P1"); assert e2["rec_draft"] == "牛車腎気丸を投与しないことを強く推奨する。" and e2["status"] == "協議中" and any(a["action"] == "EtDの更新" and a.get("for_member") == m2 and a["actor"] == "華井明子" for a in H.query("AUDIT"))
+    # FRQ は、見出し「記載」。見出しがないファイルは、直す箇所として示す
+    f1 = guideline.docx([("title", "FRQ: 鍼灸による予防"), ("label", "記載"), ("p", "現在のエビデンスの要約。"), ("label", "解説"), ("p", "今後の研究課題。"), ("label", "文献")])
+    pf = call("POST", "/import/N3/read", {"kind": "etd", "name": "FRQ.docx", "data": _b64(f1)})[1]; assert pf["ops"][0]["body"] == {"rec_draft": "現在のエビデンスの要約。", "narrative": "今後の研究課題。"} and pf["rows"][0]["label"] == "記載"
+    pn = call("POST", "/import/P1/read", {"kind": "etd", "name": "x.docx", "data": _b64(guideline.docx([("p", "見出しのない文書")]))}, R1)[1]; assert pn["ops"] == [] and "見出し「推奨文」の下の文を読み取れるファイルを選んでください" in pn["problems"][0]
+    assert call("POST", "/import/P1/read", {"kind": "etd", "name": "x.docx", "data": _b64(b"zz")}, R1)[1]["problems"] == ["Word のファイル(.docx)として開けるファイルを選んでください"]
+    S_ = dict(email="other-sr@example.org", groups=("SR委員",)); assert reg(S_, "山田恵子", cqs=["N1"])[0] == 200; assert "担当の委員、作成グループ、SR委員長です" in call("POST", "/import/P1/read", {"kind": "etd", "name": "x.docx", "data": _b64(d1)}, S_)[1]["problems"][0]
+    # 画面: メニューと、各作業の画面からの入口。受け取る → 直したファイルを選ぶ → 読んだ内容を確かめる → 記録する。統括委員会には、「登録する委員」の選択を出す
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); html = open(os.path.join(HERE, "..", "web", "index.html"), encoding="utf-8").read()
+    assert '<a href="#import" data-page="import">Word・Excel の取り込み</a>' in html and js.count("${impLink(cqid)}") == 4 and "async import(m) {" in js and '"vote", "import"].includes(page)' in js
+    for t in ("登録する委員", "「受け取る」で、ファイルを受け取る。Word・Excel で直して、保存する", "表示された内容を確かめて、「記録する」を押す", "直す箇所(${r.problems.length}件)", "記録する委員: ", "(代行。操作する人: ${esc(S.me.name)})", "の記録として記録しました", "ops.slice(i, i + 50)", 'manual("4. Word・Excel で作業するとき", "操作マニュアル")', "f.size > 3500000"): assert t in js, t
+    import zipfile
+    man = re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", zipfile.ZipFile(os.path.join(HERE, "..", "..", "manuals", "out", "1_操作マニュアル.docx")).read("word/document.xml").decode("utf-8")))
+    for t in ("4. Word・Excel で作業するとき\n", "時期①〜⑤の作業は、Word・Excel のファイルでも行えます。", "統括委員長(華井)は、先生から受け取ったファイルを、その先生の記録として登録できます(代行)。", "共有ドライブの様式のファイルは、ポータルの記録から作り直されます。", "5. 困ったとき\n", "6. お願い\n"): assert t in man, t
+    # 1回に記録できるのは 100件まで(画面が、分けて送る)。SR委員だけの利用者も、取り込みの入口を使える
+    assert call("POST", "/import/P1/write", {"kind": "screening", "mode": "record", "ops": [{}] * 101}, R1)[0] == 400 and "import" in H.SR_ONLY

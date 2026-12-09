@@ -84,6 +84,7 @@
       : `<div class="${p.kind === "sign" ? "psign" : p.kind === "ref" ? "pref" : ""}">${sup(p.text)}</div>`;
     return `${hd}<div class="para"><span class="pid">${esc(p.id)}</span>${body}</div>`; };
   const sei = (n, c) => (c?.assignees || []).find((a) => String(n || "").startsWith(a)) || String(n || "");   // 表の中では、企画書の担当表の表記(姓)で出す
+  const impLink = (cqid) => `<a class="tag" href="#import?cq=${esc(cqid)}">Word・Excel で作業する</a>`;   // Word・Excel で直したファイルを取り込む画面(統括委員長の指示 2026-12-09)
   const manual = (h, period, label) => { const doc = /^[1-6]$/.test(String(period)) ? "手順書_時期" + period : period; return `<a class="tag" href="#view?doc=${encodeURIComponent(doc)}&h=${encodeURIComponent(h)}">${label || "手順書"}</a>`; };   // 手順書の該当の章を、画面に表示する
   const docLinks = (d) => d.available === false ? "未登録" : `<a href="#view?name=${encodeURIComponent(d.name)}">開く</a>${d.drive ? ` <a href="${esc(d.drive)}" target="_blank" rel="noopener">Google Drive</a>` : ""} <a href="${esc(d.url)}">ダウンロード</a>`;
   const auditTable = (list) => `<table><tr><th>日時</th><th>操作者</th><th>操作</th><th>対象</th><th>内容</th></tr>${list.map((a) => `<tr><td class="small">${esc(a.at.slice(0, 16).replace("T", " "))}</td><td>${esc(a.actor)}</td><td>${esc(a.action)}</td><td>${esc(a.target)}</td><td class="small">${esc(a.detail)}</td></tr>`).join("") || "<tr><td colspan=5 class='muted'>なし</td></tr>"}</table>`;
@@ -153,7 +154,7 @@
       d = await api(`/f45/${cqid}?outcome=${encodeURIComponent(outcome || "")}`); outcome = d.outcome;
       const A = d.rows.filter((r) => r.stage3), B = d.rows.filter((r) => !r.stage3), nFin = A.filter((r) => r.final).length, nMe = A.filter((r) => !r.final && r.submitted_me).length, nWait = A.filter(canRow).length, nDirty = Object.keys(edits).length;
       const tbl = (rows, cls) => `<div class="scroll"><table class="sheet sr5 ${cls}">${head}${rows.map(row).join("")}</table></div><h4>コメント(該当するセルに記入)</h4><div class="scroll"><table class="sheet sr5c">${chead}${rows.map(crow).join("")}</table></div>`;
-      m.innerHTML = `<h2>SR-5 個別研究評価シート(介入研究)</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} アウトカム <select id="outSel">${d.outcomes.map((o) => `<option ${o === outcome ? "selected" : ""}>${esc(o)}</option>`).join("")}</select> ${manual("個別研究の評価(SR-5)", 3)} <button id="sr5Forms">Minds の様式(公式テンプレートの書式)を出力</button></div>
+      m.innerHTML = `<h2>SR-5 個別研究評価シート(介入研究)</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} アウトカム <select id="outSel">${d.outcomes.map((o) => `<option ${o === outcome ? "selected" : ""}>${esc(o)}</option>`).join("")}</select> ${manual("個別研究の評価(SR-5)", 3)} <button id="sr5Forms">Minds の様式(公式テンプレートの書式)を出力</button> ${impLink(cqid)}</div>
         <ol class="steps"><li>表に、全ての研究の AI下書きが入っている。研究コードを押すと、本文の該当箇所と根拠を表示する</li><li>違う欄を直す。直した欄は、下の「コメント」の表に、修正の理由を書く</li><li>行の「承認する」を押す。担当の委員 2名の内容が一致すると、確定する</li></ol>
         <table class="form sr5head"><tr><th>診療ガイドライン</th><td>${esc(d.guideline)}</td><th>CQ・FRQ</th><td>${esc(d.title)}</td></tr><tr><th>対象</th><td>${esc(d.pico.P)}</td><th>介入</th><td>${esc(d.pico.I)}</td></tr><tr><th>対照</th><td>${esc(d.pico.C)}</td><th>アウトカム</th><td><b>${esc(outcome)}</b></td></tr></table>
         <p class="small">各項目の評価は「高(-2)」「中／疑い(-1)」「低(0)」の 3段階。盲検化の 2項目は、0 と -1 の 2段階。</p>
@@ -410,7 +411,7 @@
       const W1 = [8, 9, 6, 7, ...K.map(() => 70 / K.length)];   // 各研究の表の列の幅(%)
       const pct = (n, d) => { const a = parseFloat(n), b = parseFloat(d); return isFinite(a) && isFinite(b) && b > 0 ? (Math.round(1000 * a / b) / 10).toFixed(1) : ""; };
       const inp = (k, v, ph = "") => `<input data-k="${k}" value="${esc(v ?? "")}" ${ph ? `placeholder="${esc(ph)}"` : ""} ${ed ? "" : "readonly"}>`;
-      m.innerHTML = `<h2>SR-8 エビデンス総体評価シート</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")}</div>
+      m.innerHTML = `<h2>SR-8 エビデンス総体評価シート</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${impLink(cqid)}</div>
         <div class="row">${manual("エビデンス総体の評価(SR-8)", 4)}</div>
         ${d.outcomes.map((o) => { const ai = o.ai && o.ai.status === "下書き" ? o.ai : null, r = ed ? (o.mine || ai || o.sr8 || {}) : (o.sr8 || {}); /* 担当の委員には、自分の承認(なければ AI下書き)。それ以外には、2名の承認が一致した内容 */ const SL = { rob: "バイアスリスク", inconsistency: "非一貫性", imprecision: "不精確性", indirectness: "非直接性", publication_bias: "その他", upgrade: "上昇要因", certainty: "確実性", eff_val: "統合値", eff_ci: "95%信頼区間", abs_val: "絶対効果" };
           const studies = Object.entries(o.by_chemo_class);
@@ -452,7 +453,7 @@
     async etd(m) {
       const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const d = await api("/etd/" + cqid); const e = d.etd; const g = d.gl2023; const ed = isGroup() || own({ id: cqid });   // 記入できる委員: その項目の担当(企画書「2.執筆担当」)、作成グループ、SR委員長、統括委員会
       const cons = S.meta.etd_considerations;
-      m.innerHTML = `<h2>EtD・推奨</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${tag(e.status)}</div>
+      m.innerHTML = `<h2>EtD・推奨</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${tag(e.status)} ${impLink(cqid)}</div>
         <ol class="steps"><li>2023年版の記述と、<a href="#sr8?cq=${esc(cqid)}">SR-8</a> の確実性を確認する</li><li>項目の担当の委員が、「2028年版(案)」に記入し、状態を「協議中」にして保存する(EtD の下書きの提出)</li>
           <li>統括委員会が、全ての CQ の提出を確認して、<a href="#vote">推奨の投票</a>を開始する</li><li>統括委員会が確定する</li></ol><div class="row">${manual("手順", 5)} <a class="tag" href="#view?u=cq/${esc(cqid)}">Update 版(Word)</a></div>
         <div class="split">
@@ -612,7 +613,7 @@
           ${show === "aiEx" && d.reviewer && aiTodo() ? `<div class="row"><button id="aiConfirm" class="primary">AI 除外のうち、自分が未判定の ${aiTodo()}件を、自分の判定(除外)として記録する</button><span class="small">採用または保留にする文献は、先に、その文献の「自分」の欄で選ぶ</span></div>` : ""}
           <table class="scr"><tr><th>PMID</th><th>文献</th><th>一次(タイトル・抄録)</th><th>二次(全文)</th></tr>${view.map(rowHtml).join("") || '<tr><td colspan="4" class="muted">該当する文献は 0件です</td></tr>'}</table>
           <div class="row">${page > 0 ? `<button data-page="${page - 1}">前の ${PER}件</button>` : ""} ${rows.length ? `${page * PER + 1}〜${Math.min(rows.length, (page + 1) * PER)}件目` : ""} ${(page + 1) * PER < rows.length ? `<button data-page="${page + 1}">次の ${PER}件</button>` : ""}</div>`; };
-      m.innerHTML = `<h2>スクリーニング(一次・二次)と文献選択の流れ図</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("一次スクリーニング(タイトルと抄録)", 1, "手順書 ① 一次")} ${manual("二次スクリーニング(全文)", 2, "手順書 ② 二次")}</div>
+      m.innerHTML = `<h2>スクリーニング(一次・二次)と文献選択の流れ図</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("一次スクリーニング(タイトルと抄録)", 1, "手順書 ① 一次")} ${manual("二次スクリーニング(全文)", 2, "手順書 ② 二次")} ${impLink(cqid)}</div>
         <div id="scrSteps"></div>
         <div class="card"><h3>文献選択の流れ図(Minds SR-2 文献検索フローチャート)</h3>${flowHtml}
           <div class="row"><button id="scrReload">件数を更新</button><button id="scrExport" class="primary">別添(文献の一覧。xlsx)を出力</button></div></div>
@@ -803,6 +804,42 @@
       if (q.h) setTimeout(() => [...m.querySelectorAll("[data-h]")].find((x) => x.textContent.includes(q.h))?.scrollIntoView(), 0);
     },
 
+    async import(m) {
+      // Word・Excel の取り込み(統括委員長の指示 2026-12-09)。受け取る → Word・Excel で直す → ファイルを選ぶ(ポータルが読み、記録する内容を表示する) → 記録する
+      const q = Q(), cqid = q.cq || S.cqs[0]?.id, info = await api(`/import/${cqid}`);
+      const KIND = { screening: ["① ② スクリーニングの判定", "判定用の一覧(Excel)", "screening", "① ② スクリーニング・流れ図"], sr5: ["③ SR-5 個別研究評価", "SR-5 の様式(Excel)", "f45", "③ SR-5 個別研究評価"],
+                     sr8: ["④ SR-8 エビデンス総体", "SR-8 の様式(Excel)", "sr8", "④ SR-8 エビデンス総体"], etd: ["⑤ 推奨文・解説", "Update版(Word)", "etd", "⑤ EtD・推奨"] };
+      const b64 = (file) => new Promise((ok, ng) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1] || ""); fr.onerror = () => ng(new Error("ファイルの読み込みに失敗しました")); fr.readAsDataURL(file); });
+      m.innerHTML = `<h2>Word・Excel の取り込み</h2>
+        <div class="row">CQ ${cqSelect(cqid, "cqSel")} ${info.proxy ? `登録する委員 <select id="impWho"><option value="">${esc(info.me.name)}(自分)</option>${info.members.map((x) => `<option value="${esc(x.id)}" ${x.id === q.member ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : ""} ${manual("4. Word・Excel で作業するとき", "操作マニュアル")}</div>
+        <ol class="steps"><li>「受け取る」で、ファイルを受け取る。Word・Excel で直して、保存する</li><li>「直したファイル」で、保存したファイルを選ぶ。ポータルが読んだ内容を、下に表示する</li><li>表示された内容を確かめて、「記録する」を押す</li></ol>
+        ${info.proxy ? '<p class="small">統括委員会は、委員から受け取ったファイルを、「登録する委員」で選んだ委員の記録として登録できる(代行)。</p>' : ""}
+        <table id="impTable"><tr><th>作業</th><th>受け取るファイル</th><th>直したファイル</th></tr>
+          ${info.kinds.map(([k]) => `<tr><td>${KIND[k][0]}</td><td><button data-get="${k}">${KIND[k][1]}を受け取る</button></td><td><input type="file" data-put="${k}" accept="${k === "etd" ? ".docx" : ".xlsx"}">${k === "etd" && info.update ? ' <button data-upd="etd">共有ドライブで編集された版を読む</button>' : ""}</td></tr>`).join("")}</table>
+        <div id="impRes"></div>`;
+      const who = () => $("#impWho")?.value || "", sent = (x) => (who() ? { ...x, member: who() } : x), box = $("#impRes");
+      $("#cqSel").addEventListener("change", () => go("import", { cq: $("#cqSel").value }));
+      m.querySelectorAll("button[data-get]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true;
+        try { const r = await api(`/import/${cqid}/file`, "POST", sent({ kind: b.dataset.get })); window.open(r.url, "_blank"); toast(`${r.member.name} のファイルを用意しました: ${r.name}`); } catch (e) { toast(e.message, true); } b.disabled = false; }));
+      const show = (kind, r) => { const nSave = r.ops.filter((o) => o.changed > 0).length, count = (mode) => (mode === "save" && kind === "sr5" ? nSave : r.ops.length), unit = kind === "sr8" ? "アウトカム" : kind === "etd" ? "項目" : kind === "screening" ? "判定" : "行";
+        box.innerHTML = `<div class="card" id="impCard"><h3>読んだ内容: ${esc(r.label)}</h3>
+          <p>ファイル: <b>${esc(r.name)}</b>　記録する委員: <b>${esc(r.member.name)}</b>${r.proxy ? `(代行。操作する人: ${esc(S.me.name)})` : ""}</p>
+          ${r.problems.length ? `<div class="note need" id="impProblems"><b>直す箇所(${r.problems.length}件)</b>: 下の行は、ファイルを直して、もう一度選ぶと、記録の対象になる。<ul>${r.problems.slice(0, 200).map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : ""}
+          ${r.rows.length ? `<table id="impRows"><tr><th>対象</th><th>記録する内容</th></tr>${r.rows.map((x) => `<tr><td>${x.group ? esc(x.group) + "<br>" : ""}${esc(x.label)}</td><td>${x.skip ? `<span class="tag">${esc(x.skip)}</span> ` : ""}${x.changes.length ? x.changes.map(esc).join("<br>") : x.skip ? "" : "いまの内容と同じ(直した欄は 0件)"}</td></tr>`).join("")}</table>` : ""}
+          <div class="row" id="impModes">${r.modes.map(([mode, label]) => `<button class="primary" data-mode="${esc(mode)}" ${count(mode) ? "" : "disabled"}>${esc(label)}(${count(mode)}${unit})</button>`).join(" ")}</div><div id="impDone"></div></div>`;
+        box.querySelectorAll("button[data-mode]").forEach((b) => b.addEventListener("click", async () => { const mode = b.dataset.mode, ops = mode === "save" && kind === "sr5" ? r.ops.filter((o) => o.changed > 0) : r.ops, out = [];
+          box.querySelectorAll("button[data-mode]").forEach((x) => { x.disabled = true; });
+          try { for (let i = 0; i < ops.length; i += 50) { const w = await api(`/import/${cqid}/write`, "POST", sent({ kind, mode, name: r.name, ops: ops.slice(i, i + 50) })); out.push(...w.results); $("#impDone").textContent = `記録中: ${out.length} / ${ops.length}`; } }
+          catch (e) { toast(e.message, true); }
+          const okN = out.filter((x) => x.ok).length, ng = out.filter((x) => !x.ok), last = {}; out.forEach((x) => { if (x.ok) last[x.msg] = (last[x.msg] || 0) + 1; });
+          $("#impDone").innerHTML = `<div class="note ok" id="impOk"><b>${okN}${unit}を、${esc(r.member.name)} の記録として記録しました</b>(${Object.entries(last).map(([k, v]) => `${esc(k)} ${v}`).join("、") || "0"})。記録は、<a href="#${KIND[kind][2]}?cq=${esc(cqid)}">${KIND[kind][3]}</a> の画面と、作成経過の記録にあります。</div>
+            ${ng.length ? `<div class="note need" id="impNg"><b>記録を見送った行(${ng.length}件)</b><ul>${ng.slice(0, 100).map((x) => `<li>${esc(x.key)}: ${esc(x.msg)}</li>`).join("")}</ul></div>` : ""}`; })); };
+      const read = async (kind, body, el) => { box.innerHTML = '<p class="muted">ファイルを読んでいます。</p>';
+        try { show(kind, await api(`/import/${cqid}/read`, "POST", sent({ kind, ...body }))); } catch (e) { box.innerHTML = `<p class="note need">${esc(e.message)}</p>`; } if (el) el.value = ""; };
+      m.querySelectorAll("input[data-put]").forEach((el) => el.addEventListener("change", async () => { const f = el.files[0]; if (!f) return; if (f.size > 3500000) { el.value = ""; return toast("3.5MB までのファイルを選んでください", true); } await read(el.dataset.put, { name: f.name, data: await b64(f) }, el); }));
+      m.querySelector("button[data-upd]")?.addEventListener("click", () => read("etd", { source: "update" }));
+      $("#impWho")?.addEventListener("change", () => { box.innerHTML = ""; });
+    },
     async audit(m) { const list = await api("/audit"); m.innerHTML = `<h2>作成経過の記録</h2><p class="small">${list.length}件(追記のみ)</p>${auditTable(list)}`; },
   };
 
@@ -812,7 +849,7 @@
     const m = $("#main"); m.innerHTML = '<p class="muted">読み込み中…</p>';
     const sr = can("統括委員会", "事務局", "SR委員長", "SR委員", "作成グループ");
     try { if (!S.cqs.length && sr) S.cqs = await api("/cq");   // 総説執筆者・外部評価委員だけの利用者は、CQ の一覧を読まない(SR の流れを利用できないため、読むと全ての画面が表示できなくなる)
-      if (!sr && ["cq", "search", "screening", "papers", "f45", "sr8", "etd", "vote"].includes(page)) throw new Error("この画面は、SR の流れの画面です。SR委員、SR委員長、作成グループ、統括委員会の役割で開けます");
+      if (!sr && ["cq", "search", "screening", "papers", "f45", "sr8", "etd", "vote", "import"].includes(page)) throw new Error("この画面は、SR の流れの画面です。SR委員、SR委員長、作成グループ、統括委員会の役割で開けます");
       const sv = S.saved && S.saved.page === page ? S.saved : null; S.saved = null; S.savedId = sv ? sv.id : "";
       await (pages[page] || pages.dashboard)(m);
       if (sv) { const n = document.createElement("div"); n.className = "note ok"; n.id = "savedNote"; n.innerHTML = sv.html; const h = m.querySelector("h2"); if (h) h.after(n); else m.prepend(n); }

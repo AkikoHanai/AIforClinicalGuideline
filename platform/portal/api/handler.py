@@ -205,7 +205,10 @@ def audit(user, action, target, detail=""):
     m = re.match(r"^([A-Z]\d+)(?= / |$)", str(target))
     if m: target = cq_name(m.group(1)) + str(target)[m.end():]
     sk = f"{datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='microseconds')}#{uuid.uuid4().hex[:6]}"
-    table().put_item(Item={"pk": "AUDIT", "sk": sk, "at": now(), "actor": user.get("name") or user.get("email", ""), "email": user.get("email", ""), "uid": user.get("uid", ""), "member": user.get("pid", "") if user.get("pid") != user.get("uid") else "", "action": action, "target": target, "detail": detail[:1000]},
+    extra = {}
+    if user.get("via"):   # 代行: 統括委員会が、委員の代わりに登録した(Word・Excel の取り込み)。操作した人を actor に、内容を記録された委員を for_member に残す
+        extra = {"for_member": user.get("pid", ""), "for_name": user.get("name", "")}; detail = f"代行: {user.get('name', '')} の内容を、{user['via'].get('name') or user['via'].get('email', '')} が登録。" + str(detail); user = user["via"]
+    table().put_item(Item={"pk": "AUDIT", "sk": sk, "at": now(), "actor": user.get("name") or user.get("email", ""), "email": user.get("email", ""), "uid": user.get("uid", ""), "member": user.get("pid", "") if user.get("pid") != user.get("uid") else "", "action": action, "target": target, "detail": detail[:1000], **extra},
                      ConditionExpression="attribute_not_exists(pk)")
 
 
@@ -446,7 +449,7 @@ def handler(event, context=None):
 
 AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "委員の記録の作成", "委員の記録の変更", "委員の記録の変更と招待", "アカウントの登録", "アカウントの登録(統括委員会の操作)", "アカウントの登録と招待", "アカウントの登録を除いた", "アカウントの登録の移行", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録", "COI の確認の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
 SORON_ONLY = {"me", "meta", "dashboard", "soron", "audit", "docs", "access", "update"}  # 総説執筆者だけの利用者が使える範囲(SRの流れとは分離)
-SR_ONLY = {"me", "meta", "dashboard", "cq", "papers", "f45", "sr8", "etd", "gl2023", "screening", "search", "audit", "export", "docs", "access", "update"}
+SR_ONLY = {"me", "meta", "dashboard", "cq", "papers", "f45", "sr8", "etd", "gl2023", "screening", "search", "audit", "export", "docs", "access", "update", "import"}
 
 
 def route(method, parts, body, user):
@@ -508,6 +511,8 @@ def route(method, parts, body, user):
         return cq(method, parts, body, user)
     if head == "papers":
         return papers(method, parts, body, user)
+    if head == "import":
+        return imports(method, parts, body, user)
     if head == "f45":
         return f45(method, parts, body, user)
     if head == "sr8":
@@ -3027,3 +3032,276 @@ def screening_lists(cqid):
         bs = [b for b in batches if b.get("search_id") == s_["id"]]; a = sum(len(b.get("added") or []) for b in bs); d = sum(len(b.get("duplicates") or []) for b in bs)
         per_search.append({**s_, "added": a, "dups": d, "diff": int(s_.get("hits") or 0) - a - d})
     return {"flow": flow(cqid, cands, recs), "lists": {k: [line(*row) for row in v] for k, v in L.items()}, "duplicates": dups, "searches": per_search}
+
+
+# ---------- Word・Excel の取り込み ----------
+# 統括委員長の指示(2026-12-09):「なるべく今まで通りWordとEXCELで作成したいというニーズ」「いずれも要望がある可能性があります。私が代行でもかまいません」
+# 委員が Word・Excel で直したファイルを読み、その委員の記録にする。記録は、画面からの操作と同じ処理(f45、sr8、screening、etd)で行う: 権限、2名独立、照合、確定は、画面と同じ。
+# 統括委員会は、委員の代わりに登録できる(代行)。作成経過の記録に、操作した人と、代行であることを残す(audit)。
+IMPORT_KINDS = [("screening", "スクリーニングの判定(判定用の一覧。Excel)"), ("sr5", "SR-5 個別研究評価(様式。Excel)"), ("sr8", "SR-8 エビデンス総体(様式。Excel)"), ("etd", "推奨文・解説(Update 版。Word)")]
+IMPORT_MAX = 4_700_000   # 取り込むファイルの大きさの上限(base64 の文字数。ファイルで約 3.5MB。ポータルの関数が 1回に受け取れる量は 6MB)
+BLIND = ("blinding_participants", "blinding_assessors")
+SR8_LABEL = {**dict(zip(SR8_KEYS, SR8_JA)), "design_n": "研究デザイン／研究数", "ctrl_den": "対照群分母", "ctrl_num": "対照群分子", "int_den": "介入群分母", "int_num": "介入群分子", "eff_type": "効果指標(種類)", "eff_val": "効果指標統合値",
+             "eff_ci": "信頼区間", "abs_val": "絶対効果", "abs_ci": "絶対効果の信頼区間", "importance": "重要性", "note": "コメント", "effect_summary": "効果の要約", "strata": "化学療法の分類ごとの結論"}
+
+
+def import_actor(user, member):
+    """取り込んだ内容を記録する委員。member(委員の記録の番号)の指定がなければ、操作した本人。
+    指定があれば、統括委員会が、その委員の代わりに登録する(代行)。権限は、その委員の記録の内容(役割、変更できる CQ・FRQ)で決める。委員の記録がなければ None。"""
+    if not member or str(member) == user["pid"]: return user
+    require(user, {"統括委員会"})
+    m = get("MEMBER", str(member))
+    if not m: return None
+    return {"email": "", "groups": list(m.get("roles") or []), "name": m.get("name", ""), "uid": user["uid"], "pid": m["sk"], "cqs": list(m.get("cqs") or []), "soron": list(m.get("soron") or []),
+            "via": {k: user.get(k, "") for k in ("name", "email", "uid", "pid")}}
+
+
+def inner(fn, method, parts, body, actor):
+    """画面からの操作と同じ処理を呼ぶ。戻り値: (状態コード, 内容)"""
+    try: r = fn(method, parts, body, actor)
+    except Forbidden as e: return 403, {"error": str(e)}
+    return r["statusCode"], json.loads(r["body"])
+
+
+def show(v):
+    return "(空)" if v in (None, "") else str(v)
+
+
+def import_sr5(cqid, c, actor, data):
+    """SR-5 の様式(Excel)を読み、行ごとに、記録する内容(画面の「承認する」「一時保存」と同じ内容)を作る。"""
+    import imports as I, minds_forms as M
+    R = I.read_sr5(data, ITEM_KEYS); problems = list(R["problems"]); rows, ops = [], []; outs = c.get("outcomes") or []
+    for sh in R["sheets"]:
+        o = sh["outcome"]
+        if o not in outs: problems.append(f"シート「{sh['sheet']}」: アウトカムの欄(C8)「{o}」を、この項目のアウトカム({'、'.join(outs)})と同じ表記にしてください"); continue
+        code, sheet = inner(f45, "GET", ["f45", cqid], {"_query": {"outcome": o}}, actor)
+        if code != 200: problems.append(sheet.get("error", "評価シートの読み込みに失敗しました")); continue
+        if not sheet["can_edit"]: problems.append("SR-5 を記録できるのは、この項目の担当の委員と SR委員長です。統括委員会が代わりに登録するときは、「登録する委員」で担当の委員を選んでください"); break
+        by = {r["pmid"]: r for r in sheet["rows"]}
+        for x in sh["rows"]:
+            where = f"シート「{sh['sheet']}」{x['row']}行({x['code']})"; r = by.get(x["pmid"])
+            if not r: problems.append(where + ": この項目の「論文」にある研究の行を、取り込みます(研究コードの「PMID 番号」で照合します)"); continue
+            skip = "確定済み" if r["final"] else "2名の内容が違う(画面で照合する)" if r["reconcile"] else "承認済み" if (r["submitted_me"] and not sheet["lead"]) else "スクリーニングの途中(二次スクリーニングで採用になると、取り込める)" if not r["stage3"] else ""
+            if skip: rows.append({"label": x["code"], "group": o, "changes": [], "skip": skip}); continue
+            mine = r.get("mine") or {}; ai = r.get("ai") or {}; cur = mine or ai; bad = []; items = {}; changes = []
+            lines = {}; other = []   # コメントの行: 「項目名(値): 理由」の行と、その他の行(委員が書いた備考)
+            for line in [l.strip() for l in x["comment"].split("\n") if l.strip()]:
+                m = re.match(r"^(.+?)\((?:0|-1|-2)\)[::]\s*(.*)$", line)
+                if m and m.group(1) in M.ITEM_JA: lines[m.group(1)] = m.group(2).strip()
+                elif not (line == "確定" or line.startswith(M.DRAFT + "(") or re.search(r"の評価\((?:承認済み|一時保存)\)$", line)): other.append(line)
+            for k, ja, ja_form in zip(ITEM_KEYS, ITEM_JA, M.ITEM_JA):
+                s = x["items"][k]
+                if s not in ("", "0", "-1", "-2") or (k in BLIND and s == "-2"): bad.append(f"{ja}「{s}」"); continue
+                v = int(s) if s else None; a = (ai.get("items") or {}).get(k); it = (mine.get("items") or {}).get(k); why = lines.get(ja_form)
+                if a and v is not None and v == a.get("v"): items[k] = {"v": v, "evidence": a.get("evidence") or [], "quote": why if why is not None and why != M.item_reason(a) else a.get("quote") or ""}   # 下書きのままの項目は、下書きの根拠と引用を記録する(画面と同じ)
+                elif it and v == it.get("v"): items[k] = {"v": v, "evidence": it.get("evidence") or [], "quote": why if why is not None and why != M.item_reason(it) else it.get("quote") or ""}
+                else: items[k] = {"v": v, "evidence": [], "quote": why or ""}
+                was = ((cur.get("items") or {}).get(k) or {}).get("v")
+                if was != v: changes.append(f"{ja}: {show(was)} → {show(v)}")
+            counts = {}
+            for k, ja in (("ctrl_den", "対照群分母"), ("ctrl_num", "対照群分子"), ("int_den", "介入群分母"), ("int_num", "介入群分子")):
+                s = x["counts"][k]
+                if s and not s.isdigit(): bad.append(f"{ja}「{s}」"); continue
+                counts[k] = s; was = I.text((cur.get("counts") or {}).get(k))
+                if was != s: changes.append(f"{ja}: {show(was)} → {show(s)}")
+            ci = I.ci_parts(x["ci"])
+            if ci is None: bad.append(f"信頼区間「{x['ci']}」(「下限〜上限」の形で記入します)"); ci = {}
+            effect = {**x["effect"], **ci}
+            for k, ja in (("measure", "効果指標(種類)"), ("value", "効果指標(値)"), ("ci_low", "信頼区間の下限"), ("ci_high", "信頼区間の上限")):
+                was = I.text((cur.get("effect") or {}).get(k))
+                if k in effect and was != effect[k]: changes.append(f"{ja}: {show(was)} → {show(effect[k])}")
+            note = "\n".join(other)
+            if note != str(cur.get("note") or "") and note != str(mine.get("note") or ""): changes.append("備考(コメントの行に書いた文)")
+            if bad: problems.append(where + ": " + "、".join(bad) + " を、様式の値(項目は 0、-1、-2。盲検化の 2項目は 0、-1。人数は 0 以上の整数)にしてください"); continue
+            ops.append({"key": f"{x['pmid']}|{o}", "pmid": x["pmid"], "outcome": o, "changed": len(changes), "body": {"items": items, "counts": counts, "effect": effect, "instrument": mine.get("instrument") or ai.get("instrument") or "", "note": note}})
+            rows.append({"label": x["code"], "group": o, "changes": changes, "skip": ""})
+    return {"rows": rows, "ops": ops, "problems": problems, "modes": [["save", "直した行を、一時保存として記録する"], ["approve", "全ての行を、承認として記録する"]]}
+
+
+def import_sr8(cqid, c, actor, data):
+    """SR-8 の様式(Excel)を読み、アウトカムごとに、記録する内容(画面の「承認する」と同じ内容)を作る。"""
+    import imports as I
+    R = I.read_sr8(data); problems = list(R["problems"]); rows, ops = [], []
+    if not R["rows"]: return {"rows": rows, "ops": ops, "problems": problems or ["アウトカムの行がある SR-8 の様式を選んでください"], "modes": []}
+    if not (is_assignee(actor, c) or set(actor["groups"]) & ROLE_LEAD): return {"rows": [], "ops": [], "problems": ["SR-8 を記録できるのは、この項目の担当の委員と SR委員長です。統括委員会が代わりに登録するときは、「登録する委員」で担当の委員を選んでください"], "modes": []}
+    code, cur = inner(sr8, "GET", ["sr8", cqid], {}, actor); by = {o["outcome"]: o for o in cur.get("outcomes", [])}
+    for x in R["rows"]:
+        o = x["outcome"]; where = f"{x['row']}行({o})"; b = by.get(o)
+        if not b: problems.append(where + ": アウトカムの名前を、この項目のアウトカム(" + "、".join(by) + ")と同じ表記にしてください"); continue
+        if b.get("state") == "一致": rows.append({"label": o, "group": "", "changes": [], "skip": "2名の承認が一致した内容(変更は、画面で行う)"}); continue
+        ai = b.get("ai") if (b.get("ai") or {}).get("status") == "下書き" else None; was = b.get("mine") or ai or {}; bad = []; body = {}
+        for k in ("rob", "inconsistency", "imprecision", "indirectness", "publication_bias"):
+            if x[k] not in ("", "0", "-1", "-2"): bad.append(f"{SR8_LABEL[k]}「{x[k]}」")
+            body[k] = x[k]
+        up = x["upgrade"].lstrip("+")
+        if up not in ("", "0", "1", "2"): bad.append(f"上昇要因「{x['upgrade']}」")
+        body["upgrade"] = up
+        m = re.search(r"[A-D]", x["certainty"]); cert = next((v for v in CERT if m and v.startswith(m.group(0))), "")
+        if x["certainty"] and not cert: bad.append(f"エビデンスの強さ「{x['certainty']}」")
+        body["certainty"] = cert
+        for k in ("ctrl_den", "ctrl_num", "int_den", "int_num"):
+            if x[k] and not x[k].isdigit(): bad.append(f"{SR8_LABEL[k]}「{x[k]}」")
+            body[k] = x[k]
+        if x["importance"] and x["importance"] not in [str(i) for i in range(1, 10)]: bad.append(f"重要性「{x['importance']}」")
+        body["importance"] = x["importance"]
+        for k in ("design_n", "eff_type", "eff_val", "eff_ci", "abs_val", "abs_ci", "note"): body[k] = x[k]
+        for k, label in (("effect_summary", "効果の要約"), ("strata", "化学療法の分類ごとの結論")):   # 様式の列にない欄: コメントの行の「効果の要約: …」の行。その行がなければ、いまの内容のまま
+            v = I.comment_field(x["comment"], label); body[k] = v if v is not None else str(was.get(k) or "")
+        if bad: problems.append(where + ": " + "、".join(bad) + " を、様式の値(判定は 0、-1、-2。上昇要因は 0、+1、+2。エビデンスの強さは A〜D。人数は 0 以上の整数。重要性は 1〜9)にしてください"); continue
+        changes = [f"{SR8_LABEL[k]}: {show(I.text(was.get(k)))} → {show(body[k])}" for k in body if I.text(was.get(k)) != str(body[k]) and not (k == "certainty" and str(was.get(k) or "") == body[k])]
+        ops.append({"key": o, "outcome": o, "changed": len(changes), "body": body}); rows.append({"label": o, "group": "", "changes": changes, "skip": ""})
+    return {"rows": rows, "ops": ops, "problems": problems, "modes": [["approve", "全てのアウトカムを、承認として記録する"]]}
+
+
+def screening_mine(cqid, actor):
+    """スクリーニングの対象の文献と、この委員の判定: [(文献, その文献の全ての判定, この委員の判定, 二次の対象か)]"""
+    cands, recs = screen_data(cqid); me = actor["pid"]; out = []
+    for cd in cands:
+        rs = recs.get(cd["pmid"], []); my = next((r for r in rs if r["reviewer"] == me), None) or {}
+        out.append((cd, rs, my, bool(cd.get("direct")) or (my.get("s1") or {}).get("decision") in ("採用", "保留") or to_s2(cd, stage_result(cd, rs, "s1"))))
+    return out
+
+
+def import_screening(cqid, c, actor, data):
+    """判定用の一覧(Excel)を読み、記入された判定のうち、記録と違うものを、記録する内容(画面の判定の入力と同じ内容)にする。"""
+    import imports as I
+    R = I.read_screening(data); problems = list(R["problems"]); ops = []; count = {"s1": {}, "s2": {}}; same = 0; me = actor["pid"]
+    if not is_assignee(actor, c): return {"rows": [], "ops": [], "problems": ["判定を記録できるのは、この項目の担当の委員です。統括委員会が代わりに登録するときは、「登録する委員」で担当の委員を選んでください"], "modes": []}
+    by = {cd["pmid"]: (cd, rs, my, t2) for cd, rs, my, t2 in screening_mine(cqid, actor)}
+    for x in R["rows"]:
+        if not (x["s1"] or x["s2"]): continue
+        where = f"{x['row']}行(PMID {x['pmid']})"; hit = by.get(x["pmid"])
+        if not hit: problems.append(where + ": この項目のスクリーニングの対象にある文献の行を、取り込みます"); continue
+        cd, rs, my, t2 = hit
+        for st, dec, reason in (("s1", x["s1"], x["s1_reason"]), ("s2", x["s2"], x["s2_reason"])):
+            if not dec: continue
+            cur = my.get(st) or {}; reason = reason if dec == "除外" else ""; ja = STAGE_JA[st]
+            if cur.get("decision") == dec and cur.get("reason", "") == reason: same += 1; continue
+            if dec not in (S1_DEC if st == "s1" else S2_DEC): problems.append(where + f": {ja}の判定「{dec}」を、{'・'.join(S1_DEC if st == 's1' else S2_DEC)} から選んでください"); continue
+            if st == "s1" and cd.get("direct"): problems.append(where + ": 一次を経ずに追加した文献です。二次の判定の欄に記入してください"); continue
+            if st == "s2" and not (t2 or x["s1"] in ("採用", "保留")): problems.append(where + ": 二次の判定は、一次が 採用・保留 の文献(「二次の対象」が「対象」の行)に記入してください"); continue
+            if dec == "除外" and reason not in SCREEN_REASONS: problems.append(where + f": {ja}の除外理由「{reason}」を、選択肢から選んでください"); continue
+            if st == "s1" and reason in S2_ONLY_REASONS: problems.append(where + f": 除外理由「{reason}」は、二次(全文)で使う理由です。一次は、ほかの理由を選んでください"); continue
+            if cur.get("decision"):
+                if any((r.get(st) or {}).get("decision") for r in rs if r["reviewer"] != me) or (cd.get("final") or {}).get(st): problems.append(where + f": {ja}は、2名の判定がそろっています。変更は、画面の「協議の結論」で記録します"); continue
+                if not x["change_reason"]: problems.append(where + f": 記録済みの{ja}の判定({cur['decision']})を変える行です。「判定を変える理由」の列に、理由を記入してください"); continue
+            count[st][dec] = count[st].get(dec, 0) + 1
+            ops.append({"key": f"{x['pmid']}|{st}", "pmid": x["pmid"], "stage": st, "decision": dec, "reason": reason, "change_reason": x["change_reason"] if cur.get("decision") else "", "changed": 1})
+    rows = [{"label": f"{STAGE_JA[st]}の判定", "group": "", "changes": [f"{k} {v}件" for k, v in count[st].items()], "skip": ""} for st in ("s1", "s2") if count[st]]
+    if same: rows.append({"label": "記録済みの判定と同じ行", "group": "", "changes": [f"{same}件"], "skip": "記録済み"})
+    return {"rows": rows, "ops": ops, "problems": problems, "modes": [["record", "記入された判定を、記録する"]] if ops else []}
+
+
+def import_etd(cqid, c, actor, data):
+    """CQ・FRQ の Update 版(Word)を読み、推奨文(FRQ は記載)と解説を、「EtD・推奨」の記録にする内容を作る。"""
+    import imports as I, guideline, viewer
+    frq = c.get("kind") == "FRQ"; first = "記載" if frq else "推奨文"
+    if not (is_assignee(actor, c) or set(actor["groups"]) & (ROLE_GROUP | ROLE_LEAD)): return {"rows": [], "ops": [], "problems": ["推奨文・解説を記録できるのは、この項目の担当の委員、作成グループ、SR委員長です"], "modes": []}
+    try: blocks = guideline.from_view(viewer.docx_view(data))
+    except Exception: return {"rows": [], "ops": [], "problems": ["Word のファイル(.docx)として開けるファイルを選んでください"], "modes": []}
+    R = I.read_update(blocks, frq); problems = list(R["problems"]); e = get("ETD", cqid) or {}; g = get("GL2023", cqid) or {}
+    rec = "" if R["rec"] == guideline.NONE else R["rec"]; narr = "" if R["narrative"] == guideline.NONE else R["narrative"]
+    if not problems and not (rec or narr): problems.append(f"「{first}」と「解説」に、文を記入したファイルを選んでください")
+    if not problems and rec == str(g.get("rec") or "") and narr == "\n".join(p["text"] for p in g.get("paragraphs") or []) and g:
+        problems.append("推奨文と解説が、2023年版の記述と同じです。改訂した文を保存したファイルを選んでください")
+    if problems: return {"rows": [], "ops": [], "problems": problems, "modes": []}
+    changes = [k for k, a, b in ((first, rec, str(e.get("rec_draft") or "")), ("解説", narr, str(e.get("narrative") or ""))) if a != b]
+    rows = [{"label": first, "group": "", "changes": [rec[:300] + ("…" if len(rec) > 300 else "")], "skip": "" if first in changes else "記録済みの文と同じ"},
+            {"label": f"解説({len(narr)}字)", "group": "", "changes": [narr[:300] + ("…" if len(narr) > 300 else "")], "skip": "" if "解説" in changes else "記録済みの文と同じ"}]
+    if R["tables"]: rows.append({"label": "表", "group": "", "changes": [f"{R['tables']}件"], "skip": "Word のファイルに残る(記録するのは、文だけ)"})
+    ops = [{"key": "etd", "changed": len(changes), "body": {"rec_draft": rec, "narrative": narr}}] if changes or e.get("status", "下書き") == "下書き" else []
+    return {"rows": rows, "ops": ops, "problems": [], "modes": [["save", "下書きとして記録する"], ["submit", "提出として記録する(状態を「協議中」にする)"]] if ops else []}
+
+
+def import_file(cqid, c, actor, kind):
+    """委員が受け取るファイル: 判定用の一覧、その委員の評価を入れた SR-5・SR-8 の様式、Update 版。戻り値: (ファイル名, 内容 または None, 保存済みのキー)"""
+    import imports as I, minds_forms as M
+    who = fname(actor["name"] or "委員"); nm = fname(c["title"])
+    plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8"))
+    if kind == "screening":
+        ab = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}
+        rows = [{**{k: cd.get(k, "") for k in ("pmid", "title", "authors", "journal", "year", "source")}, "ai": (cd.get("ai_s1") or {}).get("decision", ""), "ai_reason": (cd.get("ai_s1") or {}).get("reason", ""),
+                 "s1": (my.get("s1") or {}).get("decision", ""), "s1_reason": (my.get("s1") or {}).get("reason", ""), "s2_target": t2, "s2": (my.get("s2") or {}).get("decision", ""), "s2_reason": (my.get("s2") or {}).get("reason", ""), "abstract": ab.get(cd["pmid"], "")}
+                for cd, rs, my, t2 in screening_mine(cqid, actor)]
+        return f"スクリーニングの判定用の一覧_{nm}_{who}.xlsx", I.screening_book(plan["タイトル"], c["title"], actor["name"], rows, SCREEN_REASONS, S2_ONLY_REASONS), ""
+    if kind in ("sr5", "sr8"):
+        d = form_data(cqid, c); me = actor["pid"]
+        if kind == "sr5":   # 確定の前の行は、この委員の評価(なければ、AI下書き)
+            mine = {}
+            for r in query("F45", f"{cqid}#"):
+                base, reviewer = r["sk"].rsplit("#", 1); _, pm, o = base.split("#", 2)
+                if reviewer == me: mine[(pm, o)] = r
+            d["evid"] = [r if r["state"] == "確定" or (r["pmid"], r["outcome"]) not in mine else
+                         {**r, **{k: mine[(r["pmid"], r["outcome"])].get(k) for k in ("items", "counts", "effect", "note")}, "state_text": f"{actor['name']} の評価({'承認済み' if mine[(r['pmid'], r['outcome'])].get('submitted') else '一時保存'})"} for r in d["evid"]]
+            return f"chap4_SR_5_{nm}_{who}.xlsx", M.sr5(d), ""
+        oks = {r["outcome"]: r for r in query("SR8OK", f"{cqid}#") if r.get("by") == me}
+        d["sr8"] = [r if r["state"] == "確定" or r["outcome"] not in oks else {**r, **{k: v for k, v in oks[r["outcome"]].items() if k not in ("pk", "sk", "by", "by_name", "at", "updated_at")}, "state_text": f"{actor['name']} の評価(承認済み)"} for r in d["sr8"]]
+        return f"chap4_SR_8_{nm}_{who}.xlsx", M.sr8(d), ""
+    u = next(iter(update_units({**actor, "groups": list(set(actor["groups"]) | {"作成グループ"})}, f"cq/{cqid}")), None)   # Update 版(共有ドライブで編集された版。なければ、ポータルの記録から作った版)
+    return (u["name"], None, u["key"]) if u else ("", None, "")
+
+
+def imports(method, parts, body, user):
+    # GET  /import/<cq>          取り込みの画面の内容(代行で登録できる委員、Update 版の有無)
+    # POST /import/<cq>/file     受け取るファイルを作る {kind, member}: 判定用の一覧、その委員の評価を入れた SR-5・SR-8 の様式、Update 版
+    # POST /import/<cq>/read     ファイルを読み、記録する内容と、直す箇所を返す(記録しない) {kind, member, name, data(base64)}。etd は {source: "update"} で、ポータルにある Update 版を読む
+    # POST /import/<cq>/write    記録する {kind, member, ops, mode, name}。記録は、画面からの操作と同じ処理で行う
+    if len(parts) < 2: return resp(400, {"error": "CQ が必要です"})
+    cqid = parts[1]; c = get("CQ", cqid); sub = parts[2] if len(parts) > 2 else ""; chair = "統括委員会" in set(user["groups"]); labels_ = dict(IMPORT_KINDS)
+    if not c: return resp(404, {"error": "ありません"})
+    if method == "GET" and not sub:
+        ms = [{"id": m["sk"], "name": m.get("name", "")} for m in sorted(query("MEMBER"), key=lambda m: m.get("name", "")) if cqid in (m.get("cqs") or [])] if chair else []
+        u = get("UPD", f"cq/{cqid}") or {}
+        return resp(200, {"cq": cqid, "title": c["title"], "frq": c.get("kind") == "FRQ", "outcomes": c.get("outcomes") or [], "kinds": IMPORT_KINDS, "me": {"id": user["pid"], "name": user["name"], "assignee": is_assignee(user, c)}, "proxy": chair, "members": ms,
+                          "update": {"at": str(u.get("at", ""))[:10], "by": u.get("by", "")} if u.get("key") else None})
+    if method != "POST" or sub not in ("file", "read", "write"): return resp(405, {"error": "方法が不正です"})
+    kind = str(body.get("kind", "")); actor = import_actor(user, body.get("member"))
+    if kind not in labels_: return resp(400, {"error": "取り込みの種類が不正です"})
+    if actor is None: return resp(404, {"error": "「登録する委員」で、委員の一覧にある委員を選んでください"})
+    if not actor["name"]: return resp(400, {"error": "氏名が登録されていません。統括委員長に連絡してください"})
+    proxy = bool(actor.get("via")); who = {"id": actor["pid"], "name": actor["name"]}
+    if sub == "file":
+        if not (is_assignee(actor, c) or set(actor["groups"]) & (ROLE_GROUP | ROLE_LEAD)): raise Forbidden("この CQ の担当の委員、SR委員長、作成グループ、統括委員会に限ります")
+        if kind == "screening" and not is_assignee(actor, c): return resp(400, {"error": "判定用の一覧は、担当の委員ごとに作ります。「登録する委員」で、担当の委員を選んでください"})
+        name, data, key = import_file(cqid, c, actor, kind)
+        if data is not None:
+            key = f"imports/{cqid}/out/{actor['pid']}/{name}"
+            s3().put_object(Bucket=BUCKET, Key=key, Body=data, ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        if not key: return resp(404, {"error": "受け取るファイルの作成に失敗しました"})
+        url = s3().generate_presigned_url("get_object", Params={"Bucket": BUCKET, "Key": key, "ResponseContentDisposition": "attachment; filename*=UTF-8''" + __import__("urllib.parse", fromlist=["x"]).quote(name)}, ExpiresIn=900)
+        audit(actor, "取り込み用のファイルの出力", cqid, labels_[kind]); return resp(200, {"url": url, "name": name, "member": who, "proxy": proxy})
+    if sub == "read":
+        name = re.sub(r"[\\/\x00-\x1f]", "_", str(body.get("name", "")))[:120]; key = ""
+        if kind == "etd" and body.get("source") == "update":
+            u = get("UPD", f"cq/{cqid}") or {}
+            if not u.get("key"): return resp(404, {"error": "共有ドライブで編集された Update 版は、fetch.sh がポータルに反映した後に、読めます"})
+            data = s3().get_object(Bucket=BUCKET, Key=u["key"])["Body"].read(); name = "共有ドライブで編集された Update 版"; key = u["key"]
+        else:
+            raw = str(body.get("data", ""))
+            if not raw or len(raw) > IMPORT_MAX: return resp(400, {"error": "3.5MB までのファイルを選んでください"})
+            try: data = base64.b64decode(raw, validate=True)
+            except Exception: return resp(400, {"error": "ファイルの読み込みに失敗しました。もう一度、ファイルを選んでください"})
+            key = f"imports/{cqid}/{kind}/{actor['pid']}/{now()[:19].replace(':', '')}_{fname(name.rsplit('.', 1)[0])}.{'docx' if kind == 'etd' else 'xlsx'}"
+            s3().put_object(Bucket=BUCKET, Key=key, Body=data)   # 取り込みの元のファイルを、残す(代行の登録の確認に使う)
+        r = {"sr5": import_sr5, "sr8": import_sr8, "screening": import_screening, "etd": import_etd}[kind](cqid, c, actor, data)
+        if not (r["rows"] or r["ops"] or r["problems"]): r["problems"] = ["記入された内容(スクリーニングは、判定の列。SR-5・SR-8 は、研究・アウトカムの行)があるファイルを選んでください"]
+        return resp(200, {**r, "kind": kind, "label": labels_[kind], "member": who, "proxy": proxy, "name": name, "file": key})
+    ops = body.get("ops") or []; mode = str(body.get("mode", "")); results = []
+    if not isinstance(ops, list) or len(ops) > 100: return resp(400, {"error": "1回に記録できるのは 100件までです"})
+    for op in ops:
+        if not isinstance(op, dict): continue
+        if kind == "sr5":
+            code, r = inner(f45, "PUT", ["f45", cqid, str(op.get("pmid", "")), str(op.get("outcome", ""))], {**(op.get("body") or {}), "submitted": mode == "approve"}, actor)
+            msg = "2名の内容が一致し、確定" if r.get("final") else ("承認" if mode == "approve" else "一時保存")
+        elif kind == "sr8":
+            code, r = inner(sr8, "PUT", ["sr8", cqid, str(op.get("outcome", ""))], op.get("body") or {}, actor); msg = "2名の承認が一致" if r.get("agreed_by") else "承認"
+        elif kind == "screening":
+            code, r = inner(screening, "PUT", ["screening", cqid, str(op.get("pmid", ""))], {k: op.get(k, "") for k in ("stage", "decision", "reason", "change_reason")}, actor); msg = "記録"
+        else:
+            code, r = inner(etd, "PUT", ["etd", cqid], {**{k: str((op.get("body") or {}).get(k, "")) for k in ("rec_draft", "narrative")}, **({"status": ETD_SUBMITTED} if mode == "submit" else {})}, actor)
+            msg = "提出(協議中)" if mode == "submit" else "下書き"
+        results.append({"key": str(op.get("key", "")), "ok": code == 200, "msg": msg if code == 200 else str(r.get("error", "記録に失敗しました"))})
+    n = sum(1 for x in results if x["ok"]); ng = len(results) - n
+    src = re.sub(r"[\x00-\x1f]", " ", str(body.get("name", "")))[:120]
+    audit(actor, "Word・Excel の取り込み", cqid, f"{labels_[kind]}。ファイル: {src}。記録 {n}件" + (f"、記録を見送った行 {ng}件" if ng else ""))
+    return resp(200, {"results": results, "recorded": n, "failed": ng, "member": who, "proxy": proxy})
