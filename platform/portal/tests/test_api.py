@@ -1746,7 +1746,7 @@ def test_names_are_shown_as_full_names(env):
                     if not any(t[m.end():].startswith(x[len(s_):]) for x in fs): bad.append((os.path.basename(f), t[max(0, m.start() - 10):m.end() + 8]))
     assert not bad, bad[:10]
     man = {os.path.basename(f): text(f) for f in glob.glob(os.path.join(root, "manuals", "out", "*.docx"))}
-    assert "元雄良治・菊池健" in man["4_手順書_時期1_一次スクリーニング.docx"] and "松岡宏・松坂和正" in man["3_SR委員長の業務手順.docx"] and "神林祐子・縄田修一・坂下博之" in man["5_総論の執筆者の手順書.docx"] and "結論と、SR委員長の意見を記録します" in man["3_SR委員長の業務手順.docx"] and "SR委員長 中川夏樹 先生へ" in man["3_SR委員長の業務手順.docx"]
+    assert "元雄良治・菊池健" in man["4_手順書_時期1_一次スクリーニング.docx"] and "松岡宏・松坂和正" in man["3_SR委員長の業務手順.docx"] and "神林祐子・縄田修一・坂下博之" in man["5_総論の執筆者の手順書.docx"] and "結論と、先生のご意見(「第三者の意見」の欄)を記録します" in man["3_SR委員長の業務手順.docx"] and "SR委員長の意見" not in man["3_SR委員長の業務手順.docx"] and "SR委員長 中川夏樹 先生へ" in man["3_SR委員長の業務手順.docx"]
     assert all("統括委員長(華井明子)" in t or n.startswith(("2_", "3_", "5_")) for n, t in man.items()) and not [n for n, t in man.items() if "(華井)" in t]
     g = text(os.path.join(root, "soron", "out", "総論G_各薬剤によるCIPNの症状.docx")); assert "ご担当: 神林祐子 先生、縄田修一 先生、坂下博之 先生" in g and "統括委員長(華井明子)までお問い合わせください" in g and "執筆 神林祐子・縄田修一)" in g
     # Minds書類(Excel)の担当と区分も、名簿の氏名
