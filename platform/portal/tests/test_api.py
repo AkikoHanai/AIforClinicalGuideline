@@ -3000,7 +3000,9 @@ def test_assigned_members_write_one_etd_manuscript_jointly(env):
     assert any("基本SR実施者2名で共同で解説文も作成するように" in d and "その項目の SR を行った担当の委員が、共同で作成する" in d and "もう 1名の確認を、提出の条件にするかは、決めていない" in d for d in dec)
     doc = lambda n: _re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, "manuals", "out", n)).read("word/document.xml").decode("utf-8"))
     m5 = doc("4_手順書_時期5_EtD.docx"); assert "SR を行った担当の先生が、共同で作成します。原稿は、項目ごとに 1つです。" in m5 and "3. 共同で作成するとき" in m5 and "「保存」の上に、その版が出ます" in m5 and "2026年12月10日 改訂" in m5
-    assert "EtD の下書きの提出に、担当の先生の全員の確認を条件にするか" in doc("2_統括委員会の検討事項.docx")
+    # 共同の作業は、担当の 2名が、Zoom やメールで協議しながら行う(統括委員長の決定 2026-12-10)。提出に、担当の全員の確認の操作は置かない(検討事項の一覧から除いた)
+    assert any("基本二人でZoomやメールで協議しながら共同編集でいいと思う" in d for d in dec) and "担当の先生どうしで、Zoom やメールで協議しながら、同じ原稿を、順に直します" in m5
+    c2 = doc("2_統括委員会の検討事項.docx"); assert "全員の確認を条件にするか" not in c2 and "統括委員会の決定を待つ事項の一覧です" in c2 and "2023年版の引用文献として「論文」に登録した文献を、SR-5 で評価するか" in c2
 
 
 def test_screening_decisions_and_update_word_are_imported(env):
