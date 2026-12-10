@@ -1527,14 +1527,29 @@ def sr8(method, parts, body, user):
 
 
 # ---------- EtD(2023年版の体裁) ----------
+ETD_FIELD_JA = (("rec_draft", "推奨文案"), ("strength", "推奨の強さ"), ("certainty", "エビデンスの確実性"), ("scope_note", "適用範囲・変更点"), ("considerations", "考慮事項"), ("narrative", "解説"), ("status", "状態"))
+ETD_FIELDS = tuple(k for k, _ in ETD_FIELD_JA)
+
+
+def etd_snapshot(e):
+    """EtD の記録のうち、委員が書く欄の内容(保存した版として残す内容)"""
+    cons = e.get("considerations") or {}
+    return {"rec_draft": str(e.get("rec_draft") or ""), "strength": str(e.get("strength") or ""), "certainty": str(e.get("certainty") or ""), "scope_note": str(e.get("scope_note") or ""), "narrative": str(e.get("narrative") or ""),
+            "considerations": {k: {"text": str((cons.get(k) or {}).get("text", "")), "evidence": [str(x) for x in (cons.get(k) or {}).get("evidence", [])]} for k, _ in ETD_CONSIDERATIONS}, "status": str(e.get("status") or "下書き")}
+
+
 def etd(method, parts, body, user):
     if len(parts) < 2: return resp(400, {"error": "CQ が必要です"})
     cqid = parts[1]; c = get("CQ", cqid)
     if not c: return resp(404, {"error": "ありません"})
+    if method == "GET" and parts[2:3] == ["history"]:   # GET /etd/<cq>/history/<版>  保存した版の内容
+        h = get("ETDH", f"{cqid}#{int(parts[3]):05d}") if len(parts) > 3 and str(parts[3]).isdigit() else None
+        return resp(200, {k: h.get(k) for k in ("rev", "name", "at", "via", "changed") + ETD_FIELDS}) if h else resp(404, {"error": "この版の記録が見つかりません。画面を読み込み直してください"})
     if method == "GET":
         e = get("ETD", cqid) or {"cq": cqid, "rec_draft": "", "strength": "", "certainty": "", "scope_note": "", "considerations": {k: {"text": "", "evidence": []} for k, _ in ETD_CONSIDERATIONS}, "vote": {}, "status": "下書き"}
         sr = {r["outcome"]: r for r in query("SR8", f"{cqid}#")}
-        return resp(200, {"etd": e, "gl2023": get("GL2023", cqid), "sr8": sr, "considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT})
+        hist = [{k: h.get(k) for k in ("rev", "name", "at", "via", "changed", "status")} for h in sorted(query("ETDH", f"{cqid}#"), key=lambda h: h["sk"], reverse=True)[:50]]   # 保存の記録(新しい順)
+        return resp(200, {"etd": e, "gl2023": get("GL2023", cqid), "sr8": sr, "considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT, "history": hist})
     if method == "POST" and parts[2:3] == ["draft"]:
         if not is_assignee(user, c): require(user, ROLE_GROUP | ROLE_LEAD)
         if not any(etd_basis(cqid, c)[:2]) and not get("GL2023", cqid): return resp(409, {"error": "根拠にする記録(SR-8、SR-5、2023年版の記述)がありません"})
@@ -1548,6 +1563,10 @@ def etd(method, parts, body, user):
         if not is_assignee(user, c): require(user, ROLE_GROUP | ROLE_LEAD)   # 項目の原稿を書く委員は、その項目の担当(企画書「2.執筆担当」。統括委員長の指摘 2026-12-07:「未定の担当は存在しないはず」)
         e = get("ETD", cqid) or {"cq": cqid, "considerations": {}, "vote": {}}
         if e.get("status") == "確定" and body.get("status") != "下書き": require(user, {"統括委員会"})
+        if "rev" in body and str(body["rev"]) != str(int(e.get("rev", 0))):   # 画面(または取り込みのファイル)を開いた後に、ほかの委員が保存した: 記録を置き換えずに、保存された版を返す(項目の原稿は、担当の委員が共同で書く。統括委員長の指示 2026-12-10)
+            return resp(409, {"error": f"{e.get('saved_name') or 'ほかの委員'} が、{str(e.get('saved_at', ''))[:16].replace('T', ' ')} に保存した版(第{int(e.get('rev', 0))}版)があります。その版を確かめてから、保存してください",
+                              "conflict": {**{k: e.get(k) for k in ETD_FIELDS}, "rev": int(e.get("rev", 0)), "name": e.get("saved_name", ""), "at": e.get("saved_at", "")}})
+        before = etd_snapshot(e)
         for k in ("rec_draft", "scope_note", "narrative"):
             if k in body: e[k] = str(body[k])
         if "strength" in body and not e.get("vote"): e["strength"] = body["strength"] if body["strength"] in STRENGTH else ""   # 投票の後は、推奨の強さは投票の結果で決まる
@@ -1558,7 +1577,13 @@ def etd(method, parts, body, user):
         if "status" in body and body["status"] in ("下書き", "協議中", "確定"):
             if body["status"] == "確定": require(user, {"統括委員会"})
             e["status"] = body["status"]
-        put("ETD", cqid, e); audit(user, "EtDの更新", cqid, f"状態 {e.get('status', '下書き')}" + (f"、投票 第{e['vote']['round']}回 合意率 {e['vote']['agreement']}%" if e.get("vote") else "")); return resp(200, e)
+        after = etd_snapshot(e); changed = [ja for k, ja in ETD_FIELD_JA if before[k] != after[k]]
+        if changed:   # 内容が変わった保存ごとに、版の番号を進め、その版の内容を残す(保存した委員と日時を、画面の「保存の記録」に出す)
+            via = (user.get("via") or {}).get("name", "")
+            e.update({"rev": int(e.get("rev", 0)) + 1, "saved_by": user["pid"], "saved_name": user["name"], "saved_at": now(), "saved_via": via})
+            put("ETDH", f"{cqid}#{e['rev']:05d}", {**after, "cq": cqid, "rev": e["rev"], "by": user["pid"], "name": user["name"], "at": e["saved_at"], "via": via, "changed": changed})
+        put("ETD", cqid, e)
+        audit(user, "EtDの更新", cqid, f"状態 {e.get('status', '下書き')}" + (f"、第{e['rev']}版、変更: {'・'.join(changed)}" if changed else "") + (f"、投票 第{e['vote']['round']}回 合意率 {e['vote']['agreement']}%" if e.get("vote") else "")); return resp(200, e)
     return resp(405, {"error": "方法が不正です"})
 
 
@@ -3232,8 +3257,9 @@ def import_etd(cqid, c, actor, data):
     rows = [{"label": first, "group": "", "changes": [rec[:300] + ("…" if len(rec) > 300 else "")], "skip": "" if first in changes else "記録済みの文と同じ"},
             {"label": f"解説({len(narr)}字)", "group": "", "changes": [narr[:300] + ("…" if len(narr) > 300 else "")], "skip": "" if "解説" in changes else "記録済みの文と同じ"}]
     if R["tables"]: rows.append({"label": "表", "group": "", "changes": [f"{R['tables']}件"], "skip": "Word のファイルに残る(記録するのは、文だけ)"})
-    ops = [{"key": "etd", "changed": len(changes), "body": {"rec_draft": rec, "narrative": narr}}] if changes or e.get("status", "下書き") == "下書き" else []
-    return {"rows": rows, "ops": ops, "problems": [], "modes": [["save", "下書きとして記録する"], ["submit", "提出として記録する(状態を「協議中」にする)"]] if ops else []}
+    note = f"いまの記録は、{e.get('saved_name', '')} が {str(e.get('saved_at', ''))[:16].replace('T', ' ')} に保存した版(第{int(e['rev'])}版)です。記録すると、ファイルの文が、次の版になります。いまの版は、「EtD・推奨」の「保存の記録」に残ります。" if e.get("rev") and changes else ""
+    ops = [{"key": "etd", "changed": len(changes), "body": {"rec_draft": rec, "narrative": narr, "rev": int(e.get("rev", 0))}}] if changes or e.get("status", "下書き") == "下書き" else []
+    return {"rows": rows, "ops": ops, "problems": [], "note": note, "modes": [["save", "下書きとして記録する"], ["submit", "提出として記録する(状態を「協議中」にする)"]] if ops else []}
 
 
 def import_file(cqid, c, actor, kind):
@@ -3321,7 +3347,7 @@ def imports(method, parts, body, user):
         elif kind == "screening":
             code, r = inner(screening, "PUT", ["screening", cqid, str(op.get("pmid", ""))], {k: op.get(k, "") for k in ("stage", "decision", "reason", "change_reason")}, actor); msg = "記録"
         else:
-            code, r = inner(etd, "PUT", ["etd", cqid], {**{k: str((op.get("body") or {}).get(k, "")) for k in ("rec_draft", "narrative")}, **({"status": ETD_SUBMITTED} if mode == "submit" else {})}, actor)
+            code, r = inner(etd, "PUT", ["etd", cqid], {**{k: str((op.get("body") or {}).get(k, "")) for k in ("rec_draft", "narrative")}, **({"rev": (op.get("body") or {})["rev"]} if "rev" in (op.get("body") or {}) else {}), **({"status": ETD_SUBMITTED} if mode == "submit" else {})}, actor)
             msg = "提出(協議中)" if mode == "submit" else "下書き"
         results.append({"key": str(op.get("key", "")), "ok": code == 200, "msg": msg if code == 200 else str(r.get("error", "記録に失敗しました"))})
     n = sum(1 for x in results if x["ok"]); ng = len(results) - n

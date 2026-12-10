@@ -37,7 +37,7 @@
     try { r = await fetch(C.apiUrl + path, { method, headers: { Authorization: "Bearer " + S.token, "Content-Type": "application/json" }, body: body !== undefined ? JSON.stringify(body) : undefined }); }
     catch (e) { const er = new Error(`通信に失敗しました(${e.message})`); er.status = 0; er.path = path; throw er; }
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { const er = new Error(j.error || j.message || `エラー(${r.status})`); er.status = r.status; er.path = path; throw er; }
+    if (!r.ok) { const er = new Error(j.error || j.message || `エラー(${r.status})`); er.status = r.status; er.path = path; er.body = j; throw er; }
     return j;
   }
   // ログイン後の読み込みに失敗したとき、理由を画面に残す(消えるメッセージだけにしない)。自動で再読み込みしない
@@ -453,16 +453,24 @@
     },
 
     async etd(m) {
-      const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const d = await api("/etd/" + cqid); const e = d.etd; const g = d.gl2023; const ed = isGroup() || own({ id: cqid });   // 記入できる委員: その項目の担当(企画書「2.執筆担当」)、作成グループ、SR委員長、統括委員会
+      const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const d = await api("/etd/" + cqid); const e = d.etd; const g = d.gl2023; const ed = isGroup() || own({ id: cqid }); let rev = e.rev || 0; const hist = d.history || [];
       const cons = S.meta.etd_considerations;
+      const at = (s) => esc(String(s || "").slice(0, 16).replace("T", " ")), cqNow = S.cqs.find((c) => c.id === cqid);
+      const version = (v, head) => `<div class="card" style="margin-top:10px"><h3>${head}</h3><p><b>推奨文案</b> ${esc(v.rec_draft || "")}</p><p>推奨の強さ ${esc(v.strength || "—")} / エビデンスの確実性 ${esc(v.certainty || "—")} / 状態 ${esc(v.status || "下書き")}</p><p><b>適用範囲・2023年版からの変更点</b> ${esc(v.scope_note || "")}</p>
+        ${cons.map(([k, ja]) => `<p><b>${esc(ja)}</b> ${esc(v.considerations?.[k]?.text || "")} <span class="small">${(v.considerations?.[k]?.evidence || []).map((x) => "PMID " + esc(x)).join("、")}</span></p>`).join("")}<p><b>解説</b></p>${String(v.narrative || "").split(/\n{2,}/).filter((x) => x.trim()).map((x) => `<p>${esc(x).replace(/\n/g, "<br>")}</p>`).join("")}</div>`;   // 記入できる委員: その項目の担当(企画書「2.執筆担当」)、作成グループ、SR委員長、統括委員会
       m.innerHTML = `<h2>EtD・推奨</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${tag(e.status)} ${impLink(cqid)}</div>
-        <ol class="steps"><li>2023年版の記述と、<a href="#sr8?cq=${esc(cqid)}">SR-8</a> の確実性を確認する</li><li>項目の担当の委員が、「2028年版(案)」に記入し、状態を「協議中」にして保存する(EtD の下書きの提出)</li>
+        <ol class="steps"><li>2023年版の記述と、<a href="#sr8?cq=${esc(cqid)}">SR-8</a> の確実性を確認する</li><li>項目の担当の委員が、共同で「2028年版(案)」に記入し、状態を「協議中」にして保存する(EtD の下書きの提出)</li>
           <li>統括委員会が、全ての CQ の提出を確認して、<a href="#vote">推奨の投票</a>を開始する</li><li>統括委員会が確定する</li></ol><div class="row">${manual("手順", 5)} <a class="tag" href="#view?u=cq/${esc(cqid)}">Update 版(Word)</a></div>
         <div class="split">
           <div class="card"><h3>2023年版</h3>${g ? `<p><b>推奨文</b> ${esc(g.rec)}</p><p>推奨の強さ ${esc(g.strength)} / エビデンスの確実性 ${esc(g.certainty)} ${g.votes ? `/ 投票 ${g.votes.denominator}名(強さ 1〜5 の順: ${(g.votes.counts || []).join("・")}。除外: COI ${g.votes.coi}、SR担当 ${g.votes.sr})` : ""}</p>
             <div class="paras">${(g.paragraphs || []).map((p) => `<div class="para"><div>${sup(p.text)}</div></div>`).join("")}</div>` : '<p class="muted">2023年版の記述は、未登録です。</p>'}
             <h3 style="margin-top:12px">SR-8 の確実性</h3><ul class="plain">${Object.entries(d.sr8).map(([o, r]) => `<li>${esc(o)}: <b>${esc(r.certainty || "—")}</b> ${esc(r.strata || "")}</li>`).join("") || "<li class='muted'>未記入</li>"}</ul></div>
           <div class="card"><h3>2028年版(案)</h3>
+            <p class="small" id="etdJoint">この項目の原稿は、担当の委員(${esc(tanto(cqNow) || "—")})が、共同で書く。原稿は 1つで、保存するたびに、版が 1つ進む。<br>
+              <span id="etdLast">${e.rev ? `最後の保存: <b>${esc(e.saved_name || "")}</b> ${at(e.saved_at)}(第${esc(e.rev)}版)${e.saved_via ? `　代行: ${esc(e.saved_via)}` : ""}` : "保存した版: 0件"}</span></p>
+            ${hist.length ? `<details id="etdHist"><summary>保存の記録 ${hist.length}件</summary><table><tr><th>版</th><th>保存した委員</th><th>日時</th><th>変更した欄</th><th></th></tr>
+              ${hist.map((h) => `<tr><td class="nw">第${esc(h.rev)}版</td><td class="nw">${esc(h.name || "")}${h.via ? `<br><span class="small">代行: ${esc(h.via)}</span>` : ""}</td><td class="nw small">${at(h.at)}</td><td class="small">${esc((h.changed || []).join("・"))}</td><td><button data-rev="${esc(h.rev)}">この版を表示</button></td></tr>`).join("")}</table></details>` : ""}
+            <div id="etdOther"></div>
             <label class="small">推奨文案(がん種・レジメンを明記)<br><textarea id="rec" rows="3" cols="60" ${ed ? "" : "readonly"}>${esc(e.rec_draft || "")}</textarea></label>
             <div class="row"><label class="small">推奨の強さ ${ed ? sel(S.meta.strength, e.strength, 'id="strength"', true) : `<b>${esc(e.strength || "—")}</b>`}</label><label class="small">エビデンスの確実性 ${ed ? sel(S.meta.cert, e.certainty, 'id="cert"', true) : `<b>${esc(e.certainty || "—")}</b>`}</label></div>
             <label class="small">適用範囲・2023年版からの変更点 <input id="scope" value="${esc(e.scope_note || "")}" size="60" ${ed ? "" : "readonly"}></label>
@@ -471,6 +479,7 @@
             <h3 style="margin-top:12px">投票</h3>
             <p>${e.vote?.round ? `第${e.vote.round}回(${esc(e.vote.date)}): ${(e.vote.counts || []).map((n, i) => `${i + 1}: ${n}票`).join("、")}、棄権 ${e.vote.abstain ?? 0}。投票した委員 ${e.vote.participants ?? e.vote.denominator} / ${e.vote.eligible ?? "—"}名。最多の選択肢 ${e.vote.agreement ?? "—"}%(棄権を除く)` : "投票の記録は、投票の終了の後に入ります"}<br><a href="#vote">推奨の投票を開く</a></p>
             <label class="small">解説(引用文献を、番号と PMID で示す)<br><textarea id="narr" rows="14" cols="60" ${ed ? "" : "readonly"}>${esc(e.narrative || "")}</textarea></label>
+            <div id="etdConflictBox"></div>
             <div class="row">${ed ? `<button id="etdSave" class="primary">保存</button> 状態 ${sel(["下書き", "協議中"].concat(e.status === "確定" ? ["確定"] : []), e.status, 'id="etdStatus"')} ${can("統括委員会") && e.status !== "確定" ? '<button id="etdFix" class="approve">確定する(統括委員会)</button>' : ""} <button id="etdDraft">AI下書きを作る</button>` : ""} <button id="exportBtn">Minds書類(xlsx)を出力</button> <button id="formsBtn">Minds の様式(公式テンプレートの書式)を出力</button></div><div id="formsBox"></div>
             ${e.ai_draft ? `<div class="card" style="margin-top:10px"><h3>AI下書き <span class="small">${esc(e.ai_draft.status || "")} ${esc((e.ai_draft.at || "").slice(0, 16))} ${e.ai_draft.error ? esc(e.ai_draft.error) : ""}</span></h3>
               ${e.ai_draft.rec_draft ? `<p><b>推奨文案</b> ${esc(e.ai_draft.rec_draft)}</p>${cons.map(([k, ja]) => `<p><b>${esc(ja)}</b> ${esc(e.ai_draft.considerations?.[k]?.text || "")} <span class="small">${(e.ai_draft.considerations?.[k]?.evidence || []).map((x) => "PMID " + esc(x)).join("、")}</span></p>`).join("")}<p><b>解説文案</b></p>${String(e.ai_draft.narrative || "").split(/\n{2,}/).filter((t) => t.trim()).map((t) => `<p>${esc(t).replace(/\n/g, "<br>")}</p>`).join("")}
@@ -486,7 +495,14 @@
       $("#exportBtn")?.addEventListener("click", async () => { try { const r = await api("/export/" + cqid); toast(`出力しました(${r.sheets.join("・")})`); if (r.url) window.open(r.url, "_blank"); } catch (e2) { toast(e2.message, true); } });
       $("#etdCopy")?.addEventListener("click", () => { const a = e.ai_draft; $("#rec").value = a.rec_draft || ""; cons.forEach(([k]) => { m.querySelector(`[data-ck="${k}"][data-f="text"]`).value = a.considerations?.[k]?.text || ""; m.querySelector(`[data-ck="${k}"][data-f="evidence"]`).value = (a.considerations?.[k]?.evidence || []).join(","); }); $("#narr").value = (a.narrative || "") + ((a.refs || []).length ? "\n\n【引用文献】\n" + a.refs.map((r) => `${r.n}) ${r.cite ? r.cite + " " : ""}PMID ${r.pmid}`).join("\n") : ""); toast("写しました。修正して保存してください"); });
       const saveEtd = async (status) => { const considerations = {}; cons.forEach(([k]) => (considerations[k] = { text: m.querySelector(`[data-ck="${k}"][data-f="text"]`).value, evidence: m.querySelector(`[data-ck="${k}"][data-f="evidence"]`).value.split(/[,\s]+/).filter(Boolean) }));
-        try { await api("/etd/" + cqid, "PUT", { rec_draft: $("#rec").value, strength: $("#strength")?.value, certainty: $("#cert")?.value, scope_note: $("#scope").value, considerations, narrative: $("#narr").value, status: status || $("#etdStatus").value }); toast(status ? "確定しました" : "保存しました"); render(); } catch (e2) { toast(e2.message, true); } };
+        try { const r = await api("/etd/" + cqid, "PUT", { rev, rec_draft: $("#rec").value, strength: $("#strength")?.value, certainty: $("#cert")?.value, scope_note: $("#scope").value, considerations, narrative: $("#narr").value, status: status || $("#etdStatus").value }); toast(status ? "確定しました" : "保存しました");
+          saved(`EtD・推奨を保存しました(第${esc(r.rev || 0)}版、状態 ${esc(r.status || "下書き")})。「2028年版(案)」の「保存の記録」と、${AUDIT_LINK}に残ります。`); render(); }
+        catch (e2) { const c = e2.body?.conflict; if (!c) return toast(e2.message, true);
+          rev = c.rev;   // 相手の版を確かめた後の保存は、その版の次の版になる
+          $("#etdConflictBox").innerHTML = `<div class="note need" id="etdConflict"><b>${esc(c.name || "ほかの委員")}</b> が、${at(c.at)} に保存した版(第${esc(c.rev)}版)があります。入力欄は、ご自分が書いた内容のままです。この下の版から、残す文を入力欄に写し、もう一度「保存」を押してください。保存すると、入力欄の内容が、第${esc(c.rev + 1)}版になります。</div>${version(c, `${esc(c.name || "")} が保存した版(第${esc(c.rev)}版)`)}`;
+          $("#etdLast").innerHTML = `最後の保存: <b>${esc(c.name || "")}</b> ${at(c.at)}(第${esc(c.rev)}版)`; $("#etdConflictBox").scrollIntoView({ block: "nearest" }); toast("ほかの委員が保存した版があります。「保存」の上の説明を確かめてください", true); } };
+      m.querySelector("#etdHist")?.addEventListener("click", async (ev) => { const b = ev.target.closest("button[data-rev]"); if (!b) return;
+        try { const v = await api(`/etd/${cqid}/history/${b.dataset.rev}`); $("#etdOther").innerHTML = version(v, `第${esc(v.rev)}版(${esc(v.name || "")} ${at(v.at)})`) ; $("#etdOther").scrollIntoView({ behavior: "smooth" }); } catch (e2) { toast(e2.message, true); } });
       $("#etdSave")?.addEventListener("click", () => saveEtd());
       $("#etdFix")?.addEventListener("click", () => { if (confirm("この CQ の EtD・推奨を確定しますか。")) saveEtd("確定"); });
     },
@@ -826,6 +842,7 @@
       const show = (kind, r) => { const nSave = r.ops.filter((o) => o.changed > 0).length, count = (mode) => (mode === "save" && kind === "sr5" ? nSave : r.ops.length), unit = kind === "sr8" ? "アウトカム" : kind === "etd" ? "項目" : kind === "screening" ? "判定" : "行";
         box.innerHTML = `<div class="card" id="impCard"><h3>読んだ内容: ${esc(r.label)}</h3>
           <p>ファイル: <b>${esc(r.name)}</b>　記録する委員: <b>${esc(r.member.name)}</b>${r.proxy ? `(代行。操作する人: ${esc(S.me.name)})` : ""}</p>
+          ${r.note ? `<p class="note" id="impNote">${esc(r.note)}</p>` : ""}
           ${r.problems.length ? `<div class="note need" id="impProblems"><b>直す箇所(${r.problems.length}件)</b>: 下の行は、ファイルを直して、もう一度選ぶと、記録の対象になる。<ul>${r.problems.slice(0, 200).map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : ""}
           ${r.rows.length ? `<table id="impRows"><tr><th>対象</th><th>記録する内容</th></tr>${r.rows.map((x) => `<tr><td>${x.group ? esc(x.group) + "<br>" : ""}${esc(x.label)}</td><td>${x.skip ? `<span class="tag">${esc(x.skip)}</span> ` : ""}${x.changes.length ? x.changes.map(esc).join("<br>") : x.skip ? "" : "いまの内容と同じ(直した欄は 0件)"}</td></tr>`).join("")}</table>` : ""}
           <div class="row" id="impModes">${r.modes.map(([mode, label]) => `<button class="primary" data-mode="${esc(mode)}" ${count(mode) ? "" : "disabled"}>${esc(label)}(${count(mode)}${unit})</button>`).join(" ")}</div><div id="impDone"></div></div>`;

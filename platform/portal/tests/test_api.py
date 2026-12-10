@@ -1434,7 +1434,7 @@ def test_member_manuals_state_only_decided_facts():
     op = docs["1_操作マニュアル.docx"]; assert "3. 作業の順番" in op and "投票する" not in op and "AI 採用候補" not in op and all(f"時期{m}" in op for m in "①②③④⑤⑥") and "残りがある最初の時期の作業が出ます" in op
     assert "担当の先生 2名の判定が同じとき、その判定が結果になります" in PD[1] and "担当の先生 2名の判定が同じとき、その判定が結果になります" in PD[2] and "担当の先生 2名の承認の内容が同じとき、確定します" in PD[3] and "担当の先生 2名の承認の内容が同じとき、確定します" in PD[4] and "0 と -1 の 2段階で評価します" in PD[3]
     lens = {1: len(PD[1].split("\n4.2 AI の一次スクリーニングの規則\n")[0]), **{i: len(PD[i]) for i in range(2, 7)}}
-    assert all(lens[i] < lim for i, lim in {1: 2900, 2: 2300, 3: 2500, 4: 1200, 5: 1100, 6: 1600}.items()), lens   # 長くしない(時期①は、規則の表(4.2。語の一覧)を除いて数える)
+    assert all(lens[i] < lim for i, lim in {1: 2900, 2: 2300, 3: 2500, 4: 1200, 5: 1200, 6: 1600}.items()), lens   # 長くしない(時期①は、規則の表(4.2。語の一覧)を除いて数える。時期⑤は、2026-12-10 に「3. 共同で作成するとき」を加えた)
     # 統括委員長の指示(2026-11-29): 文献の検索と登録は、統括委員長の作業ではない。SR委員の仕事は、一次・二次スクリーニングの確認と、ハンドサーチの追加。Minds にない運用は、論文 PDF の取り寄せの依頼だけ
     assert "AI が、一次スクリーニングの下書き(採用候補、判定なし、除外)を付けて" in sr and "採用語の欠如または除外語の出現のみを根拠とした除外は行わない" in sr and "allodynia" in sr and "Charcot-Marie-Tooth" in sr and "その確認と修正をお願いします" in sr and "AI の結果は下書きです" in sr and "(A または (B かつ C)) かつ D" in sr
     assert "統括委員長(華井明子)に取り寄せを依頼してください" in PD[2] and "ハンドサーチで見つけた文献も、この時期に追加します" in PD[2]
@@ -1450,7 +1450,7 @@ def test_member_manuals_state_only_decided_facts():
     assert not any("会議" in t for n, t in docs.items() if n.startswith("4_")) and "会議" not in open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
     assert "投票は、全ての CQ の EtD の下書きが集まった後に、実施します" in PD[5]
     # 項目の原稿(EtD)を書く委員は、その項目の担当(企画書「2.執筆担当」。統括委員長の指摘 2026-12-07:「未定の担当は存在しないはず」)
-    assert "ご担当の項目の「EtD・推奨」に、担当の先生が記入します" in PD[5] and "SR委員の先生方へ" in PD[5] and "ご担当の項目の EtD(推奨文案、考慮事項、解説)の下書きを作成します" in PD[4]
+    assert "ご担当の項目の原稿(推奨文案、考慮事項、解説)は、SR を行った担当の先生が、共同で作成します" in PD[5] and "3. 共同で作成するとき" in PD[5] and "SR委員の先生方へ" in PD[5] and "ご担当の項目の EtD(推奨文案、考慮事項、解説)の下書きを作成します" in PD[4]
     assert "統括委員会・作成グループ | EtD・推奨" not in docs["1_操作マニュアル.docx"] and "⑤ EtD" in docs["1_操作マニュアル.docx"]
     assert not any("決定を待っています" in t and "項目ごとの担当" in t for t in docs.values())
     # 委員に渡す文書は、肯定文で書く(統括委員長の指示 2026-12-07)。否定の表現は、出典の文(前回Scope、統括委員長の指示・決定)をそのまま載せた文だけ
@@ -2437,7 +2437,7 @@ def test_sr8_screen_gets_every_sr5_item_of_each_study(env):
 def test_screens_show_where_a_record_was_saved():
     """「記録する」を押した後、記録の内容と、記録が残る場所(その画面の表、作成経過の記録)を、画面に出す(統括委員長の指摘 2026-12-02:「記録する、を押したらどこにログが残るのか不明」)。"""
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
-    assert js.count("${AUDIT_LINK}に残ります") == 5 and 'n.id = "savedNote"' in js and 'r.id === S.savedId ? "hl" : ""' in js
+    assert js.count("${AUDIT_LINK}に残ります") == 6 and "EtD・推奨を保存しました(第${esc(r.rev || 0)}版" in js and 'n.id = "savedNote"' in js and 'r.id === S.savedId ? "hl" : ""' in js
     assert 'const AUDIT_LINK = \'<a href="#audit">作成経過の記録</a>\'' in js
 
 
@@ -2954,6 +2954,55 @@ def test_sr5_and_sr8_excel_files_are_imported_as_the_member_s_evaluation(env):
     g1 = call("GET", "/import/P1", who=R1)[1]; assert g1["proxy"] is False and g1["members"] == [] and g1["me"] == {"id": m1, "name": "元雄良治", "assignee": True}
 
 
+def test_assigned_members_write_one_etd_manuscript_jointly(env):
+    """統括委員長の指示(2026-12-10)「基本SR実施者2名で共同で解説文も作成するように」。項目の原稿(EtD)は 1つで、担当の委員が、同じ原稿を直す。
+    内容が変わった保存ごとに版が進み、保存した委員、日時、変更した欄、その版の内容が残る。画面(または取り込みのファイル)を開いた後に、相手が保存していたときは、記録を置き換えずに、相手の版を返す。"""
+    import guideline
+    g0 = call("GET", "/etd/P1", who=R1)[1]; assert g0["etd"].get("rev", 0) == 0 and g0["history"] == []
+    # 元雄が保存する: 第1版
+    c, e1 = call("PUT", "/etd/P1", {"rev": 0, "rec_draft": "元雄の推奨文案", "narrative": "元雄の解説。", "considerations": {}}, R1); assert c == 200 and e1["rev"] == 1 and e1["saved_name"] == "元雄良治" and e1["saved_at"]
+    # 菊池は、元雄の保存の前に開いた画面(版 0)のまま保存する: 記録は元雄の版のままで、元雄の版が返る
+    c, x = call("PUT", "/etd/P1", {"rev": 0, "rec_draft": "菊池の推奨文案", "narrative": "菊池の解説。", "considerations": {}}, R2)
+    assert c == 409 and x["error"].startswith("元雄良治 が、") and "に保存した版(第1版)があります" in x["error"] and (x["conflict"]["rev"], x["conflict"]["name"], x["conflict"]["rec_draft"], x["conflict"]["narrative"]) == (1, "元雄良治", "元雄の推奨文案", "元雄の解説。")
+    assert H.get("ETD", "P1")["rec_draft"] == "元雄の推奨文案" and len(call("GET", "/etd/P1", who=R2)[1]["history"]) == 1
+    # 菊池が、元雄の版を確かめた後(版 1)に、2名の文をまとめて保存する: 第2版。状態を「協議中」にする(提出)
+    c, e2 = call("PUT", "/etd/P1", {"rev": 1, "rec_draft": "2名でまとめた推奨文案", "narrative": "元雄の解説。菊池の追記。", "considerations": {"values": {"text": "患者の希望は多様である", "evidence": ["61000001"]}}, "status": "協議中"}, R2)
+    assert c == 200 and (e2["rev"], e2["saved_name"], e2["status"]) == (2, "菊池健", "協議中")
+    # 内容が同じ保存は、版を進めない(最後に保存した委員も、変わらない)
+    c, e3 = call("PUT", "/etd/P1", {"rev": 2, "rec_draft": "2名でまとめた推奨文案"}, R1); assert c == 200 and (e3["rev"], e3["saved_name"]) == (2, "菊池健")
+    # 保存の記録(新しい順): 保存した委員と、変更した欄。以前の版の内容を読める
+    g = call("GET", "/etd/P1", who=R1)[1]; assert [(h["rev"], h["name"], h["changed"], h["status"]) for h in g["history"]] == [(2, "菊池健", ["推奨文案", "考慮事項", "解説", "状態"], "協議中"), (1, "元雄良治", ["推奨文案", "解説"], "下書き")]
+    c, v1 = call("GET", "/etd/P1/history/1", who=R2); assert c == 200 and (v1["rec_draft"], v1["narrative"], v1["name"], v1["status"], v1["rev"]) == ("元雄の推奨文案", "元雄の解説。", "元雄良治", "下書き", 1)
+    assert call("GET", "/etd/P1/history/2", who=R1)[1]["considerations"]["values"] == {"text": "患者の希望は多様である", "evidence": ["61000001"]} and call("GET", "/etd/P1/history/9", who=R2)[0] == 404 and call("GET", "/etd/P1/history/x", who=R2)[0] == 404
+    a = [x for x in call("GET", "/audit")[1] if x["action"] == "EtDの更新"]; assert any(x["actor"] == "菊池健" and "第2版、変更: 推奨文案・考慮事項・解説・状態" in x["detail"] for x in a) and any(x["actor"] == "元雄良治" and "第1版、変更: 推奨文案・解説" in x["detail"] for x in a)
+    # Word の取り込み: ファイルを読んだ後に、相手が画面で保存したときは、記録しない。読み直すと、いまの記録を保存した委員が出る
+    H.put("GL2023", "P1", {"cq": "P1", "rec": "2023年版の推奨文", "strength": "2", "certainty": "C(弱)", "paragraphs": [{"id": "GL2023-P1-p001", "text": "2023年版の解説"}]})
+    d1 = guideline.docx([("title", "予防: 牛車腎気丸による予防"), ("label", "推奨文"), ("p", "Word で直した推奨文。"), ("label", "解説"), ("p", "Word で直した解説。"), ("label", "文献")])
+    pe = call("POST", "/import/P1/read", {"kind": "etd", "name": "推奨_元雄.docx", "data": _b64(d1)}, R1)[1]; assert pe["ops"][0]["body"]["rev"] == 2 and pe["note"].startswith("いまの記録は、菊池健 が ") and "に保存した版(第2版)です" in pe["note"]
+    assert call("PUT", "/etd/P1", {"rev": 2, "narrative": "元雄の解説。菊池の追記。菊池の 2回目の追記。"}, R2)[1]["rev"] == 3
+    we = call("POST", "/import/P1/write", {"kind": "etd", "mode": "save", "name": "推奨_元雄.docx", "ops": pe["ops"]}, R1)[1]["results"]; assert we[0]["ok"] is False and we[0]["msg"].startswith("菊池健 が、") and "第3版" in we[0]["msg"]
+    assert H.get("ETD", "P1")["narrative"] == "元雄の解説。菊池の追記。菊池の 2回目の追記。"
+    pe2 = call("POST", "/import/P1/read", {"kind": "etd", "name": "推奨_元雄.docx", "data": _b64(d1)}, R1)[1]; assert pe2["ops"][0]["body"]["rev"] == 3
+    assert call("POST", "/import/P1/write", {"kind": "etd", "mode": "save", "name": "推奨_元雄.docx", "ops": pe2["ops"]}, R1)[1]["results"] == [{"key": "etd", "ok": True, "msg": "下書き"}]
+    e4 = H.get("ETD", "P1"); assert (e4["rev"], e4["saved_name"], e4["rec_draft"], e4["narrative"], e4["status"]) == (4, "元雄良治", "Word で直した推奨文。", "Word で直した解説。", "協議中")
+    # 統括委員長が、菊池の名前で登録する(代行): 保存した委員は菊池、代行した人を残す
+    d2 = guideline.docx([("title", "予防: 牛車腎気丸による予防"), ("label", "推奨文"), ("p", "菊池が Word で直した推奨文。"), ("label", "解説"), ("p", "Word で直した解説。"), ("label", "文献")]); m2 = mid("菊池健")
+    pp = call("POST", "/import/P1/read", {"kind": "etd", "member": m2, "name": "推奨_菊池.docx", "data": _b64(d2)})[1]; assert call("POST", "/import/P1/write", {"kind": "etd", "member": m2, "mode": "save", "name": "推奨_菊池.docx", "ops": pp["ops"]})[1]["results"][0]["ok"] is True
+    h5 = call("GET", "/etd/P1")[1]["history"][0]; assert (h5["rev"], h5["name"], h5["via"], h5["changed"]) == (5, "菊池健", "華井明子", ["推奨文案"])
+    # 版の番号を送らない保存は、これまでどおり保存する(以前の画面を開いたままの委員)
+    assert call("PUT", "/etd/P1", {"rec_draft": "版の番号のない保存"}, R1)[1]["rev"] == 6
+    # 画面: 原稿を書く委員、最後の保存、保存の記録、相手の版
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    for s in ('id="etdJoint"', "共同で書く", "最後の保存: ", "保存の記録 ${hist.length}件", "この版を表示", 'id="etdConflict"', 'api("/etd/" + cqid, "PUT", { rev, ', "er.body = j", 'id="impNote"'): assert s in js, s
+    # 決定の記録、時期⑤の手順書、統括委員会の検討事項
+    import zipfile, re as _re
+    root = os.path.join(HERE, "..", ".."); plan = json.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
+    assert any("基本SR実施者2名で共同で解説文も作成するように" in d and "その項目の SR を行った担当の委員が、共同で作成する" in d and "もう 1名の確認を、提出の条件にするかは、決めていない" in d for d in dec)
+    doc = lambda n: _re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, "manuals", "out", n)).read("word/document.xml").decode("utf-8"))
+    m5 = doc("4_手順書_時期5_EtD.docx"); assert "SR を行った担当の先生が、共同で作成します。原稿は、項目ごとに 1つです。" in m5 and "3. 共同で作成するとき" in m5 and "「保存」の上に、その版が出ます" in m5 and "2026年12月10日 改訂" in m5
+    assert "EtD の下書きの提出に、担当の先生の全員の確認を条件にするか" in doc("2_統括委員会の検討事項.docx")
+
+
 def test_screening_decisions_and_update_word_are_imported(env):
     """統括委員長の指示(2026-12-09)。スクリーニング: 委員ごとの判定用の一覧(Excel)に、採否と除外理由を記入して取り込む。記録は、画面の判定の入力と同じ処理(除外理由、二次の対象、判定の変更の理由、2名がそろった後の扱い)。
     推奨文・解説: Update 版(Word)の「推奨文」(FRQ は「記載」)と「解説」を、「EtD・推奨」の記録にする。提出として記録すると、状態が「協議中」になり、投票の前の提出の数に入る。統括委員会は、委員の代わりに登録できる。"""
@@ -3015,7 +3064,7 @@ def test_screening_decisions_and_update_word_are_imported(env):
                                                                ("p", "推奨の強さ: 未記入　エビデンスの確実性: 未記入"), ("p", "投票: 記録なし"), ("label", "解説")] + [("p", t) for t in narr] + [("table", [["表", "1"]]), ("label", "文献"), ("p", "1) Kono T. Title. PMID 61000001")])
     d1 = doc("牛車腎気丸を投与しないことを弱く推奨する。", ["RCT は 5件ある。", "以上より、投与しないことを提案する。"])
     pe = call("POST", "/import/P1/read", {"kind": "etd", "name": "推奨_牛車腎気丸_元雄.docx", "data": _b64(d1)}, R1)[1]; assert pe["problems"] == [] and pe["modes"] == [["save", "下書きとして記録する"], ["submit", "提出として記録する(状態を「協議中」にする)"]]
-    assert pe["ops"] == [{"key": "etd", "changed": 2, "body": {"rec_draft": "牛車腎気丸を投与しないことを弱く推奨する。", "narrative": "RCT は 5件ある。\n以上より、投与しないことを提案する。"}}]
+    assert pe["ops"] == [{"key": "etd", "changed": 2, "body": {"rec_draft": "牛車腎気丸を投与しないことを弱く推奨する。", "narrative": "RCT は 5件ある。\n以上より、投与しないことを提案する。", "rev": 0}}] and pe["note"] == ""
     assert [(x["label"], x["skip"]) for x in pe["rows"]] == [("推奨文", ""), ("解説(30字)", ""), ("表", "Word のファイルに残る(記録するのは、文だけ)")] and not (H.get("ETD", "P1") or {}).get("rec_draft")
     we = call("POST", "/import/P1/write", {"kind": "etd", "mode": "submit", "name": "推奨_牛車腎気丸_元雄.docx", "ops": pe["ops"]}, R1)[1]; assert we["results"] == [{"key": "etd", "ok": True, "msg": "提出(協議中)"}]
     e = H.get("ETD", "P1"); assert (e["rec_draft"], e["narrative"], e["status"]) == ("牛車腎気丸を投与しないことを弱く推奨する。", "RCT は 5件ある。\n以上より、投与しないことを提案する。", "協議中") and next(x for x in H.etd_rows([H.get("CQ", "P1")]))["submitted"] is True
@@ -3028,7 +3077,7 @@ def test_screening_decisions_and_update_word_are_imported(env):
     e2 = H.get("ETD", "P1"); assert e2["rec_draft"] == "牛車腎気丸を投与しないことを強く推奨する。" and e2["status"] == "協議中" and any(a["action"] == "EtDの更新" and a.get("for_member") == m2 and a["actor"] == "華井明子" for a in H.query("AUDIT"))
     # FRQ は、見出し「記載」。見出しがないファイルは、直す箇所として示す
     f1 = guideline.docx([("title", "FRQ: 鍼灸による予防"), ("label", "記載"), ("p", "現在のエビデンスの要約。"), ("label", "解説"), ("p", "今後の研究課題。"), ("label", "文献")])
-    pf = call("POST", "/import/N3/read", {"kind": "etd", "name": "FRQ.docx", "data": _b64(f1)})[1]; assert pf["ops"][0]["body"] == {"rec_draft": "現在のエビデンスの要約。", "narrative": "今後の研究課題。"} and pf["rows"][0]["label"] == "記載"
+    pf = call("POST", "/import/N3/read", {"kind": "etd", "name": "FRQ.docx", "data": _b64(f1)})[1]; assert pf["ops"][0]["body"] == {"rec_draft": "現在のエビデンスの要約。", "narrative": "今後の研究課題。", "rev": 0} and pf["rows"][0]["label"] == "記載"
     pn = call("POST", "/import/P1/read", {"kind": "etd", "name": "x.docx", "data": _b64(guideline.docx([("p", "見出しのない文書")]))}, R1)[1]; assert pn["ops"] == [] and "見出し「推奨文」の下の文を読み取れるファイルを選んでください" in pn["problems"][0]
     assert call("POST", "/import/P1/read", {"kind": "etd", "name": "x.docx", "data": _b64(b"zz")}, R1)[1]["problems"] == ["Word のファイル(.docx)として開けるファイルを選んでください"]
     S_ = dict(email="other-sr@example.org", groups=("SR委員",)); assert reg(S_, "山田恵子", cqs=["N1"])[0] == 200; assert "担当の委員、作成グループ、SR委員長です" in call("POST", "/import/P1/read", {"kind": "etd", "name": "x.docx", "data": _b64(d1)}, S_)[1]["problems"][0]
