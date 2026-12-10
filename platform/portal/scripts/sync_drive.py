@@ -132,6 +132,7 @@ def place(dest, data, copied, skipped, dry, overwrite=False):
 
 
 RENAMED = []   # 名称が変わったため、名前を変えたファイル(表示用)
+KEPT = []      # 共有ドライブの依頼書のうち、ポータルの版と違い、生成した版と照合できないため、置き換えなかったもの(表示用)
 MOVED = []     # 配る相手(対象)が変わったため、フォルダを移した、または以前のフォルダから除いた手順書(表示用): (以前の場所, 扱い)
 
 
@@ -358,7 +359,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
             else:   # 生成した版のままのファイルは、新しい版にする。共有ドライブで編集されたファイルは、置き換えない(編集を失わない。編集は「ガイドライン_Update版」で行う)
                 gens_ = set().union(*[x_ for x_ in (generated(n_) for n_ in (os.path.basename(dest_), was_) if n_) if x_])
                 if doc_digest(cur_) in gens_: place(dest_, new_, copied, skipped, dry, overwrite=True)
-                else: skipped.append(dest_)
+                else: KEPT.append(dest_)   # 「変更なし」ではない: 置き換えなかったことを、表示する
     # Scope は、共有ドライブで人が編集した版(Google スプレッドシートでの編集)を正とし、ポータルへ反映する(ドライブ → ポータル)。
     # 生成した版のままのファイルは、ポータルの新しい版で置き換える(ポータル → ドライブ)。手順書は、生成した版を正とする(編集された版は、別の名前で残してから置き換える)
     placed = {}; pushed, unknown, aside, resets, gsheets = [], [], [], [], []   # placed: 文書のファイル名 -> (置いた場所, ポータルに登録済みの Google Drive の URL)
@@ -404,6 +405,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
     for p in copied: print("  置いた:" if not dry else "  置く:", rel(p))
     if RENAMED: print(f"名称の変更(項目の名称、総論のタイトル、手順書の名前)に合わせて、ファイルの名前を変え{'る' if dry else 'た'}: {len(RENAMED)}件"); [print("  ", rel(a), "→", os.path.basename(b)) for a, b in RENAMED]; RENAMED.clear()
     if MOVED: print(f"配る相手が変わった手順書を、以前のフォルダから片づけ{'る' if dry else 'た'}: {len(MOVED)}件"); [print("  ", rel(a), "→", b) for a, b in MOVED]; MOVED.clear()
+    if KEPT: print(f"共有ドライブの依頼書が、ポータルの版と違う。生成した版と照合できないため、共有ドライブで編集された版として、置き換えずに残{'す' if dry else 'した'}: {len(KEPT)}件"); [print("  ", rel(p)) for p in KEPT]; KEPT.clear()
     if pushed: print(f"Google Drive で編集された Scope を、ポータルに反映{'する' if dry else 'した'}: {len(pushed)}件")
     for p in pushed: print("  反映:", rel(p))
     if up["pushed"]: print(f"共有ドライブで編集された Update 版(ガイドライン・総論)を、ポータルに反映{'する' if dry else 'した'}: {len(up['pushed'])}件")

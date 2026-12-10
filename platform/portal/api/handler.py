@@ -1605,7 +1605,7 @@ def gl2023_soron(method, parts, body, user):
                       **({"head": [str(h)[:200] for h in p["head"][:6]]} if isinstance(p.get("head"), list) and p["head"] else {})} for p in it["paragraphs"] if isinstance(p, dict) and p.get("id")]
             rec = {"key": key, "title": str(it.get("title", "")), "paragraphs": paras}
             if it.get("filename") and BUCKET:
-                safe = re.sub(r"[^\w.\-一-龥ぁ-んァ-ン（）()．.]", "_", it["filename"])[:80]
+                safe = re.sub(r"[^\w.\-一-龥ぁ-んァ-ン・、（）()．.]", "_", it["filename"])[:80]   # 題の中の「・」を残す(「_」に変えると、共有ドライブのファイルを、生成した版と照合できない。2026-12-10 の fetch.sh の出力で確認)
                 rec["docx_key"] = f"soron2023/{key}/{safe}"
                 urls.append(s3().generate_presigned_url("put_object", Params={"Bucket": BUCKET, "Key": rec["docx_key"]}, ExpiresIn=900))
             else:
@@ -1936,7 +1936,7 @@ def soron(method, parts, body, user):
         url = s3().generate_presigned_url("get_object", Params=prm, ExpiresIn=900)
         audit(user, "総論の原稿の取得", f"総論{s['label']}", name + (f"(版 {qs['v'][:8]})" if qs.get("v") else "")); return resp(200, {"url": url})
     if method == "POST" and sub == "upload-url":
-        name = re.sub(r"[^\w.\-一-龥ぁ-んァ-ン]", "_", body.get("filename") or "原稿.docx")[:80]
+        name = re.sub(r"[^\w.\-一-龥ぁ-んァ-ン・、（）()]", "_", body.get("filename") or "原稿.docx")[:80]
         key = f"soron/{s['key']}/{name}"
         url = s3().generate_presigned_url("put_object", Params={"Bucket": BUCKET, "Key": key, "ContentType": body.get("content_type") or "application/octet-stream"}, ExpiresIn=900)
         s["file"] = name; s["file_at"] = now(); s["file_by"] = user["name"] or user["email"]

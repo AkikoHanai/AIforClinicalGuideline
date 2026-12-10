@@ -685,7 +685,7 @@ def test_run_search_saves_and_imports_exact_lists(env, monkeypatch, tmp_path):
     a = [x for x in wb["A 対象の全件"].iter_rows(min_row=2, values_only=True)]; assert len(a) == 25 and a[0][1:4] == ("40000000", "Title 40000000", "A B, C D, E F, G H") and a[3][2] in ("", None)   # 書誌を取得できなかった PMID も、一覧に残す
 
 
-def test_sync_to_shared_drive(env, tmp_path):
+def test_sync_to_shared_drive(env, tmp_path, capsys):
     """ポータルの提出物(総論の原稿の全ての版・状態・査読)と出力と手順書が、共有ドライブのフォルダに転送される。転送済みの版は飛ばし、転送は作成経過の記録に残る"""
     import importlib, urllib.parse
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SD = importlib.import_module("sync_drive")
@@ -719,6 +719,19 @@ def test_sync_to_shared_drive(env, tmp_path):
     n = len(rel()); SD.sync(Tok(), str(tmp_path / "d2"), dry=True, fetch=fetch) if os.path.isdir(str(tmp_path / "d2")) else None; assert len(rel()) == n
     assert any(a["action"] == "共有ドライブへの転送" and "転送" in a["detail"] for a in call("GET", "/audit")[1])
     assert call("POST", "/sync/log", {"copied": 1}, R1)[0] == 403
+    # 題に「・」がある総論の依頼書(J-1 被疑薬の減量・中止、K 漢方・鍼灸治療): ポータルは、ファイル名の「・」を残して保存する。
+    # 本番の fetch.sh の出力(2026-12-10)で、依頼書 19件のうち、この 2件だけが置き換わらなかった: ポータルが「・」を「_」に変えて保存していたため、共有ドライブのファイルを、生成した版と照合できなかった
+    J = "総論J_1_被疑薬の減量・中止.docx"; newJ = open(os.path.join(HERE, "..", "..", "soron", "out", J), "rb").read(); oldJ = b"an older generated version"
+    c, r = call("POST", "/gl2023/soron", {"items": [{"key": "J_1", "title": "被疑薬の減量・中止", "paragraphs": [{"id": "GL2023-総論J-1-p001", "text": "本文"}], "filename": J}]}); assert c == 200
+    assert H.get("GL2023S", "J_1")["docx_key"] == "soron2023/J_1/" + J; s3c.put_object(Bucket=H.BUCKET, Key="soron2023/J_1/" + J, Body=newJ)
+    req = os.path.join(drive, "ポータル出力", "依頼書"); os.makedirs(req, exist_ok=True); stale = os.path.join(req, "総論J_1_被疑薬の減量_中止.docx"); open(stale, "wb").write(oldJ)   # 以前の版が置いた名前(「・」が「_」)と、古い内容
+    genJ = lambda name: {SD.doc_digest(oldJ), SD.doc_digest(newJ)} if name == J else (gen(name) if name == n5 else SD.generated_digests(name))
+    capsys.readouterr(); SD.sync(Tok(), drive, fetch=fetch, generated=genJ); out = capsys.readouterr().out
+    assert not os.path.exists(stale) and open(os.path.join(req, J), "rb").read() == newJ and "総論J_1_被疑薬の減量_中止.docx → " + J in out and "置き換えずに残した" not in out   # 名前を直し、新しい版に置き換える
+    # 共有ドライブで人が編集した依頼書は、置き換えない。置き換えなかったことを、表示する(「変更なしで飛ばした」に数えない)
+    open(os.path.join(req, J), "wb").write(b"edited on the shared drive"); cp3, sk3 = SD.sync(Tok(), drive, fetch=fetch, generated=genJ); out = capsys.readouterr().out
+    assert open(os.path.join(req, J), "rb").read() == b"edited on the shared drive" and "共有ドライブで編集された版として、置き換えずに残した: 1件" in out and os.path.join("ポータル出力", "依頼書", J) in out and os.path.join(req, J) not in sk3 + cp3
+    assert call("POST", "/soron/A/upload-url", {"filename": "総論J-1_被疑薬の減量・中止(改訂)_Update版.docx"}, W)[1]["key"] == "soron/A/総論J-1_被疑薬の減量・中止(改訂)_Update版.docx"                # 原稿のファイル名も、「・」と かっこ を残す
 
 
 def test_sync_drive_finds_folder_runs_from_any_directory(env, tmp_path, monkeypatch):
@@ -1193,6 +1206,13 @@ def test_docs_missing_list_and_setup_verify(env):
     c1 = H.get("CQ", "P1"); H.put("CQ", "P1", {**c1, "assignees": ["元雄", "草場"]}); H.put("MEMBER", "T901", {"id": "T901", "name": "元雄　良治", "roles": [], "cqs": [], "soron": []})
     ok_, line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("氏名の表記")); assert ok_ is False and "【確認】名簿の氏名にならない表記: 草場" in line and "【確認】名簿と違う、委員の記録の氏名: 元雄　良治" in line, line
     H.put("CQ", "P1", c1); H.table().delete_item(Key={"pk": "MEMBER", "sk": "T901"})
+    # 設定を実行したアカウントが、委員の記録に登録されているか(本番の設定の出力 2026-12-10:「アカウントの登録がある委員: 0名」)。登録がないときは、[確認] として、画面での操作を示す
+    assert (True, "この設定を実行したアカウント: 委員の記録「華井明子」に登録済み") in res
+    class Tok2:
+        def call(self, method, path, body=None): return call(method, path, body, dict(email="unregistered-chair@example.org", groups=("統括委員会",)))[1]
+    o2, m2 = next((o, m) for o, m in SP.verify(Tok2()) if m.startswith("この設定を実行したアカウント")); assert o2 == "確認" and "委員の記録への登録が、まだです" in m2 and "「アカウントを登録する」に、ログインのメールアドレスを入力して、「保存」を押してください" in m2
+    src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[確認] " if ok == "確認"' in src and "上の [確認] の行は、ポータルの画面での操作をお願いします。" in src
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert "<th>アカウントを登録する</th>" in js and "作成済みのアカウントのメールアドレス" in js   # 設定の表示が示す操作の欄が、「利用者」の画面にある
 
 
 def test_scope_is_shared_with_all_members(env):

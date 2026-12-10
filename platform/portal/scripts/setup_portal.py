@@ -49,6 +49,11 @@ def verify(tok):
     if not names: out.append((False, "氏名の表記: ポータルが、氏名の表示の対応を返さない(以前の版)。./deploy_portal.sh を実行してから、もう一度 ./setup_portal.sh を実行してください"))
     else: out.append((not short and not odd and bool(shown), f"氏名の表記: 担当・監修・総論の担当の表記 {len(set(shown))}件を、名簿の氏名(フルネーム)で表示。委員の記録 {len(users)}件の氏名は、名簿と同じ"
                       + (f"。【確認】名簿の氏名にならない表記: {'、'.join(short)}" if short else "") + (f"。【確認】名簿と違う、委員の記録の氏名: {'、'.join(odd)}" if odd else "")))
+    # 設定を実行した利用者(統括委員長)のアカウントが、委員の記録に登録されているか(本番の設定の出力 2026-12-10:「アカウントの登録がある委員: 0名」)。
+    # 登録がないと、画面に氏名が出ず、推奨の投票の投票者に入らない。登録は、統括委員長が「利用者」の画面で行う(プログラムは、登録しない)
+    me = tok.call("GET", "/me"); me = me if isinstance(me, dict) else {}
+    if me.get("name") and me.get("pid") and me.get("pid") != me.get("uid"): out.append((True, f"この設定を実行したアカウント: 委員の記録「{me['name']}」に登録済み"))
+    else: out.append(("確認", "この設定を実行したアカウント: 委員の記録への登録が、まだです。「利用者」の画面で、ご自分の氏名の行の「変更」を押し、「アカウントを登録する」に、ログインのメールアドレスを入力して、「保存」を押してください(画面の氏名の表示と、推奨の投票に使います)"))
     # 検索と文献の登録(記録された件数): 検索計画の全ての検索に記録があり、検索の件数 = 登録 + 重複 で、タイトルスクリーニングの残りがないこと
     sr = tok.call("GET", "/admin/sr-status"); sr = sr if isinstance(sr, dict) and "error" not in sr else {}
     for v in sr.values():
@@ -127,10 +132,11 @@ def main(email=None):
     except Exception as e:
         if offline(e): return stop("ポータルに登録された内容")
         raise
-    for ok, msg in res: print(("[未完了] " if ok is None else "[OK] " if ok else "[NG] ") + msg)
-    bad = [m for ok, m in res if ok is False] + [f"{n}: {m}" for n, m in failed]; rest = [m for ok, m in res if ok is None]
+    for ok, msg in res: print(("[未完了] " if ok is None else "[確認] " if ok == "確認" else "[OK] " if ok else "[NG] ") + msg)   # [確認]: 統括委員長の、画面での操作が要る(もう一度実行しても、変わらない)
+    bad = [m for ok, m in res if ok is False] + [f"{n}: {m}" for n, m in failed]; rest = [m for ok, m in res if ok is None]; ask = [m for ok, m in res if ok == "確認"]
     print("\n" + ("登録されていないものがあります。上の [NG] の行を確認してください。" if bad else
-                  "登録は、全て済んでいます。AI の下書き(上の [未完了] の行)に、残りがあります。もう一度 ./setup_portal.sh を実行してください(続きから行います)。" if rest else "全て登録されています。"))
+                  "登録は、全て済んでいます。AI の下書き(上の [未完了] の行)に、残りがあります。もう一度 ./setup_portal.sh を実行してください(続きから行います)。" if rest else "全て登録されています。")
+          + ("\n上の [確認] の行は、ポータルの画面での操作をお願いします。" if ask else ""))
     return 1 if bad or rest else 0
 
 
