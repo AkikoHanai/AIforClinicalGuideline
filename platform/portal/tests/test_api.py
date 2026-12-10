@@ -211,12 +211,20 @@ def test_soron_flow_separated_from_sr(env):
     c, r = call("POST", "/soron/A/upload-url", {"filename": "総論A_内藤.docx", "content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}, W); assert c == 200 and r["key"].startswith("soron/A/")
     boto3.client("s3").put_object(Bucket=H.BUCKET, Key=r["key"], Body=b"docx")
     assert call("GET", "/soron", who=W)[1][0]["file"] == "総論A_内藤.docx"
-    assert call("PUT", "/soron/A", {"status": "査読中"}, W)[1]["status"] == "査読中"
+    sA = call("GET", "/soron", who=W)[1][0]; assert sA["status"] == "提出済み" and sA["submitted_by"] and call("GET", "/meta")[1]["soron_states"] == ["提出前", "提出済み", "完了"]   # 「提出」で、提出済みになる(統括委員長の決定 2026-12-10)
+    assert call("PUT", "/soron/A", {"status": "提出前"}, W)[0] == 403                                   # 状態を選んで変えるのは、統括委員会
     assert call("PUT", "/soron/A", {"review": "表1の出典を追記"}, W)[0] == 403
-    assert call("PUT", "/soron/A", {"review": "表1の出典を追記"})[1]["status"] == "修正中"
+    assert call("PUT", "/soron/A", {"review": "表1の出典を追記"})[1]["status"] == "提出済み"
+    c, r2 = call("POST", "/soron/A/upload-url", {"filename": "総論A_内藤_修正版.docx"}, W); assert c == 200 and r2["status"] == "提出済み" and call("GET", "/soron", who=W)[1][0]["file"] == "総論A_内藤_修正版.docx"   # 提出の後も、修正版を提出できる
     assert call("PUT", "/soron/A", {"status": "完了"}, W)[0] == 403
     assert call("PUT", "/soron/A", {"status": "完了"})[1]["status"] == "完了"
-    assert call("PUT", "/soron/B", {"status": "執筆中"}, W)[0] == 403  # 他人の総論
+    assert call("POST", "/soron/A/upload-url", {"filename": "総論A_内藤_3.docx"}, W)[0] == 409 and call("PUT", "/soron/A", {"submit": True}, W)[0] == 409   # 完了した総論への修正版の提出は、統括委員会
+    assert call("PUT", "/soron/B", {"note": "x"}, W)[0] == 403  # 他人の総論
+    # 2026-12-10 より前の状態の読み替え: 執筆者が提出した原稿があれば「提出済み」、なければ「提出前」。共有ドライブで編集した版は、「この原稿を提出」で提出する
+    sC = H.get("SORON", "C"); H.put("SORON", "C", {**sC, "status": "原稿未提出"}); sD = H.get("SORON", "D"); H.put("SORON", "D", {**sD, "status": "査読中", "file": "総論D.docx", "file_by": "中川貴之"})
+    sE = H.get("SORON", "E"); H.put("SORON", "E", {**sE, "status": "執筆中", "file": "総論E_Update版.docx", "file_by": "共有ドライブで編集"})
+    st = {x["key"]: x["status"] for x in call("GET", "/soron")[1]}; assert (st["C"], st["D"], st["E"]) == ("提出前", "提出済み", "提出前")
+    assert call("PUT", "/soron/C", {"submit": True})[0] == 400 and call("PUT", "/soron/E", {"submit": True})[1]["status"] == "提出済み"
     c, files = call("GET", "/soron/A/files", who=W); assert c == 200 and files[0]["key"] == "総論A_内藤.docx"
     # SR委員は総説の画面に入れない
     assert call("GET", "/soron", who=R1)[0] == 403
@@ -311,9 +319,9 @@ def test_dashboard_counts_and_approvals(env):
     assert next(c for c in d["cq"] if c["id"] == "P1")["counts"]["f45_wait"] == 1
     call("PUT", path + "/final", {"items": items}, R2)
     assert sr5(R1) == []  # 確定の記録があれば出さない
-    # EtD: 協議中は統括委員会の確定待ち。作成グループには can=False で示す
+    # EtD: 提出済みは統括委員会の確定待ち。作成グループには can=False で示す
     G = dict(email="g@example.org", groups=("作成グループ",))
-    call("PUT", "/etd/P1", {"rec_draft": "x", "status": "協議中"}, G)
+    call("PUT", "/etd/P1", {"rec_draft": "x", "status": "提出済み"}, G)
     a = call("GET", "/dashboard", who=G)[1]["approvals"]; assert [x["kind"] for x in a] == ["EtD・推奨の確定"] and a[0]["can"] is False and "投票の記録なし" in a[0]["record"]
     assert call("GET", "/dashboard")[1]["approvals"][0]["can"] is True  # 統括委員会
     # 総説執筆者だけの利用者には、SR の記録を返さない
@@ -346,6 +354,10 @@ def test_web_style_rules():
         for w in ("作成できず", "行わないこと"): code = code.replace(w, "")
         neg += [(ln, code[max(0, m.start() - 30):m.end() + 10]) for m in re.finditer(r"ません|(?<![少危])ない|(?<![少])なく|(?<![必まいは])ず(?![つれ])", code)]
     assert not neg and not re.search(r"ません|ない[。、)]", html), neg
+    # サーバーが画面に返すエラーの文も、肯定文で書く(2026-12-10。委員が行う操作を示す)
+    api = open(os.path.join(HERE, "..", "api", "handler.py"), encoding="utf-8").read()
+    msgs = re.findall(r'"error": f?"((?:[^"\\]|\\.)*)"', api) + re.findall(r'(?:Forbidden|ValueError)\(f?"((?:[^"\\]|\\.)*)"', api)
+    bad = [m for m in msgs if re.search(r"ません|(?<![少危])ない|(?<![少])なく|(?<![必まいは])ず(?![つれ])", m)]; assert len(msgs) > 150 and not bad, bad
 
 
 def test_extract_does_not_stop_at_front_matter_or_references():
@@ -534,7 +546,7 @@ def test_member_records_are_made_first_and_accounts_are_registered(env, monkeypa
 
 def test_docs_are_listed_by_role(env):
     """手順書は、ポータルから役割に応じて受け取る"""
-    for n in ("1_操作マニュアル.docx", "4_手順書_時期1_一次スクリーニング.docx", "5_総論の執筆者の手順書.docx", "2_統括委員会の検討事項.docx"):
+    for n in ("1_操作マニュアル.docx", "4_手順書_時期1_一次スクリーニング.docx", "5_総論の執筆者の手順書.docx", "3_SR委員長の業務手順.docx"):
         c, r = call("POST", "/docs/upload-url", {"filename": n}); assert c == 200
         boto3.client("s3").put_object(Bucket=H.BUCKET, Key=r["key"], Body=b"x")
     assert call("POST", "/docs/upload-url", {"filename": "4_手順書_時期1_一次スクリーニング.docx"}, R1)[0] == 403            # 置けるのは統括委員会・事務局
@@ -658,7 +670,7 @@ def test_run_search_saves_and_imports_exact_lists(env, monkeypatch, tmp_path):
     plan = json.load(open(RS.PLAN, encoding="utf-8"))["searches"]
     p22 = next(s for s in plan if s["id"] == "P2-M2"); assert p22["confirmed"] and not p22["proposal"] and p22["query"].endswith("AND Mirogabalin") and p22["cq_name"] == "ガバペンチノイド(プレガバリン、ミロガバリン)による予防"   # 検索式は、共通+介入成分名(統括委員長の指示 2026-11-30)。ミロガバリンは MeSH の見出し語がないため、成分名
     assert len(plan) == 19 and sum(s["proposal"] for s in plan) == 0 and sum(s["confirmed"] for s in plan) == 19 and all(s["end"] == "2026/11/30" and s["full_query"].endswith(f'AND ("{s["start"]}"[dp] : "2026/11/30"[dp])') for s in plan)   # 検索期間は 2026年11月30日まで(統括委員長の指示 2026-11-30)
-    assert next(s for s in plan if s["id"] == "T1-M1")["start"] == "2021/12/13" and next(s for s in plan if s["id"] == "T1-M1")["query"].endswith('AND "Duloxetine Hydrochloride"[Mesh]') and next(s for s in plan if s["id"] == "P1-M1")["query"].endswith("AND goshajinkigan")
+    assert next(s for s in plan if s["id"] == "T1-M1")["start"] == "2021/12/13" and next(s for s in plan if s["id"] == "T1-M1")["query"].endswith('AND ("Duloxetine Hydrochloride"[Mesh] OR duloxetine)') and next(s for s in plan if s["id"] == "P1-M1")["query"].endswith("AND goshajinkigan")
     # 模擬の PubMed: 文献ごとに出版日を持ち、期間で絞る
     base = RS.s2d("2021/07/01"); DB = {"goshajinkigan": [(str(40000000 + i), base + __import__("datetime").timedelta(days=i * 37)) for i in range(25)], "Duloxetine": [(str(41000000 + i), RS.s2d("2022/01/01")) for i in range(3)]}
     def esearch(term, retstart=0, retmax=0):
@@ -874,18 +886,18 @@ def test_minds_forms_follow_the_official_template(env):
     w2 = wb["SR-5-1(2)"]; assert w2["A12"].value == "Kono T 2024 (PMID 41000001)" and w2["A13"].value in (None, "") and w2["B18"].value == "コメント（該当するセルに記入）" and {d_.formula1: str(d_.sqref) for d_ in w2.data_validations.dataValidation}['"0,-1,-2"'] == "C12:Q17"
     ws = W["SR-8"].active; assert [ws.cell(10, c_).value for c_ in range(1, 20)] == [o1, "RCT／7", -1, 0, -1, 0, 0, 0, 406, 147, 36.2, 420, 84, 20.0, None, None, None, "中(B)", None]                    # 統合値は、委員の記入だけ。人数は、SR-5 の記録の合計
     assert [ws.cell(11, c_).value for c_ in (1, 2, 5, 8, 9, 15, 16, 17, 18, 19, 20, 22)] == [o2, "RCT／1", -2, "+1", 100, "RR", "0.80", "0.60〜1.10", "弱(C)", 8, "委員のコメント", "1000人あたり 100人少ない"]
-    assert ws["A16"].value == "コメント（該当するセルに記入）" and ws["B17"].value.startswith("AI下書き(委員の承認前。SR-5 の AI下書き 6件を含む)\n人数: SR-5 の記録の合計(統計的な統合ではない)\nバイアスリスク: 盲検化の記載がない(PMID 41000002)") and ws["B18"].value == "2名の承認が一致"
+    assert ws["A16"].value == "コメント（該当するセルに記入）" and ws["B17"].value.startswith("AI下書き(委員の承認前。SR-5 の AI下書き 6件を含む)\n人数: SR-5 の記録の単純な合計\nバイアスリスク: 盲検化の記載がない(PMID 41000002)") and ws["B18"].value == "2名の承認が一致"
     ws = W["SR-9"].active; assert (ws["D3"].value, ws["E3"].value, ws["D9"].value, ws["D15"].value, ws["D19"].value, ws["D25"].value) == ("P1", "牛車腎気丸による予防", "牛車腎気丸", "予防", o1 + "(AI下書き。委員の承認前)", "盲検化の記載がない(PMID 41000002)") and ws["D35"].value == o2
     ws = W["SR-12"].active; assert (ws["C3"].value, ws["A11"].value, ws["L15"].value, ws["L18"].value, ws["F14"].value, ws["A20"].value, ws["L21"].value, ws["D20"].value, ws["J20"].value, ws["L24"].value) == \
         ("CIPNの予防(薬物療法および非薬物療法)", f"アウトカム1：{o1}\n(AI下書き。委員の承認前)", "中", None, "36.2％", f"アウトカム2：{o2}", "低", "RR 0.80（0.60〜1.10）", "1000人あたり 100人少ない", None)                      # 使わない枠の、記入例の語(高・中・低)は消す
-    assert "SR-5 確定 1件、AI下書き 6件" in W["SR-11"].active["A3"].value and "AI 採用候補で、委員の採否の結果がまだない文献 6件" in W["SR-11"].active["A3"].value
+    assert "SR-5 確定 1件、AI下書き 6件" in W["SR-11"].active["A3"].value and "AI 採用候補で、委員の採否の結果の記録の前の文献 6件" in W["SR-11"].active["A3"].value
     ws = W["RC-1"].active; z = zipfile.ZipFile(io.BytesIO(F["RC-1"])); ctrl = [n for n in z.namelist() if n.startswith("xl/ctrlProps/")]
     assert (ws["A4"].value, ws["A7"].value, ws["K17"].value, ws["A31"].value) == ("P1 牛車腎気丸による予防", "投与しないことを提案する\n(AI下書き。委員会の確認前)", "考慮 certainty\n(AI下書き。委員会の確認前)", "患者の価値観・希望: 考慮 values\n(AI下書き。委員会の確認前)\nコスト・資源: 考慮 cost\n(AI下書き。委員会の確認前)")
     assert len(ctrl) == 11 and not any(b"checked=" in z.read(n) for n in ctrl) and b"<controls>" in z.read("xl/worksheets/sheet1.xml") and ws["C14"].value == "A（強）"                         # 選択のボタンを残す。どれも選ばれていない
     ws = W["RC-4"].active; assert ws["C6"].value == "投与しないことを提案する\n(AI下書き。委員会の確認前)" and ws["D9"].value.startswith("1（強い）") and len([n for n in zipfile.ZipFile(io.BytesIO(F["RC-4"])).namelist() if "ctrlProp" in n]) == 8
     assert W["RC-5"].active["A3"].value == "推奨文案の AI下書き: 2026-12-03 作成。根拠: SR-8 2件(うち AI下書き 1件)、SR-5 確定 1件・AI下書き 8件。\n委員会の推奨文案: 記録なし。\n投票の記録: なし。"
-    H.put("ETD", "P1", {**H.get("ETD", "P1"), "rec_draft": "委員会の案", "strength": "4 行わないことを弱く推奨", "certainty": "C(弱)", "status": "協議中"}); r2 = call("GET", "/export/P1/forms")[1]["forms"]; G = {f["sheets"][0]: fetch(f["url"]) for f in r2}
-    assert openpyxl.load_workbook(io.BytesIO(G["RC-4"])).active["C6"].value == "委員会の案\n(委員会の案。状態: 協議中)\n推奨の強さ: 4 行わないことを弱く推奨、エビデンスの確実性: C(弱)(委員会の記録)"   # 委員会の記入があれば、AI下書きより優先する
+    H.put("ETD", "P1", {**H.get("ETD", "P1"), "rec_draft": "委員会の案", "strength": "4 行わないことを弱く推奨", "certainty": "C(弱)", "status": "提出済み"}); r2 = call("GET", "/export/P1/forms")[1]["forms"]; G = {f["sheets"][0]: fetch(f["url"]) for f in r2}
+    assert openpyxl.load_workbook(io.BytesIO(G["RC-4"])).active["C6"].value == "委員会の案\n(委員会の案。状態: 提出済み)\n推奨の強さ: 4 行わないことを弱く推奨、エビデンスの確実性: C(弱)(委員会の記録)"   # 委員会の記入があれば、AI下書きより優先する
     assert all(SD.same_xlsx(F[k], G[k]) for k in F if k not in ("RC-1", "RC-4", "RC-5")) and not SD.same_xlsx(F["RC-4"], G["RC-4"])                                                             # 記録が変わらない様式は、同じ内容(共有ドライブで置き換えない)
     r3 = call("GET", "/export/N3/forms")[1]["forms"]; assert [f["sheets"][0] for f in r3][-2:] == ["SR-12", "SR-15"] and not any(f["folder"] == "Chap6_推奨" for f in r3) and r3[-1]["name"] == "chap4_SR_15_鍼灸による予防.xlsx"   # FRQ は、推奨の様式を出さない
     assert not os.path.exists(os.path.join(HERE, "..", "api", "minds_forms", "SR-7.xlsx")) and sorted(f for f in os.listdir(os.path.join(HERE, "..", "api", "minds_forms")) if f.endswith(".parts.json")) == ["RC-1.parts.json", "RC-4.parts.json", "SR-2.parts.json"]
@@ -1017,21 +1029,21 @@ def test_home_shows_one_current_task_per_item_in_the_order_of_the_six_periods(en
     now = lambda who: {r["cq"]: (r["period"], [(it["label"], it.get("n")) for it in r["items"]]) for r in call("GET", "/dashboard", who=who)[1]["now"]}
     cur = lambda who=CHAIR: {c["id"]: c["now"] for c in call("GET", "/dashboard", who=who)[1]["cq"]}
     register_paper()                                                                                                    # 登録済みの論文が 1件ある(時期③の作業: 研究特性の承認、SR-5)
-    assert now(R1)["P1"][0] == "3" and {"研究特性の承認", "SR-5 未提出"} <= {l for l, _ in now(R1)["P1"][1]} and cur()["P1"] == "3"
+    assert now(R1)["P1"][0] == "3" and {"研究特性の承認", "SR-5 を提出する文献"} <= {l for l, _ in now(R1)["P1"][1]} and cur()["P1"] == "3"
     call("POST", "/screening/P1/candidates", {"source": "検索(PubMed)", "items": [{"pmid": f"5100000{i}", "title": f"t{i}"} for i in (1, 2, 3)]}, R1)
     # ① 一次の未判定がある間は、① だけを出す(登録済みの論文の SR-5 は、出さない)
-    assert now(R1)["P1"] == ("1", [("未判定", 3)]) and now(R2)["P1"] == ("1", [("未判定", 3)]) and cur()["P1"] == "1" and "P1" not in now(LEAD) and "P1" not in now(CHAIR)
+    assert now(R1)["P1"] == ("1", [("判定する文献", 3)]) and now(R2)["P1"] == ("1", [("判定する文献", 3)]) and cur()["P1"] == "1" and "P1" not in now(LEAD) and "P1" not in now(CHAIR)
     for pm, a, b in (("51000001", "採用", "採用"), ("51000002", "採用", "除外"), ("51000003", "除外", "除外")):
         call("PUT", f"/screening/P1/{pm}", {"stage": "s1", "decision": a, **({"reason": "がん患者でない"} if a == "除外" else {})}, R1); call("PUT", f"/screening/P1/{pm}", {"stage": "s1", "decision": b, **({"reason": "がん患者でない"} if b == "除外" else {})}, R2)
     # 一次の判定が分かれた文献がある: 担当と SR委員長に、① の作業として出す
     assert now(R1)["P1"] == ("1", [("判定が分かれた文献", 1)]) and now(LEAD)["P1"] == ("1", [("判定が分かれた文献", 1)]) and cur()["P1"] == "1"
     assert call("PUT", "/screening/P1/51000002/final", {"stage": "s1", "decision": "除外", "reason": "がん患者でない", "why": "協議の内容", "opinion": "第三者の意見", "opinion_by": "中川夏樹"}, R1)[0] == 200
     # ② 二次の未判定
-    assert now(R1)["P1"] == ("2", [("未判定", 1)]) and cur()["P1"] == "2" and "P1" not in now(LEAD)
-    call("PUT", "/screening/P1/51000001", {"stage": "s2", "decision": "採用"}, R1); assert now(R1)["P1"][0] == "3" and now(R2)["P1"] == ("2", [("未判定", 1)])   # 自分の残りが 0件になると、次の時期の作業に替わる
+    assert now(R1)["P1"] == ("2", [("判定する文献", 1)]) and cur()["P1"] == "2" and "P1" not in now(LEAD)
+    call("PUT", "/screening/P1/51000001", {"stage": "s2", "decision": "採用"}, R1); assert now(R1)["P1"][0] == "3" and now(R2)["P1"] == ("2", [("判定する文献", 1)])   # 自分の残りが 0件になると、次の時期の作業に替わる
     call("PUT", "/screening/P1/51000001", {"stage": "s2", "decision": "採用"}, R2)
     # ③ 二次で採用の文献の PDF の登録、研究特性の承認、SR-5
-    lab = dict(now(R1)["P1"][1]); assert now(R1)["P1"][0] == "3" and lab["PDF の登録を待つ採用文献"] == 1 and lab["研究特性の承認"] == 1 and lab["SR-5 未提出"] >= 1 and cur()["P1"] == "3"
+    lab = dict(now(R1)["P1"][1]); assert now(R1)["P1"][0] == "3" and lab["PDF を登録する採用文献"] == 1 and lab["研究特性の承認"] == 1 and lab["SR-5 を提出する文献"] >= 1 and cur()["P1"] == "3"
     # ⑤ EtD と ⑥ 投票は、前の時期の残りが 0件の項目だけ。ほかの項目は、① から始まる
     d = call("GET", "/dashboard")[1]; assert all(r["period"] != "5" for r in d["now"]) and d["periods"][5]["name"] == "推奨の投票"
     row = next(c for c in d["cq"] if c["id"] == "P2"); assert row["now"] in ("4", "5") and row["remain"] == 1                                    # 検索の記録も文献もない項目: 記録から数えた残りは、SR-8 の記入
@@ -1045,23 +1057,23 @@ def test_assigned_members_write_and_submit_the_etd_draft_of_their_item(env):
     G = dict(email="g@example.org", groups=("作成グループ",)); now = lambda who: {r["cq"]: (r["period"], [(it["label"], it.get("n")) for it in r["items"]]) for r in call("GET", "/dashboard", who=who)[1]["now"]}
     for o in H.get("CQ", "P1").get("outcomes") or []: H.put("SR8", f"P1#{o}", {"cq": "P1", "outcome": o, "certainty": "C(弱)"})                       # 時期①〜④の残りが 0件の項目にする
     row = next(c for c in call("GET", "/dashboard")[1]["cq"] if c["id"] == "P1"); assert row["now"] == "5"
-    # ホーム: 時期⑤の作業(EtD の下書きの提出)は、P1 の担当(元雄、菊池)に出る。担当でない委員(作成グループ、SR委員長、統括委員会)のホームには出ない
-    assert now(R1)["P1"] == ("5", [("EtD の下書きの提出", 1)]) and now(R2)["P1"] == ("5", [("EtD の下書きの提出", 1)]) and "P1" not in now(G) and "P1" not in now(LEAD) and "P1" not in now(CHAIR)
+    # ホーム: 時期⑤の作業(EtD の提出)は、P1 の担当(元雄、菊池)に出る。担当でない委員(作成グループ、SR委員長、統括委員会)のホームには出ない
+    assert now(R1)["P1"] == ("5", [("EtD の提出", 1)]) and now(R2)["P1"] == ("5", [("EtD の提出", 1)]) and "P1" not in now(G) and "P1" not in now(LEAD) and "P1" not in now(CHAIR)
     # 担当(SR委員だけの役割)が、P1 の EtD を保存する。担当でない項目と、確定は、行えない
     assert call("PUT", "/etd/P1", {"rec_draft": "担当が書いた推奨文案", "narrative": "担当が書いた解説。", "considerations": {}}, R1)[0] == 200
     assert call("PUT", "/etd/P2", {"rec_draft": "x"}, R1)[0] == 403 and call("POST", "/etd/P2/draft", {}, R1)[0] == 403 and call("PUT", "/etd/P1", {"status": "確定"}, R1)[0] == 403
     e = call("GET", "/etd/P1", who=R2)[1]["etd"]; assert e["rec_draft"] == "担当が書いた推奨文案" and e.get("status", "下書き") == "下書き"
     adm = call("GET", "/vote")[1]["admin"]; r1 = next(x for x in adm["etd"] if x["cq"] == "P1"); assert r1["rec"] and r1["narrative"] == 9 and r1["status"] == "下書き"   # 記入だけ(状態は下書き): 投票の画面は、提出を待つ項目として数える
-    assert any("EtD の下書きの提出を待つ項目が 10件" in b for b in adm["blockers"])
-    # もう 1人の担当が、同じ記録を直し、状態を「協議中」にして保存する(提出)。記録は、項目ごとに 1つ
-    assert call("PUT", "/etd/P1", {"rec_draft": "担当 2名でまとめた推奨文案", "status": "協議中"}, R2)[0] == 200
-    e = call("GET", "/etd/P1")[1]["etd"]; assert e["rec_draft"] == "担当 2名でまとめた推奨文案" and e["narrative"] == "担当が書いた解説。" and e["status"] == "協議中"
-    adm = call("GET", "/vote")[1]["admin"]; assert any("EtD の下書きの提出を待つ項目が 9件" in b for b in adm["blockers"]) and next(x for x in adm["etd"] if x["cq"] == "P1")["status"] == "協議中"
+    assert any("担当の委員が EtD を提出する CQ が 10件" in b for b in adm["blockers"])
+    # もう 1人の担当が、同じ記録を直し、状態を「提出済み」にして保存する(提出)。記録は、項目ごとに 1つ
+    assert call("PUT", "/etd/P1", {"rec_draft": "担当 2名でまとめた推奨文案", "status": "提出済み"}, R2)[0] == 200
+    e = call("GET", "/etd/P1")[1]["etd"]; assert e["rec_draft"] == "担当 2名でまとめた推奨文案" and e["narrative"] == "担当が書いた解説。" and e["status"] == "提出済み"
+    adm = call("GET", "/vote")[1]["admin"]; assert any("担当の委員が EtD を提出する CQ が 9件" in b for b in adm["blockers"]) and next(x for x in adm["etd"] if x["cq"] == "P1")["status"] == "提出済み"
     assert "P1" not in now(R1) and "P1" not in now(R2)                                                                                                # 提出の後は、担当のホームから、時期⑤の行が消える
     a = [x for x in call("GET", "/audit")[1] if x["action"] == "EtDの更新" and x["target"] == "牛車腎気丸による予防"]; assert {x["actor"] for x in a} == {"元雄良治", "菊池健"}  # 保存した委員と日時は、作成経過の記録に残る
     # 作成グループ、SR委員長、統括委員会の委員は、これまでどおり、全ての項目を保存できる
     assert call("PUT", "/etd/P2", {"rec_draft": "作成グループの記入"}, G)[0] == 200 and call("PUT", "/etd/P2", {"rec_draft": "SR委員長の記入"}, LEAD)[0] == 200
-    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert "const ed = isGroup() || own({ id: cqid });" in js   # 画面の記入欄も、担当に開く
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert "const ed = (isGroup() || own({ id: cqid })) && (st !== \"確定\" || can(\"統括委員会\"));" in js   # 画面の記入欄も、担当に開く(確定した記録を変えるのは、統括委員会)
     assert ("手順書_時期5", "SR委員", H.SR_READ) in H.DOCS                                                                                              # 時期⑤の手順書は、SR委員にも配る
 
 
@@ -1181,7 +1193,7 @@ def test_docs_missing_list_and_setup_verify(env):
         def call(self, method, path, body=None): return call(method, path, body)[1]
     res = SP.verify(Tok()); ok = {m.split(":")[0]: o for o, m in res}
     assert ok["手順書・Scope"] is False and ok["2023年版の総論の本文"] is False and ok["2023年版の CQ の記述"] is False and "手順書_時期1" in [m for o, m in res if m.startswith("手順書")][0]
-    for n in ("2_統括委員会の検討事項.docx", "3_SR委員長の業務手順.docx", "4_手順書_時期1_一次スクリーニング.docx", "4_手順書_時期2_二次スクリーニング・ハンドサーチ.docx", "4_手順書_時期3_論文の登録・研究特性・SR-5.docx", "4_手順書_時期4_SR-8.docx", "4_手順書_時期5_EtD.docx", "4_手順書_時期6_推奨の投票.docx",
+    for n in ("3_SR委員長の業務手順.docx", "4_手順書_時期1_一次スクリーニング.docx", "4_手順書_時期2_二次スクリーニング・ハンドサーチ.docx", "4_手順書_時期3_論文の登録・研究特性・SR-5.docx", "4_手順書_時期4_SR-8.docx", "4_手順書_時期5_EtD.docx", "4_手順書_時期6_推奨の投票.docx",
               "5_総論の執筆者の手順書.docx", "7_論文PDFの入手と登録の手順.docx", "6_用語の定義.docx"): boto3.client("s3").put_object(Bucket=H.BUCKET, Key="docs/" + n, Body=b"x")
     plan = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8"))
     for n in ["SC-1_a.xlsx", "SC-2_a.xlsx", "SC-3_a.xlsx"] + [f"SC-4_{i['名称']}.xlsx" for i in plan["SR項目"] + plan["FRQ項目"]]: boto3.client("s3").put_object(Bucket=H.BUCKET, Key="scope/" + n, Body=b"x")
@@ -1296,7 +1308,7 @@ def test_documents_open_in_browser_with_drive_links(env, tmp_path):
     import importlib, urllib.parse
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SD = importlib.import_module("sync_drive"); s3c = boto3.client("s3"); root = os.path.join(HERE, "..", "..")
     src = {"SC-3_スコープ.xlsx": os.path.join(root, "scope", "out", "minds", "SC-3_スコープ.xlsx"), "SC-2_診療アルゴリズム.xlsx": os.path.join(root, "scope", "out", "minds", "SC-2_診療アルゴリズム.xlsx"),
-           "4_手順書_時期1_一次スクリーニング.docx": os.path.join(root, "manuals", "out", "4_手順書_時期1_一次スクリーニング.docx"), "2_統括委員会の検討事項.docx": os.path.join(root, "manuals", "out", "2_統括委員会の検討事項.docx")}
+           "4_手順書_時期1_一次スクリーニング.docx": os.path.join(root, "manuals", "out", "4_手順書_時期1_一次スクリーニング.docx"), "3_SR委員長の業務手順.docx": os.path.join(root, "manuals", "out", "3_SR委員長の業務手順.docx")}
     for n, f in src.items():
         c, r = call("POST", "/docs/upload-url", {"filename": n}); assert c == 200; s3c.put_object(Bucket=H.BUCKET, Key=r["key"], Body=open(f, "rb").read())
     q = lambda **kw: "/docs/view?" + urllib.parse.urlencode(kw)
@@ -1310,7 +1322,7 @@ def test_documents_open_in_browser_with_drive_links(env, tmp_path):
     c, v2 = call("GET", q(name="SC-2_診療アルゴリズム.xlsx")); t2 = [x.get("v", "") for row in v2["sheets"][0]["rows"] for x in row if x]; assert "薬物療法による予防(CQ)" in t2 and not any("カルニチン" in x for x in t2)
     c, d = call("GET", q(doc="手順書_時期1"), who=R1); assert c == 200 and d["kind"] == "docx" and d["name"] == "4_手順書_時期1_一次スクリーニング.docx"
     kinds = {b["t"] for b in d["blocks"]}; assert {"title", "h1", "p", "li", "table"} <= kinds and any(b["t"] == "h2" and "手順1 一次スクリーニング" in b["text"] for b in d["blocks"])
-    assert call("GET", q(name="2_統括委員会の検討事項.docx"), who=R1)[0] == 404 and call("GET", q(name="2_統括委員会の検討事項.docx"))[0] == 200   # 役割で見えない文書は、表示もしない
+    assert call("GET", q(name="3_SR委員長の業務手順.docx"), who=R1)[0] == 404 and call("GET", q(name="3_SR委員長の業務手順.docx"))[0] == 200   # 役割で見えない文書は、表示もしない
     assert call("GET", q(name="ない.xlsx"))[0] == 404 and call("GET", q(doc=""))[0] == 404 and call("GET", q(doc="SC-3"), who=R1)[0] == 404
     assert call("GET", q(name="SC-3_スコープ.xlsx"), who=dict(email="x@example.org", groups=()))[0] == 403           # 承認前の利用者には出さない
     # Google Drive のリンク: 統括委員会・事務局だけが登録できる。drive.google.com 以外の URL は登録しない
@@ -1331,9 +1343,9 @@ def test_documents_open_in_browser_with_drive_links(env, tmp_path):
         return {"SC-3_スコープ.xlsx": "1AbCdEfGhIjKlMnOpQrStUvWxYz012345", "SC-2_診療アルゴリズム.xlsx": "1ZZZdEfGhIjKlMnOpQrStUvWxYz0SC2xx", "4_手順書_時期1_一次スクリーニング.docx": "1MMMdEfGhIjKlMnOpQrStUvWxYz0man4x"}.get(base)
     slept = []; placed = {x["name"]: (os.path.join(drive, x["name"]), x["drive"]) for x in call("GET", "/docs?kind=all")[1]}
     new, pending, seen = SD.register_links(Tok(), placed, ids=ids, wait=60, sleep=slept.append)
-    assert seen and new == 2 and pending == ["2_統括委員会の検討事項.docx"] and slept and sum(slept) <= 60    # SC-3 は登録済みのため、新規は SC-2 と手順書。ID のないファイルは未登録
+    assert seen and new == 2 and pending == ["3_SR委員長の業務手順.docx"] and slept and sum(slept) <= 60    # SC-3 は登録済みのため、新規は SC-2 と手順書。ID のないファイルは未登録
     got = {x["name"]: x["drive"] for x in call("GET", "/docs?kind=all")[1]}; assert got["SC-2_診療アルゴリズム.xlsx"] == "https://drive.google.com/file/d/1ZZZdEfGhIjKlMnOpQrStUvWxYz0SC2xx/view" and got["4_手順書_時期1_一次スクリーニング.docx"].endswith("/view")
-    slept3 = []; late = lambda p: ("1LateLateLateLateLateLateLateLate00" if sum(slept3) >= 120 else "local-x") if os.path.basename(p).startswith("2_") else ids(p)
+    slept3 = []; late = lambda p: ("1LateLateLateLateLateLateLateLate00" if sum(slept3) >= 120 else "local-x") if os.path.basename(p).startswith("3_") else ids(p)
     assert SD.register_links(Tok(), placed, ids=late, sleep=slept3.append)[1] == [] and 120 <= sum(slept3) <= 300                    # 同期に 2分かかっても、待って登録する(もう一度実行しなくてよい)
     slept2 = []; assert SD.register_links(Tok(), placed, ids=lambda p: None, wait=60, sleep=slept2.append) == (0, sorted(placed), False) and not slept2    # ID を読めないフォルダ(Google Drive for desktop の外)では、待たない
     SD.sync(Tok(), drive, fetch=fetch, ids=lambda p: None)                                                               # 転送そのものは、ID を読めなくても完了する
@@ -1405,7 +1417,7 @@ def test_member_manuals_state_only_decided_facts():
         out = []
         for b in viewer.docx_view(open(f, "rb").read())["blocks"]: out += [c["v"] for r in b["rows"] for c in r] if b["t"] == "table" else [b["text"]]
         return "\n".join(out)
-    d = os.path.join(HERE, "..", "..", "manuals", "out"); docs = {os.path.basename(f): text(f) for f in glob.glob(os.path.join(d, "*.docx"))}; assert len(docs) == 11   # 操作マニュアル、検討事項、SR委員長、時期ごとの手順書 6件、総説、論文PDF
+    d = os.path.join(HERE, "..", "..", "manuals", "out"); docs = {os.path.basename(f): text(f) for f in glob.glob(os.path.join(d, "*.docx"))}; assert len(docs) == 10   # 操作マニュアル、SR委員長、時期ごとの手順書 6件、総論、論文PDF(統括委員会の検討事項は、2026-12-10 に除いた)
     for n, t in docs.items():
         for ng in ("更新検索を行う", "検索の更新", "事務局が保管", "2027年3月に更新"): assert ng not in t, (n, ng)
         for ng in ("もう1名が確認", "1名が記入し", "確認して提出", "ポータルに戻らない(転送はポータルからドライブへの一方向)"): assert ng not in t, (n, ng)   # 研究特性・SR-5・SR-8 は、AI下書き → 2名がそれぞれ承認(統括委員長の決定 2026-11-27)
@@ -1428,8 +1440,8 @@ def test_member_manuals_state_only_decided_facts():
         assert f"この手順書は、時期{'①②③④⑤⑥'[i - 1]} の手順です" in PD[i] and "作業の順番は、① 一次スクリーニング → ② 二次スクリーニング・ハンドサーチ → ③ 論文の登録・研究特性・SR-5 → ④ SR-8 → ⑤ EtD → ⑥ 推奨の投票 です" in PD[i]
         assert ("次の時期" in PD[i]) == (i < 6), i
     # ほかの時期の作業を、混ぜない
-    for i, ngs in {1: ("二次 未判定", "PMID を入力欄に入れる", "SR-5 個別研究評価", "SR-8 エビデンス総体", "投票する"), 2: ("AI 採用候補", "研究特性を編集", "SR-8 エビデンス総体", "投票する"), 3: ("AI 採用候補", "二次 未判定", "SR-5 の単純合計を入力", "投票する"),
-                   4: ("AI 採用候補", "二次 未判定", "研究特性を編集", "投票する"), 5: ("AI 採用候補", "二次 未判定", "研究特性を編集", "投票する"), 6: ("AI 採用候補", "二次 未判定", "研究特性を編集", "入力欄に写す")}.items():
+    for i, ngs in {1: ("二次 判定する文献", "PMID を入力欄に入れる", "SR-5 個別研究評価", "SR-8 エビデンス総体", "投票する"), 2: ("AI 採用候補", "研究特性を編集", "SR-8 エビデンス総体", "投票する"), 3: ("AI 採用候補", "二次 判定する文献", "SR-5 の単純合計を入力", "投票する"),
+                   4: ("AI 採用候補", "二次 判定する文献", "研究特性を編集", "投票する"), 5: ("AI 採用候補", "二次 判定する文献", "研究特性を編集", "投票する"), 6: ("AI 採用候補", "二次 判定する文献", "研究特性を編集", "入力欄に写す")}.items():
         for ng in ngs: assert ng not in PD[i], (i, ng)
     op = docs["1_操作マニュアル.docx"]; assert "3. 作業の順番" in op and "投票する" not in op and "AI 採用候補" not in op and all(f"時期{m}" in op for m in "①②③④⑤⑥") and "残りがある最初の時期の作業が出ます" in op
     assert "担当の先生 2名の判定が同じとき、その判定が結果になります" in PD[1] and "担当の先生 2名の判定が同じとき、その判定が結果になります" in PD[2] and "担当の先生 2名の承認の内容が同じとき、確定します" in PD[3] and "担当の先生 2名の承認の内容が同じとき、確定します" in PD[4] and "0 と -1 の 2段階で評価します" in PD[3]
@@ -1444,11 +1456,11 @@ def test_member_manuals_state_only_decided_facts():
     for it in plan_["SR項目"] + plan_["FRQ項目"]: assert it["名称"] in sr and "・".join(H.full_names(it["担当"]) + (["公募"] if it.get("公募") else [])) in sr, it["名称"]     # 誰が担当かを、名簿の氏名(フルネーム)で示す
     assert all(len(t) < 1700 for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}   # 長くしない
     # 投票の手順書(時期⑥)は、誰が開始し、誰が投票し、誰が終了し、何が決まるかを書く(統括委員長の指摘 2026-12-07)。「会議は開きません」は誤り
-    for must in ("統括委員会が、全ての CQ の EtD の下書きの提出と、委員の COI を確認して、投票を開始します", "投票者は、統括委員会が COI を確認した、統括委員会と作成グループの委員です", "統括委員会が、投票を終了します", "ポータルが、CQ ごとに票を集計し、推奨の強さの成立を判定します",
+    for must in ("統括委員会が、全ての CQ の EtD の提出(投票可能)と、委員の COI を確認して、投票を開始します", "参加した委員(1〜5 のどれかに投票した委員)が、投票者の 75% 以上。棄権は、参加の人数の外です", "投票者は、統括委員会が COI を確認した、統括委員会と作成グループの委員です", "統括委員会が、投票を終了します", "ポータルが、CQ ごとに票を集計し、推奨の強さの成立を判定します",
                  "最多の選択肢が、棄権を除いた票の 80% 以上", "不成立の CQ は、統括委員会が、次の回の投票を開始します", "FRQ の 5項目は、投票の対象外です"): assert must in PD[6], must
     # 会議についての文は、置かない(統括委員長の指摘 2026-12-07:「Minds の会議の記載など存在しない。投票は全ての原稿が集まったあと　実施する。」)。開く、開かないの、どちらも書かない
     assert not any("会議" in t for n, t in docs.items() if n.startswith("4_")) and "会議" not in open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
-    assert "投票は、全ての CQ の EtD の下書きが集まった後に、実施します" in PD[5]
+    assert "統括委員会が、全ての CQ(10項目)の提出を確認して、時期⑥ 推奨の投票を開始します" in PD[5] and "「下書き保存」" in PD[5] and "「提出」を押します。CQ は、投票可能になります" in PD[5]
     # 項目の原稿(EtD)を書く委員は、その項目の担当(企画書「2.執筆担当」。統括委員長の指摘 2026-12-07:「未定の担当は存在しないはず」)
     assert "ご担当の項目の原稿(推奨文案、考慮事項、解説)は、SR を行った担当の先生が、共同で作成します" in PD[5] and "3. 共同で作成するとき" in PD[5] and "SR委員の先生方へ" in PD[5] and "ご担当の項目の EtD(推奨文案、考慮事項、解説)の下書きを作成します" in PD[4]
     assert "統括委員会・作成グループ | EtD・推奨" not in docs["1_操作マニュアル.docx"] and "⑤ EtD" in docs["1_操作マニュアル.docx"]
@@ -1562,7 +1574,7 @@ def test_update_editions_are_created_edited_in_drive_and_combined(env, tmp_path,
     us = call("GET", "/update")[1]; by = {u["unit"]: u for u in us}; assert len([u for u in us if u["kind"] == "総論"]) == len(plan["総論"]) and len([u for u in us if u["kind"] == "CQ・FRQ"]) == 15 and "key" not in us[0]
     assert by["soron/B"]["name"] == "総論B_症候学的分類_Update版.docx" and by["soron/B"]["source"] == "依頼書(2023年版の全文)" and by["soron/K"]["url"] == "" and by["cq/P1"]["name"] == "推奨_牛車腎気丸による予防_Update版.docx" and by["cq/P1"]["source"] == "ポータルの記録から作成"
     t = text(fetch(by["cq/P1"]["url"])); assert "薬物療法による予防: 牛車腎気丸" in t and "牛車腎気丸を投与しないことを提案する" in t and "2023年版の記述である。改訂して" in t and "PMID 60000001" in t
-    assert call("PUT", "/etd/P1", {"rec_draft": "2028年版の推奨文案。", "strength": "4 行わないことを弱く推奨", "certainty": "C(弱)", "narrative": "2028年版の解説。", "considerations": {}, "scope_note": "", "status": "協議中"}, G)[0] == 200
+    assert call("PUT", "/etd/P1", {"rec_draft": "2028年版の推奨文案。", "strength": "4 行わないことを弱く推奨", "certainty": "C(弱)", "narrative": "2028年版の解説。", "considerations": {}, "scope_note": "", "status": "提出済み"}, G)[0] == 200
     t = text(fetch(call("GET", "/update")[1][[u["unit"] for u in us].index("cq/P1")]["url"])); assert "2028年版の推奨文案。" in t and "2028年版の解説。" in t and "参考: 2023年版の推奨文" in t and "2023年版の記述である。改訂して" not in t
     assert [u["unit"] for u in call("GET", "/update", who=R1)[1] if u["kind"] == "総論"] == [] and len(call("GET", "/update", who=R1)[1]) == 15          # SR委員には、総論を出さない
     assert call("POST", "/update/cq/P1/upload-url", {}, R1)[0] == 403 and call("GET", "/sync/state", who=R1)[0] == 403
@@ -1584,7 +1596,7 @@ def test_update_editions_are_created_edited_in_drive_and_combined(env, tmp_path,
     eB = edit(pB, "自律神経障害に分類される", "自律神経障害に分類される(総論の執筆者が共有ドライブで改訂)"); eC = edit(pC, "2028年版の解説。", "2028年版の解説(作成グループが共有ドライブで改訂)。")
     r = run(dry=True); assert sorted(os.path.basename(x) for x in r["pushed"]) == ["推奨_牛車腎気丸による予防_Update版.docx", "総論B_症候学的分類_Update版.docx"] and not ups     # --dry-run は、表示だけ
     r = run(); assert sorted(ups) == ["soron/B/総論B_Update版.docx", "update/cq/P1/Update版.docx"] and open(pB, "rb").read() == eB and open(pC, "rb").read() == eC
-    sB = next(x for x in call("GET", "/soron")[1] if x["key"] == "B"); assert sB["file"] == "総論B_Update版.docx" and sB["file_by"] == "共有ドライブで編集" and sB["status"] == "執筆中"   # 総論は、原稿の新しい版になる
+    sB = next(x for x in call("GET", "/soron")[1] if x["key"] == "B"); assert sB["file"] == "総論B_Update版.docx" and sB["file_by"] == "共有ドライブで編集" and sB["status"] == "提出前"   # 総論は、原稿の新しい版になる(状態は、執筆者が「提出」を押すまで、提出前)
     by = {u["unit"]: u for u in call("GET", "/update")[1]}; assert by["soron/B"]["source"] == "原稿" and by["cq/P1"]["source"] == "共有ドライブで編集" and fetch(by["cq/P1"]["url"]) == eC
     c, v = call("GET", "/update/view?unit=cq/P1", who=R1); assert c == 200 and v["kind"] == "docx" and any("作成グループが共有ドライブで改訂" in b.get("text", "") for b in v["blocks"]) and v["name"] == "推奨_牛車腎気丸による予防_Update版.docx"
     assert call("GET", "/update/view?unit=soron/B", who=R1)[0] == 404 and call("GET", "/update/view?unit=soron/B")[0] == 200
@@ -1595,13 +1607,13 @@ def test_update_editions_are_created_edited_in_drive_and_combined(env, tmp_path,
     call("PUT", "/etd/T1", {"rec_draft": "デュロキセチンの新しい推奨文案。", "considerations": {}, "status": "下書き"}, G); r = run()
     assert [os.path.basename(x) for x in r["placed"] if "デュロキセチンによる治療_Update" in x] == ["推奨_デュロキセチンによる治療_Update版.docx"] and open(pD, "rb").read() != before and "デュロキセチンの新しい推奨文案。" in text(open(pD, "rb").read())
     # 5. 両方が変わったとき(ポータルで EtD を直し、共有ドライブでも編集): 共有ドライブの編集を残し、ポータルに反映する
-    call("PUT", "/etd/P1", {"rec_draft": "ポータルで直した推奨文案。", "considerations": {}, "status": "協議中"}, G); eC2 = edit(pC, "作成グループが共有ドライブで改訂", "作成グループが共有ドライブで再び改訂"); r = run()
+    call("PUT", "/etd/P1", {"rec_draft": "ポータルで直した推奨文案。", "considerations": {}, "status": "提出済み"}, G); eC2 = edit(pC, "作成グループが共有ドライブで改訂", "作成グループが共有ドライブで再び改訂"); r = run()
     assert open(pC, "rb").read() == eC2 and fetch({u["unit"]: u for u in call("GET", "/update")[1]}["cq/P1"]["url"]) == eC2
     # 6. 結合した草案(Word): 作成方法、総論の本文、CQ ごとの推奨、FRQ。共有ドライブで編集した本文が入る。依頼の文(「ご依頼の内容」)は入らない
     c, r = call("GET", "/export/guideline", who=R1); assert c == 200 and r["key"].endswith("ガイドライン草案.docx"); data = s3c.get_object(Bucket=H.BUCKET, Key=r["key"])["Body"].read(); v = viewer.docx_view(data); t = text(data)
     assert [b["text"] for b in v["blocks"] if b["t"] == "h1"] == ["1. 作成方法", "2. 総論", "3. 推奨(CQ)", "4. FRQ(Future Research Question)"]
     heads = [b["text"] for b in v["blocks"] if b["t"] == "h2"]; assert "B. 症候学的分類" in heads and "薬物療法による予防: 牛車腎気丸による予防" in heads and len([h for h in heads if ": " in h]) == 15
-    for s_ in (plan["タイトル"], "総論の執筆者が共有ドライブで改訂", "作成グループが共有ドライブで再び改訂", "デュロキセチンの新しい推奨文案。", "2021/07/01〜2026/10/01", "未記入", "PMID 60000001"): assert s_ in t, s_
+    for s_ in (plan["タイトル"], "総論の執筆者が共有ドライブで改訂", "作成グループが共有ドライブで再び改訂", "デュロキセチンの新しい推奨文案。", "2021/07/01〜2026/10/01", "記入前", "PMID 60000001"): assert s_ in t, s_
     assert "ご依頼の内容" not in t and "事務局からの注記" not in t and "2023年版の全文の収載について" not in t and not re.search(r"(?<![A-Za-z0-9])[PNTF]\d(?![A-Za-z0-9])", t)
     assert zipfile.ZipFile(io.BytesIO(data)).testzip() is None and open(os.path.join(folder, "ガイドライン草案(結合).docx"), "rb").read() != b""
     # 7. 以前の置き場所(依頼書/)で編集されていた総論は、Update 版として引き継ぐ(編集を失わない)
@@ -1666,7 +1678,10 @@ def test_renamed_items_keep_their_files_in_drive(env, tmp_path):
     s3c.put_object(Bucket=H.BUCKET, Key="scope/SC-4_鍼灸による予防.xlsx", Body=b"x"); d = next(x for x in call("GET", "/docs?kind=all")[1] if x["name"] == "SC-4_鍼灸による予防.xlsx"); assert d["old_names"] == ["SC-4_鍼灸(予防).xlsx"]
     s3c.put_object(Bucket=H.BUCKET, Key="scope/SC-4_運動による治療.xlsx", Body=b"x"); s3c.put_object(Bucket=H.BUCKET, Key="scope/SC-4_運動(治療).xlsx", Body=b"old"); sc = [x for x in call("GET", "/docs?kind=scope")[1] if x["name"].startswith("SC-4_運動")]
     assert [(x["name"], x["old_names"]) for x in sc] == [("SC-4_運動による治療.xlsx", ["SC-4_運動(治療).xlsx"])]   # 一覧には、新しい名称のファイルだけを出す(以前の名称のファイルが残っていても、出さない)
-    s3c.put_object(Bucket=H.BUCKET, Key="docs/2_統括委員会の検討事項.docx", Body=b"x"); d = next(x for x in call("GET", "/docs?kind=all")[1] if x["name"] == "2_統括委員会の検討事項.docx"); assert d["old_names"] == ["2_統括委員会へのお願い_スケジュールとアプリの精査.docx"]   # 名前を変えた文書は、共有ドライブのファイルの名前を変える
+    s3c.put_object(Bucket=H.BUCKET, Key="docs/5_総論の執筆者の手順書.docx", Body=b"x"); d = next(x for x in call("GET", "/docs?kind=all")[1] if x["name"] == "5_総論の執筆者の手順書.docx"); assert d["old_names"] == ["5_総説執筆者の手順書.docx"]   # 名前を変えた文書は、共有ドライブのファイルの名前を変える
+    # 除いた文書(統括委員会の検討事項。統括委員長の決定 2026-12-10)は、一覧に出さず、ポータルの保存場所から除く
+    s3c.put_object(Bucket=H.BUCKET, Key="docs/2_統括委員会の検討事項.docx", Body=b"x"); assert not [x for x in call("GET", "/docs?kind=all")[1] if "検討事項" in x["name"]]
+    assert call("POST", "/docs/retire", {}, R1)[0] == 403 and call("POST", "/docs/retire", {})[1]["removed"] == ["2_統括委員会の検討事項.docx"] and call("POST", "/docs/retire", {})[1]["removed"] == [] and not s3c.list_objects_v2(Bucket=H.BUCKET, Prefix="docs/2_").get("Contents")
     fm = call("GET", "/export/N3/forms?sync=1")[1]["forms"]; assert fm[0]["name"] == "chap4_SR_1_鍼灸による予防.xlsx" and fm[0]["old_names"] == ["chap4_SR_1_鍼灸(予防).xlsx"] and call("GET", "/export/F1/forms?sync=1")[1]["forms"][0]["old_names"] == [] and call("GET", "/export/P1/forms?sync=1")[1]["forms"][0]["old_names"] == ["chap4_SR_1_牛車腎気丸.xlsx"]
     assert os.path.exists(os.path.join(HERE, "..", "..", "soron", "out", "総論J_2_薬物療法の考え方(実際の処方)デュロキセチン.docx")) and not os.path.exists(os.path.join(HERE, "..", "..", "soron", "out", "総論J_2_デュロキセチン.docx"))
     SD.RENAMED.clear()
@@ -1682,7 +1697,7 @@ def test_notation_is_the_same_in_documents_and_screens(env):
     def text(path):
         x = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")
         return re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", x))
-    docs = {os.path.basename(f): text(f) for d in ("manuals", "procedures", "soron") for f in sorted(glob.glob(os.path.join(root, d, "out", "*.docx")))}; assert len(docs) == 11 + 1 + 19
+    docs = {os.path.basename(f): text(f) for d in ("manuals", "procedures", "soron") for f in sorted(glob.glob(os.path.join(root, d, "out", "*.docx")))}; assert len(docs) == 10 + 1 + 19
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); html = open(os.path.join(HERE, "..", "web", "index.html"), encoding="utf-8").read()
     shown = re.sub(r"(?m)^\s*//.*$|\s{2,}//.*$|/\*.*?\*/", "", js, flags=re.S) + html
     spaced = re.compile(r"(?:\d|\}) (?:件|名|項目|つ|段階|回|票|行(?![わうい])|区分|段落)")
@@ -1694,7 +1709,7 @@ def test_notation_is_the_same_in_documents_and_screens(env):
     assert not [n for n, t in docs.items() if "総説執筆者" in t or "総説(総論)" in t]   # 総論の依頼書の、依頼の文も同じ
     # 手順書の名前
     names = sorted(n for n in docs if not n.startswith("総論")); nums = [n.split("_")[0] for n in names]
-    assert [n for n in names if n[0] in "567"] == ["5_総論の執筆者の手順書.docx", "6_用語の定義.docx", "7_論文PDFの入手と登録の手順.docx"] and sorted(set(nums)) == ["1", "2", "3", "4", "5", "6", "7"] and nums.count("4") == 6
+    assert [n for n in names if n[0] in "567"] == ["5_総論の執筆者の手順書.docx", "6_用語の定義.docx", "7_論文PDFの入手と登録の手順.docx"] and sorted(set(nums)) == ["1", "3", "4", "5", "6", "7"] and nums.count("4") == 6   # 2(統括委員会の検討事項)は、2026-12-10 に除いた
     assert "総論の執筆者の手順書\n" in docs["5_総論の執筆者の手順書.docx"] and "論文PDFの入手と登録の手順\n" in docs["7_論文PDFの入手と登録の手順.docx"]
     assert docs["1_操作マニュアル.docx"].count("「総論の執筆者の手順書」") == 2 and all("「総論の執筆者の手順書」" in t for n, t in docs.items() if n.startswith("総論")) and 'manual("3. 手順", "総論の執筆者の手順書")' in js
     # ポータルの一覧: 新しい名前のファイルだけを出す。共有ドライブのファイルの名前を変えるために、以前の名前を付ける
@@ -1769,7 +1784,7 @@ def test_soron_h_is_assigned_to_funasaka(env):
     m = next(x for x in call("GET", "/users")[1] if x["name"] == "船坂知華子"); assert (m["roles"], m["cqs"], m["soron"], m["accounts"]) == (["総説執筆者"], [], ["H"], [])
     # 船坂知華子の記録に登録したアカウントは、総論 H を変更できる。他の総論は、変更できない
     W = dict(email="funasaka@example.org", groups=("総説執筆者",)); c, r = call("POST", "/users", {"id": m["id"], "email": W["email"]}); assert c == 200 and (r["roles"], r["soron"]) == (["総説執筆者"], ["H"]) and len(r["accounts"]) == 1
-    assert call("PUT", "/soron/H", {"status": "執筆中"}, W)[1]["status"] == "執筆中" and call("PUT", "/soron/M", {"status": "執筆中"}, W)[0] == 403
+    assert call("PUT", "/soron/H", {"note": "執筆を始めた"}, W)[1]["note"] == "執筆を始めた" and call("PUT", "/soron/M", {"note": "x"}, W)[0] == 403
     assert [x["key"] for x in call("GET", "/dashboard", who=W)[1]["my_soron"]] == ["H"]
     # 以前の版で作った記録(総論 H が華井明子)は、プログラムが変えない。setup_portal.sh が、企画書と違う記録として氏名を表示する
     h = next(x for x in call("GET", "/users")[1] if x["name"] == "華井明子"); hp = H.member_plan("華井明子")
@@ -1853,23 +1868,23 @@ def test_account_is_registered_when_a_name_is_selected_at_first_login(env, monke
 
 
 def test_electronic_vote(env):
-    """電子投票(統括委員長の指示 2026-12-07): 全ての CQ(推奨を作る 10項目。FRQ は対象に入れない)を 1回で投票する。開始は、統括委員会が、全ての CQ の EtD の下書きの提出と、委員の COI を確認した後。
+    """電子投票(統括委員長の指示 2026-12-07): 全ての CQ(推奨を作る 10項目。FRQ は対象に入れない)を 1回で投票する。開始は、統括委員会が、全ての CQ の EtD の提出と、委員の COI を確認した後。
     投票者は、COI を確認した統括委員会・作成グループの委員(項目ごとに、SR担当と COI を除く)。1人 1回・投票の後は確定・無記名。終了まで集計は見えない。
-    成立(項目ごと): 投票した委員が投票者の 75%以上、最多の選択肢が、棄権を除いた票の 80%以上。最大 3回"""
+    成立(項目ごと): 参加した委員(1〜5 のどれかに投票した委員)が投票者の 75%以上、最多の選択肢が、棄権を除いた票の 80%以上。最大 3回"""
     G = lambda i: dict(email=f"g{i}@example.org", groups=("作成グループ",))
     for i, nm in enumerate(["荒尾晴惠", "神林祐子", "内藤陽一", "中島寿久", "縄田修一"], 1): assert reg(G(i), nm, cqs=["P1"] if i == 5 else [])[0] == 200   # g5 は、P1 の記録を変更できる(SR担当)
     reg(dict(email="jimu@example.org", groups=("事務局",)), "事務")
     ids = [c["id"] for c in H.in_plan_order(H.query("CQ")) if c.get("kind") != "FRQ"]; M = {i: mid(nm) for i, nm in enumerate(["荒尾晴惠", "神林祐子", "内藤陽一", "中島寿久", "縄田修一"], 1)}; MC = mid("華井明子"); assert len(ids) == 10 and ids[:2] == ["P1", "P2"] and len(H.query("CQ")) == 15
     assert call("POST", "/vote/open", {"etd_checked": True}, G(1))[0] == 403 and call("GET", "/vote", who=R1)[0] == 403 and call("PUT", "/vote/coi", {"items": []}, G(1))[0] == 403   # 運営は統括委員会。画面は、統括委員会・作成グループ
-    # 開始の条件 1: 全ての項目の EtD の下書きの提出(推奨文案の記入、状態「協議中」)
-    c, r = call("POST", "/vote/open", {"etd_checked": True}); assert c == 409 and "EtD の下書きの提出を待つ項目が 10件" in r["error"]
-    for k in ids[1:]: call("PUT", f"/etd/{k}", {"rec_draft": f"{k} の推奨文案", "status": "協議中"}, G(1))
+    # 開始の条件 1: 全ての項目の EtD の提出(推奨文案の記入、状態「提出済み」)
+    c, r = call("POST", "/vote/open", {"etd_checked": True}); assert c == 409 and "担当の委員が EtD を提出する CQ が 10件" in r["error"]
+    for k in ids[1:]: call("PUT", f"/etd/{k}", {"rec_draft": f"{k} の推奨文案", "status": "提出済み"}, G(1))
     call("PUT", "/etd/P1", {"rec_draft": "タキサン系薬剤によるCIPNの予防に冷却療法を提案する"}, G(1))                                              # 記入だけ(状態は、下書き)
-    c, r = call("POST", "/vote/open", {"etd_checked": True}); assert c == 409 and "EtD の下書きの提出を待つ項目が 1件" in r["error"] and "牛車腎気丸" in r["error"]
-    call("PUT", "/etd/P1", {"status": "協議中"}, G(1))
+    c, r = call("POST", "/vote/open", {"etd_checked": True}); assert c == 409 and "担当の委員が EtD を提出する CQ が 1件" in r["error"] and "牛車腎気丸" in r["error"]
+    call("PUT", "/etd/P1", {"status": "提出済み"}, G(1))
     # 開始の条件 2: COI を確認した委員が、投票者になる
     c, r = call("POST", "/vote/open", {"etd_checked": True}); assert c == 409 and "投票者が 2名以下の項目が 10件" in r["error"]
-    adm = call("GET", "/vote")[1]["admin"]; assert adm["next_round"] == 1 and len(adm["etd"]) == 10 and all(x["rec"] is True and x["status"] == "協議中" and x["next"] and x["voters"] == 0 for x in adm["etd"]) and len(adm["blockers"]) == 1
+    adm = call("GET", "/vote")[1]["admin"]; assert adm["next_round"] == 1 and len(adm["etd"]) == 10 and all(x["rec"] is True and x["status"] == "提出済み" and x["next"] and x["voters"] == 0 for x in adm["etd"]) and len(adm["blockers"]) == 1
     row = {x["id"]: x for x in adm["members"]}; assert row[M[5]]["sr"] == ["牛車腎気丸による予防"] and row[M[1]]["accounts"] == 1 and not row[M[1]]["confirmed"] and all(set(x["roles"]) <= {"統括委員会", "作成グループ"} and x["roles"] for x in adm["members"])
     assert call("PUT", "/vote/coi", {"items": [{"id": mid("元雄良治"), "confirmed": True}]})[0] == 400 if not (set(H.member(mid("元雄良治")).get("roles") or []) & H.ROLE_GROUP) else True   # 投票権のある役割の委員だけ
     assert call("PUT", "/vote/coi", {"items": [{"id": "X999", "confirmed": True}]})[0] == 400
@@ -1879,7 +1894,7 @@ def test_electronic_vote(env):
     r = call("PUT", "/vote/coi", {"items": coi})[1]; assert r == {"changed": 6, "confirmed": 6} and call("PUT", "/vote/coi", {"items": coi})[1]["changed"] == 0
     other = next(m for m in H.vote_members() if not H.accounts(m)); G6 = dict(email="g6@example.org", groups=("作成グループ",)); assert reg(G6, other["name"], roles=["作成グループ"])[0] == 200   # アカウントはあるが、COI の確認の印がない委員
     adm = call("GET", "/vote")[1]["admin"]; v = {x["cq"]: x["voters"] for x in adm["etd"]}; assert v["P1"] == 4 and v["P2"] == 6 and adm["blockers"] == []    # P1: 統括委員長 + g1,g2,g3(g4 は COI、g5 は SR担当)
-    assert call("POST", "/vote/open", {"deadline": "2027-05-31"})[0] == 400                                                                           # EtD の下書きを確認した印が必要
+    assert call("POST", "/vote/open", {"deadline": "2027-05-31"})[0] == 400                                                                           # 提出済みの EtD を確認した印が必要
     assert call("POST", "/vote/open", {"deadline": "5月末", "etd_checked": True})[0] == 400
     c, o = call("POST", "/vote/open", {"deadline": "2027-05-31", "etd_checked": True}); assert c == 200 and o == {"round": 1, "items": 10, "voters": 6}
     assert call("POST", "/vote/open", {"etd_checked": True})[0] == 409 and call("PUT", "/vote/coi", {"items": coi})[0] == 409                           # 受付中は、重ねて開始できない。COI の確認も変更できない
@@ -1906,13 +1921,15 @@ def test_electronic_vote(env):
     ballots = H.query("BALLOT", "P1#1#"); assert sorted(b["choice"] for b in ballots) == ["2", "2", "棄権"] and all(set(b) == {"pk", "sk", "choice"} for b in H.query("BALLOT")) and len(H.query("BALLOT")) == 10 * 5 - 2
     assert sorted(x["sk"] for x in H.query("VOTED")) == sorted(f"ALL#1#{M[i]}" for i in M)
     assert '"choice"' not in json.dumps(call("GET", "/vote")[1], ensure_ascii=False) and "g1@example.org" not in json.dumps(call("GET", "/vote", who=G(2))[1], ensure_ascii=False)
-    # 終了と集計(統括委員会)。棄権は、一致の割合の分母から除く
+    # 終了と集計(統括委員会)。棄権は、一致の割合の分母から除く。棄権した委員は、参加(75%)に数えない(統括委員長の決定 2026-12-10)
+    assert H.vote_tally(["2", "2", "棄権"], 4)["passed"] is False and H.vote_tally(["2", "2", "棄権"], 4)["participants"] == 2 and H.vote_tally(["2", "2", "2", "棄権"], 4)["passed"] is True and H.vote_tally(["2", "2", "2", "棄権"], 4)["ballots"] == 4
+    assert call("POST", "/vote/cast", {"round": 1, "choices": {**all2, "P2": "1"}})[0] == 200                                                             # 統括委員長も投票する(P1 の参加は、棄権を除いて 3名 / 4名 = 75%)
     assert call("POST", "/vote/close", {}, G(1))[0] == 403
     res = call("POST", "/vote/close", {})[1]; assert (res["round"], res["passed"], res["next"], res["final_none"]) == (1, 9, 1, 0)
-    p1, p2 = res["items"][0], res["items"][1]; assert p1["cq"] == "P1" and p1["counts"] == [0, 2, 0, 0, 0] and p1["abstain"] == 1 and p1["participants"] == 3 and p1["valid"] == 2 and p1["eligible"] == 4 and p1["participation_pct"] == 75.0 and p1["agreement_pct"] == 100.0 and p1["passed"] is True and p1["strength"] == 2
-    assert p2["counts"] == [1, 3, 0, 0, 0] and p2["abstain"] == 1 and p2["participants"] == 5 and p2["eligible"] == 6 and p2["agreement_pct"] == 75.0 and p2["passed"] is False and p2["final_none"] is False
+    p1, p2 = res["items"][0], res["items"][1]; assert p1["cq"] == "P1" and p1["counts"] == [0, 3, 0, 0, 0] and p1["abstain"] == 1 and p1["participants"] == 3 and p1["ballots"] == 4 and p1["valid"] == 3 and p1["eligible"] == 4 and p1["participation_pct"] == 75.0 and p1["agreement_pct"] == 100.0 and p1["passed"] is True and p1["strength"] == 2
+    assert p2["counts"] == [2, 3, 0, 0, 0] and p2["abstain"] == 1 and p2["participants"] == 5 and p2["eligible"] == 6 and p2["agreement_pct"] == 60.0 and p2["passed"] is False and p2["final_none"] is False
     assert call("POST", "/vote/cast", {"round": 1, "choices": all2})[0] == 409 and call("POST", "/vote/close", {})[0] == 409                              # 終了の後は、投票を受け付けない
-    e = call("GET", "/etd/P1")[1]["etd"]; assert e["strength"] == "2 弱く推奨" and e["vote"]["counts"] == [0, 2, 0, 0, 0] and e["vote"]["denominator"] == 2 and e["vote"]["participants"] == 3 and e["vote"]["eligible"] == 4 and e["vote"]["abstain"] == 1
+    e = call("GET", "/etd/P1")[1]["etd"]; assert e["strength"] == "2 弱く推奨" and e["vote"]["counts"] == [0, 3, 0, 0, 0] and e["vote"]["denominator"] == 3 and e["vote"]["participants"] == 3 and e["vote"]["eligible"] == 4 and e["vote"]["abstain"] == 1
     assert e["vote"]["agreement"] == 100 and "棄権を除いた" in e["vote"]["note"] and e["vote"]["coi_excluded"] == 1 and e["vote"]["sr_excluded"] == 1 and call("GET", "/etd/P2")[1]["etd"].get("strength", "") == ""
     assert call("PUT", "/etd/P1", {"strength": "5 行わないことを強く推奨"}, G(1))[1]["strength"] == "2 弱く推奨"                                      # 投票の後は、手で変えられない
     g = call("GET", "/vote", who=G(2))[1]; assert g["rounds"][0]["status"] == "終了" and g["rounds"][0]["items"][0]["result"]["passed"] is True and g["me"]["round_open"] is None
@@ -1925,7 +1942,7 @@ def test_electronic_vote(env):
         r3 = call("POST", "/vote/close", {})[1]
     assert r3["items"][0]["passed"] is False and r3["final_none"] == 1 and call("GET", "/etd/P2")[1]["etd"]["strength"] == "3 推奨なし" and call("POST", "/vote/open", {"etd_checked": True})[0] == 409
     assert call("GET", "/vote")[1]["admin"]["next_round"] is None
-    acts = [a["action"] for a in call("GET", "/audit")[1]]; assert acts.count("投票の開始") == 3 and acts.count("投票の終了") == 3 and acts.count("投票") == 5 + 6 + 6 and "COI の確認の登録" in acts
+    acts = [a["action"] for a in call("GET", "/audit")[1]]; assert acts.count("投票の開始") == 3 and acts.count("投票の終了") == 3 and acts.count("投票") == 6 + 6 + 6 and "COI の確認の登録" in acts
     assert not any(a["action"] == "COI の確認の登録" for a in call("GET", "/audit", who=G(1))[1])                                                  # COI の記録は、統括委員会だけ
     # 集計の規則
     T = H.vote_tally
@@ -1947,10 +1964,11 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
         term = s_["query"].split("neoplasms/complications)) AND ", 1)[1]; assert "[Mesh]" in term or term in ("goshajinkigan", "Mirogabalin", "mecobalamin"), s_["id"]
     assert len(plan_) == 19 and all(s_["confirmed"] for s_ in plan_) and len(sp["replaced"]) == 21                                # 以前の式は、記録として残す
     f4 = next(s_ for s_ in plan_ if s_["id"] == "F4-M1")["query"]                                                                    # 併用療法: Combination を必須、CIPN に対するもの、がんの併用化学療法を除外(統括委員長の指示 2026-11-30)
-    assert '"Drug Therapy, Combination"[Mesh:NoExp]' in f4 and '"Peripheral Nervous System Diseases/chemically induced"[Mesh] OR CIPN OR' in f4 and f4.endswith('NOT "combination chemotherapy"[tiab]') and sp["counts_2026-11-30"]["counts"]["F4-M1"] == 14
+    assert '"Drug Therapy, Combination"[Mesh:NoExp]' in f4 and '"Peripheral Nervous System Diseases/chemically induced"[Mesh] OR CIPN OR' in f4 and f4.endswith('NOT "combination chemotherapy"[tiab]') and sp["counts_2026-12-10"]["counts"]["F4-M1"] == 14
     for cq, terms in R["D"].items():   # D 群は、その CQ の検索式(現在の式、以前の式)と、前回Scope の ASCO の式にある介入語だけ(語を足していない)
         qs = " ".join([s_["query"] for s_ in plan_ if s_["cq"] == cq] + [o["query"] for o in sp["replaced"] if o["cq"] == cq] + [sp["scope_formula"]["formula"]]).lower(); assert any(s_["cq"] == cq and s_["confirmed"] for s_ in plan_), cq
-        for t in terms: assert t.lower() in qs, (cq, t)
+        alt = R.get("D_表記の違い") or {}
+        for t in terms: assert alt.get(t, t).rstrip("*").lower() in qs, (cq, t)
     sc = lambda cq, ti, ab: title_filter.screen(cq, ti, ab)["decision"]
     assert sc("T1", "Duloxetine for chemotherapy-induced peripheral neuropathy", "x") == "採用候補" and sc("T1", "Duloxetine for painful Neuropathy after Oxaliplatin", "y") == "採用候補" and sc("T1", "Trial", "duloxetine reduced chemotherapy induced neuropathy") == "採用候補"
     assert sc("T1", "Duloxetine for diabetic neuropathy", "diabetes") == "判定なし" and sc("T1", "Pregabalin for CIPN", "placebo") == "判定なし" and sc("T1", "Duloxetine in cancer pain", "") == "判定なし" and sc("F3", "x", "y") == "判定なし"   # 語がないことだけでは、除外しない
@@ -1977,31 +1995,33 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
         return out
     monkeypatch.setattr(draft45, "screen_titles", fake_ai)
     assert call("POST", "/search/P1/run", {})[1]["status"] == "完了"
-    d = call("GET", "/screening/P1", who=R1)[1]; assert d["flow"]["ai"] == {"採用候補": 3, "判定なし": 3, "除外": 0} and not asked            # 検索の時は、論理式の印だけ。AI のタイトルスクリーニングは、まだ
+    d = call("GET", "/screening/P1", who=R1)[1]; assert d["flow"]["ai"] == {"採用候補": 2, "判定なし": 2, "除外": 2} and not asked            # 検索の時は、介入語の規則(タイトルに D 群がない 2件は除外)と、論理式の印だけ。AI のタイトルスクリーニングは、まだ
     assert call("POST", "/admin/ai-screen", {}, R1)[0] == 403 and call("GET", "/admin/ai-screen", who=R1)[0] == 403
     r = call("POST", "/admin/ai-screen", {})[1]; assert r["P1"]["title_pending"] == 6 and len(asked) == 1 and asked[0][0] == "牛車腎気丸" and asked[0][1] is title_filter.TITLE
     assert next(it for it in asked[0][2] if it["pmid"] == "41000006")["terms"] == {"採用する語": ["neurotox*"], "除外する語": ["mice"]}
-    st = call("GET", "/admin/ai-screen")[1]["P1"]; assert st["status"] == "完了" and st["left"] == 0 and (st["採用候補"], st["判定なし"], st["除外"]) == (2, 2, 2)
+    st = call("GET", "/admin/ai-screen")[1]["P1"]; assert st["status"] == "完了" and st["left"] == 0 and (st["採用候補"], st["判定なし"], st["除外"]) == (1, 1, 4)
     d = call("GET", "/screening/P1", who=R1)[1]; ai = {x["pmid"]: x["ai"] for x in d["candidates"]}
-    assert {k: v["decision"] for k, v in ai.items()} == {"41000001": "採用候補", "41000002": "除外", "41000003": "判定なし", "41000004": "判定なし", "41000005": "採用候補", "41000006": "除外"}
+    assert {k: v["decision"] for k, v in ai.items()} == {"41000001": "採用候補", "41000002": "除外", "41000003": "除外", "41000004": "判定なし", "41000005": "除外", "41000006": "除外"}
+    # タイトルに、検索式の介入語(D 群。P1 は goshajinkigan)がない文献は、タイトルスクリーニングで除外(統括委員長の決定 2026-12-10)。AI のモデルには、介入語がある 4件だけを送る
+    assert ai["41000003"] == {"decision": "除外", "reason": "本CQの介入を評価していない", "stage": "タイトル", "basis": "タイトルにある検索式の介入語(goshajinkigan): 0件"} and ai["41000005"]["reason"] == "本CQの介入を評価していない" and sorted(it["pmid"] for it in asked[0][2]) == ["41000001", "41000002", "41000004", "41000006"]
     assert ai["41000006"] == {"decision": "除外", "reason": "動物実験、細胞実験などの非臨床研究", "stage": "タイトル", "basis": "in mice"} and ai["41000002"]["reason"] == "化学療法以外の原因による末梢神経障害を対象とした研究"
-    f = d["flow"]; assert f["ai"] == {"採用候補": 2, "判定なし": 2, "除外": 2} and f["cands"] == 6 and f["s1_exclude"] == 0 and f["s1_open"] == 6            # AI の結果は、判定の記録ではない
+    f = d["flow"]; assert f["ai"] == {"採用候補": 1, "判定なし": 1, "除外": 4} and f["cands"] == 6 and f["s1_exclude"] == 0 and f["s1_open"] == 6            # AI の結果は、判定の記録ではない
     assert call("POST", "/admin/ai-screen", {})[1]["P1"]["title_pending"] == 0 and len(asked) == 1                                    # 判定済みのタイトルを、もう一度 AI に送らない
     assert call("POST", "/screening/P1/ai-confirm", {})[0] == 403                                                                    # 記録するのは、担当の委員
     assert call("PUT", "/screening/P1/41000002", {"stage": "s1", "decision": "保留"}, R2)[0] == 200                                   # 修正: AI が除外とした文献を、委員が保留にする
-    assert call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 2} and call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 0}
+    assert call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 4} and call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 0}
     assert call("GET", "/screening/P1", who=R1)[1]["flow"]["s1_exclude"] == 0                                                        # 1名の確認では、結果にならない
-    assert call("POST", "/screening/P1/ai-confirm", {}, R2)[1] == {"recorded": 1}
+    assert call("POST", "/screening/P1/ai-confirm", {}, R2)[1] == {"recorded": 3}
     d = call("GET", "/screening/P1", who=R1)[1]; row = {x["pmid"]: x for x in d["candidates"]}
-    assert d["flow"]["s1_exclude"] == 1 and row["41000006"]["s1"]["decision"] == "除外" and row["41000006"]["s1"]["by"] == "2名の一致" and row["41000006"]["s1"]["reason"] == "動物実験、細胞実験などの非臨床研究"
+    assert d["flow"]["s1_exclude"] == 3 and row["41000006"]["s1"]["decision"] == "除外" and row["41000006"]["s1"]["by"] == "2名の一致" and row["41000006"]["s1"]["reason"] == "動物実験、細胞実験などの非臨床研究"
     assert row["41000002"]["s1"]["state"] == "不一致" and d["flow"]["s1_conflict"] == 1                                               # 確認(除外)と修正(保留)が分かれた文献は、協議する
-    assert any(a["action"] == "AI のタイトルスクリーニング" and "判定 6件、うちタイトルから除外とした文献 2件" in a["detail"] for a in call("GET", "/audit")[1])
+    assert any(a["action"] == "AI のタイトルスクリーニング" and "判定 6件、うちタイトルから除外とした文献 4件" in a["detail"] for a in call("GET", "/audit")[1])
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import run_search as RS
     class Tok:
         def call(self, m, p, b=None): return call(m, p, b)[1]
     assert RS.run_in_portal(Tok(), sleep=lambda s_: None) == [] and "search_step" in open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read()   # setup_portal.sh が、検索と AI の一次スクリーニングを行う
     monkeypatch.setitem(title_filter.RULES["D"], "P1", ["goshajinkigan", "duloxetine"])                                              # 規則を変える(D 群に語を加える)
-    r = call("POST", "/admin/ai-screen", {})[1]; assert (r["P1"]["採用候補"], r["P1"]["判定なし"], r["P1"]["除外"], r["P1"]["changed"]) == (3, 1, 2, 1)
+    r = call("POST", "/admin/ai-screen", {})[1]; assert (r["P1"]["採用候補"], r["P1"]["判定なし"], r["P1"]["除外"], r["P1"]["changed"]) == (2, 1, 3, 1)   # 41000003(Duloxetine for CIPN)は、介入語の規則の除外から外れ、論理式で採用候補になる
     assert {x["pmid"]: x for x in call("GET", "/screening/P1", who=R1)[1]["candidates"]}["41000006"]["s1"]["decision"] == "除外"       # 付け直しは、委員の判定の記録を変えない
     def boom(*a, **k): raise RuntimeError("model unavailable")                                                                       # AI が使えないとき: 除外にしない。失敗として表示する
     monkeypatch.setattr(draft45, "screen_titles", boom)
@@ -2080,7 +2100,7 @@ def test_redo_sr_removes_old_search_results_once(env, monkeypatch):
     res = call("POST", "/search/P1/run", {})[1]["results"][0]; assert (res["plan_id"], res["hits"], res["added"], res["duplicates"]) == ("P1-M1", 3, 2, 1)
     assert call("POST", "/admin/redo-sr", {"version": "2026-11-30"})[1]["reset"] is False and len(call("GET", "/screening/P1", who=R1)[1]["candidates"]) == 4   # やり直した後の検索の結果は、除かない
     assert any(a["action"] == "SR のやり直し" and "プログラムが登録した検索の記録 1件と、データベース検索の文献 3件を除いた。委員の判定または登録がある文献 1件は残した" in a["detail"] for a in call("GET", "/audit")[1])
-    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); assert sp["sr_version"] == "2026-11-30 第2回(検索期間 2026/11/30 まで)"
+    sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); assert sp["sr_version"] == "2026-12-10 第3回(検索式に、成分名の語を加えた。検索期間 2026/11/30 まで)"
     assert '"old_queries": [x["query"] for x in plan.get("searches", []) + plan.get("replaced", [])]' in open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read()   # setup_portal.sh が、検索の前に行う。検索計画の現在の式と以前の式を渡す
 
 
@@ -2180,9 +2200,9 @@ def test_ai_model_is_discovered_checked_and_recorded(env, monkeypatch):
     with pytest.raises(draft45.Truncated): draft45.check_model("cut.model", "A")
     # 4) ポータルの側: 候補を順に、実際に呼んで確かめ、最初に応答したものを記録する。統括委員会だけ
     assert call("POST", "/admin/ai-model", {"candidates": ["x"]}, R1)[0] == 403 and call("GET", "/admin/ai-model")[1] == {}
-    assert call("POST", "/admin/ai-model", {})[1]["error"] == "候補がありません" and call("POST", "/admin/ai-model", {"candidates": ["bad id; rm"]})[1]["error"] == "候補がありません"
+    assert call("POST", "/admin/ai-model", {})[1]["error"] == "候補は 0件です" and call("POST", "/admin/ai-model", {"candidates": ["bad id; rm"]})[1]["error"] == "候補は 0件です"
     r = call("POST", "/admin/ai-model", {"candidates": ["jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "odd.model", "cut.model"]})[1]
-    assert r["model"] == "" and r["error"] == "候補のどれも、応答しませんでした" and [(t["model"], t["mode"]) for t in r["tried"]] == [("jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "A"), ("jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "B"), ("odd.model", "A"), ("cut.model", "A"), ("cut.model", "B")]
+    assert r["model"] == "" and r["error"] == "全ての候補で、応答の取得に失敗しました" and [(t["model"], t["mode"]) for t in r["tried"]] == [("jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "A"), ("jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "B"), ("odd.model", "A"), ("cut.model", "A"), ("cut.model", "B")]
     assert "The provided model identifier is invalid." in r["tried"][0]["error"] and call("GET", "/admin/ai-model")[1] == {}                     # 応答しないモデルは、記録しない
     r = call("POST", "/admin/ai-model", {"candidates": ["jp.anthropic.claude-sonnet-4-5-20250929-v1:0", "new.model", "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"]})[1]
     assert (r["model"], r["mode"]) == ("new.model", "B") and len(r["tried"]) == 3                                                               # temperature を受け付けないモデルは、呼び出しの形 B で記録する
@@ -2257,7 +2277,7 @@ def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
     # 手順 2: 文献の検索と、AI の一次スクリーニング。版が変わったので、やり直す
     assert RS.run_in_portal(Tok(), sleep=lambda s_: None) == []
     out = capsys.readouterr().out
-    assert "SR の版 2026-11-30 第2回(検索期間 2026/11/30 まで): プログラムが登録した検索の記録 2件と、データベース検索の文献 6件を除きました(委員の判定または登録がある文献 0件と、委員が記録した検索 0件は残しました)" in out
+    assert "SR の版 2026-12-10 第3回(検索式に、成分名の語を加えた。検索期間 2026/11/30 まで): プログラムが登録した検索の記録 2件と、データベース検索の文献 6件を除きました(委員の判定または登録がある文献 0件と、委員が記録した検索 0件は残しました)" in out
     assert "デュロキセチンによる治療: 検索 4件 → 登録 4件、重複 0件" in out and "AI の一次スクリーニング デュロキセチンによる治療: 採用候補 4件、判定なし 0件、タイトルから除外 0件" in out and "失敗" not in out
     d = call("GET", "/screening/T1")[1]; assert sorted(x["pmid"] for x in d["candidates"]) == sorted(ids) and d["flow"]["duplicates"] == 0
     srch = call("GET", "/search/T1")[1]; assert len(srch) == 1 and srch[0]["query"] == new["full_query"] and srch[0]["hits"] == 4 and srch[0]["searcher"] == "プログラム(検索計画の式と期間)"
@@ -2293,7 +2313,7 @@ def test_title_screening_gives_ai_the_scope_criteria_and_rescreens_when_the_rule
     タイトルから明確な文献を、除外の下書きにする。予防か治療かの違い、観察研究であることは、除外の理由にしない。規則の版が変わったときは、以前の版で判定した文献を、判定し直す。"""
     import draft45, title_filter, boto3 as B, json as J
     T = title_filter.TITLE; R = title_filter.RULES
-    assert T["版"] == "2026-12-02" and len(T["適格基準"]) == 7 and len(T["AI への指示"]) == 3
+    assert T["版"] == "2026-12-10" and len(T["適格基準"]) == 7 and len(T["AI への指示"]) == 3
     assert T["AI への指示"][0].startswith("症例報告、ケースシリーズ、総説であることがタイトルから明確な文献は、除外基準 5 に当たるとして除外する") and "システマティックレビューとメタアナリシスは、総説として除外しない。" in T["AI への指示"][0]
     assert T["AI への指示"][1].startswith("予防か治療かの違いを理由に、除外しない") and T["AI への指示"][2].startswith("観察研究(コホート研究、症例対照研究、横断研究)であることを理由に、除外しない")
     assert not any("総説、症例報告、ケースシリーズであることを理由に、除外しない" in t for t in T["AI への指示"])                      # 2026-12-01 の読み違いの指示を、残さない
@@ -2306,8 +2326,8 @@ def test_title_screening_gives_ai_the_scope_criteria_and_rescreens_when_the_rule
     assert "記述研究(症例報告、ケースシリーズ)と英語の総説は、解説(総論)で紹介する文献です。スクリーニングでは、除外理由「研究デザインが対象外(総説・症例報告など)」を選んで、除外してください。" in man4 and "介入試験を優先します。観察研究は、介入試験がない場合に採用します。" in man4 and "総説を、スクリーニングで除外するか" not in man4
     # D群(介入関連用語)は、全ての CQ・FRQ にある。語は、検索式(現在の式と、以前の式)にある語
     sp = J.load(open(os.path.join(HERE, "..", "..", "data", "search_plan.json"), encoding="utf-8")); qs = " ".join(x["query"] for x in sp["searches"] + sp["replaced"]).lower()
-    assert set(R["D"]) == {c["id"] for c in call("GET", "/cq")[1]} and all(w.lower() in qs for ws in R["D"].values() for w in ws)
-    assert (R["D"]["F1"], R["D"]["F3"], R["D"]["F4"]) == (["vitamin B 12", "mecobalamin"], ["opioid"], ["combination", "combination therapy", "combined therapy"])
+    assert set(R["D"]) == {c["id"] for c in call("GET", "/cq")[1]} and all((R.get("D_表記の違い") or {}).get(w, w).rstrip("*").lower() in qs for ws in R["D"].values() for w in ws)
+    assert (R["D"]["F1"], R["D"]["F3"], R["D"]["F4"]) == (["vitamin B 12", "vitamin B12", "mecobalamin"], ["opioid*"], ["combination", "combination therapy", "combined therapy"])
     f1 = [x for x in sp["searches"] if x["cq"] == "F1"]; assert [x["id"] for x in f1] == ["F1-M1", "F1-M2"] and f1[1]["query"].endswith(" AND mecobalamin") and f1[1]["confirmed"]   # 統括委員長の指定(2026-12-02): ビタミンB12 は mecobalamin
     assert title_filter.screen("F1", "Mecobalamin for chemotherapy-induced peripheral neuropathy", "")["decision"] == "採用候補"
     assert title_filter.screen("F3", "Opioid use for chemotherapy-induced peripheral neuropathy", "")["decision"] == "採用候補" and title_filter.screen("F4", "Duloxetine in combination with pregabalin for CIPN", "")["decision"] == "採用候補"
@@ -2349,7 +2369,7 @@ def test_title_screening_runs_batches_in_parallel_and_survives_busy_service(env,
     monkeypatch.setattr(B, "client", (lambda orig: lambda name, *a, **k: FakeRuntime() if name == "bedrock-runtime" else orig(name, *a, **k))(B.client))
     H.put("AIMODEL", "current", {"model": "m1", "mode": "A"}); V = title_filter.TITLE["版"]
     def seed(cq, n, base):
-        for k in range(n): H.put("CAND", f"{cq}#{base + k}", {"cq": cq, "pmid": str(base + k), "title": f"Exercise for neuropathy {'in rats ' if str(base + k).endswith('7') else ''}{k}", "source": "検索(PubMed)", "search_id": "", "ai_s1": {}})
+        for k in range(n): H.put("CAND", f"{cq}#{base + k}", {"cq": cq, "pmid": str(base + k), "title": f"Exercise, acupuncture and acetyl-L-carnitine for neuropathy {'in rats ' if str(base + k).endswith('7') else ''}{k}", "source": "検索(PubMed)", "search_id": "", "ai_s1": {}})
     # 1) 文献が多い項目(450件): 1回の実行で 4回(各 40件)を同時に判定する。少ない項目(50件)は、1回ずつ
     seed("N2", 450, 47000000); seed("P3", 50, 48000000)
     assert H.TITLE_BATCH == 40 and H.TITLE_PARALLEL == 4
@@ -2386,7 +2406,7 @@ def test_title_screening_runs_batches_in_parallel_and_survives_busy_service(env,
     # 失敗の記録があるときは、[NG]。失敗の行を表示する
     seed("N3", 3, 51000000); H.put("AISCR", "N3", {"cq": "N3", "status": "失敗", "error": "ThrottlingException: x", "done": 0, "left": 3, "at": H.now()})
     line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("タイトルスクリーニング")); assert line[0] is False and "失敗した項目 鍼灸による予防(残り 3件)" in line[1]
-    src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[未完了] " if ok is None' in src and "実行中" not in src
+    src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[途中] " if ok is None' in src and "実行中" not in src
     draft45.configure("", "A")
 
 
@@ -2437,7 +2457,7 @@ def test_sr8_screen_gets_every_sr5_item_of_each_study(env):
 def test_screens_show_where_a_record_was_saved():
     """「記録する」を押した後、記録の内容と、記録が残る場所(その画面の表、作成経過の記録)を、画面に出す(統括委員長の指摘 2026-12-02:「記録する、を押したらどこにログが残るのか不明」)。"""
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
-    assert js.count("${AUDIT_LINK}に残ります") == 6 and "EtD・推奨を保存しました(第${esc(r.rev || 0)}版" in js and 'n.id = "savedNote"' in js and 'r.id === S.savedId ? "hl" : ""' in js
+    assert js.count("${AUDIT_LINK}に残ります") == 9 and "しました(第${esc(r.rev || 0)}版" in js and 'n.id = "savedNote"' in js and 'r.id === S.savedId ? "hl" : ""' in js
     assert 'const AUDIT_LINK = \'<a href="#audit">作成経過の記録</a>\'' in js
 
 
@@ -2493,7 +2513,7 @@ def test_paper_list_reflects_screening_records_and_bibliography(env, monkeypatch
     assert call("GET", "/papers/P1", who=R1)[0] == 200 and "biblio_tried" not in H.get("PAPER", H.paper_key("P1", "34304354"))             # PubMed に接続できなくても、一覧は表示する。次の表示で、もう一度試みる
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
     assert '"二次に直接追加" : p.s1.decision === "除外" ? "一次で除外" : "一次の結果なし"' in js and '"対象外"}</td>' not in js
-    assert "api(`/papers/${cqid}/adopted`)" in js and "二次で採用 ${n.s2_include}件" in js and 'p.has_pdf ? \'<button data-act="pdf">PDF</button> \' : \'<span class="small">PDF 未登録</span> \'' in js and "data-fill=" in js and '<table class="papers"' in js and "<th>PMID・操作</th><th>文献</th>" in js
+    assert "api(`/papers/${cqid}/adopted`)" in js and "二次で採用 ${n.s2_include}件" in js and 'p.has_pdf ? \'<button data-act="pdf">PDF</button> \' : \'<span class="small">PDF の登録前</span> \'' in js and "data-fill=" in js and '<table class="papers"' in js and "<th>PMID・操作</th><th>文献</th>" in js
 
 
 def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, capsys):
@@ -2837,7 +2857,7 @@ def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_ca
     # 取り消せない場合: 確定した SR-5 がある文献。ほかの委員の記録がある文献は、SR委員長・統括委員会だけ
     for pm in ("43000002", "43000003"): assert call("POST", f"/papers/P1/{pm}/upload-url", {"title": ""}, R1)[0] == 200
     H.put("F45", H.f45_key("P1", "43000002", o, "確定"), {"cq": "P1", "pmid": "43000002", "outcome": o, "reviewer": "確定", "items": {}})
-    c, r = call("DELETE", "/papers/P1/43000002", None, LEAD); assert c == 409 and "確定した SR-5 がある文献は、登録を取り消せません" in r["error"] and H.get("PAPER", "P1#43000002")
+    c, r = call("DELETE", "/papers/P1/43000002", None, LEAD); assert c == 409 and "確定した SR-5 がある文献は、登録を保ちます。取り消すときは、統括委員長に連絡してください" in r["error"] and H.get("PAPER", "P1#43000002")
     call("PUT", "/papers/P1/43000003", {"chars": full}, R2); c, r = call("DELETE", "/papers/P1/43000003", None, R1); assert c == 409 and "ほかの委員の記録" in r["error"]
     assert call("DELETE", "/papers/P1/43000003", None, LEAD)[0] == 200 and H.get("PAPER", "P1#43000003") is None
     # ---- 画面
@@ -2965,13 +2985,13 @@ def test_assigned_members_write_one_etd_manuscript_jointly(env):
     c, x = call("PUT", "/etd/P1", {"rev": 0, "rec_draft": "菊池の推奨文案", "narrative": "菊池の解説。", "considerations": {}}, R2)
     assert c == 409 and x["error"].startswith("元雄良治 が、") and "に保存した版(第1版)があります" in x["error"] and (x["conflict"]["rev"], x["conflict"]["name"], x["conflict"]["rec_draft"], x["conflict"]["narrative"]) == (1, "元雄良治", "元雄の推奨文案", "元雄の解説。")
     assert H.get("ETD", "P1")["rec_draft"] == "元雄の推奨文案" and len(call("GET", "/etd/P1", who=R2)[1]["history"]) == 1
-    # 菊池が、元雄の版を確かめた後(版 1)に、2名の文をまとめて保存する: 第2版。状態を「協議中」にする(提出)
-    c, e2 = call("PUT", "/etd/P1", {"rev": 1, "rec_draft": "2名でまとめた推奨文案", "narrative": "元雄の解説。菊池の追記。", "considerations": {"values": {"text": "患者の希望は多様である", "evidence": ["61000001"]}}, "status": "協議中"}, R2)
-    assert c == 200 and (e2["rev"], e2["saved_name"], e2["status"]) == (2, "菊池健", "協議中")
+    # 菊池が、元雄の版を確かめた後(版 1)に、2名の文をまとめて保存する: 第2版。状態を「提出済み」にする(提出)
+    c, e2 = call("PUT", "/etd/P1", {"rev": 1, "rec_draft": "2名でまとめた推奨文案", "narrative": "元雄の解説。菊池の追記。", "considerations": {"values": {"text": "患者の希望は多様である", "evidence": ["61000001"]}}, "status": "提出済み"}, R2)
+    assert c == 200 and (e2["rev"], e2["saved_name"], e2["status"]) == (2, "菊池健", "提出済み")
     # 内容が同じ保存は、版を進めない(最後に保存した委員も、変わらない)
     c, e3 = call("PUT", "/etd/P1", {"rev": 2, "rec_draft": "2名でまとめた推奨文案"}, R1); assert c == 200 and (e3["rev"], e3["saved_name"]) == (2, "菊池健")
     # 保存の記録(新しい順): 保存した委員と、変更した欄。以前の版の内容を読める
-    g = call("GET", "/etd/P1", who=R1)[1]; assert [(h["rev"], h["name"], h["changed"], h["status"]) for h in g["history"]] == [(2, "菊池健", ["推奨文案", "考慮事項", "解説", "状態"], "協議中"), (1, "元雄良治", ["推奨文案", "解説"], "下書き")]
+    g = call("GET", "/etd/P1", who=R1)[1]; assert [(h["rev"], h["name"], h["changed"], h["status"]) for h in g["history"]] == [(2, "菊池健", ["推奨文案", "考慮事項", "解説", "状態"], "提出済み"), (1, "元雄良治", ["推奨文案", "解説"], "下書き")]
     c, v1 = call("GET", "/etd/P1/history/1", who=R2); assert c == 200 and (v1["rec_draft"], v1["narrative"], v1["name"], v1["status"], v1["rev"]) == ("元雄の推奨文案", "元雄の解説。", "元雄良治", "下書き", 1)
     assert call("GET", "/etd/P1/history/2", who=R1)[1]["considerations"]["values"] == {"text": "患者の希望は多様である", "evidence": ["61000001"]} and call("GET", "/etd/P1/history/9", who=R2)[0] == 404 and call("GET", "/etd/P1/history/x", who=R2)[0] == 404
     a = [x for x in call("GET", "/audit")[1] if x["action"] == "EtDの更新"]; assert any(x["actor"] == "菊池健" and "第2版、変更: 推奨文案・考慮事項・解説・状態" in x["detail"] for x in a) and any(x["actor"] == "元雄良治" and "第1版、変更: 推奨文案・解説" in x["detail"] for x in a)
@@ -2984,7 +3004,7 @@ def test_assigned_members_write_one_etd_manuscript_jointly(env):
     assert H.get("ETD", "P1")["narrative"] == "元雄の解説。菊池の追記。菊池の 2回目の追記。"
     pe2 = call("POST", "/import/P1/read", {"kind": "etd", "name": "推奨_元雄.docx", "data": _b64(d1)}, R1)[1]; assert pe2["ops"][0]["body"]["rev"] == 3
     assert call("POST", "/import/P1/write", {"kind": "etd", "mode": "save", "name": "推奨_元雄.docx", "ops": pe2["ops"]}, R1)[1]["results"] == [{"key": "etd", "ok": True, "msg": "下書き"}]
-    e4 = H.get("ETD", "P1"); assert (e4["rev"], e4["saved_name"], e4["rec_draft"], e4["narrative"], e4["status"]) == (4, "元雄良治", "Word で直した推奨文。", "Word で直した解説。", "協議中")
+    e4 = H.get("ETD", "P1"); assert (e4["rev"], e4["saved_name"], e4["rec_draft"], e4["narrative"], e4["status"]) == (4, "元雄良治", "Word で直した推奨文。", "Word で直した解説。", "提出済み")
     # 統括委員長が、菊池の名前で登録する(代行): 保存した委員は菊池、代行した人を残す
     d2 = guideline.docx([("title", "予防: 牛車腎気丸による予防"), ("label", "推奨文"), ("p", "菊池が Word で直した推奨文。"), ("label", "解説"), ("p", "Word で直した解説。"), ("label", "文献")]); m2 = mid("菊池健")
     pp = call("POST", "/import/P1/read", {"kind": "etd", "member": m2, "name": "推奨_菊池.docx", "data": _b64(d2)})[1]; assert call("POST", "/import/P1/write", {"kind": "etd", "member": m2, "mode": "save", "name": "推奨_菊池.docx", "ops": pp["ops"]})[1]["results"][0]["ok"] is True
@@ -2999,15 +3019,90 @@ def test_assigned_members_write_one_etd_manuscript_jointly(env):
     root = os.path.join(HERE, "..", ".."); plan = json.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
     assert any("基本SR実施者2名で共同で解説文も作成するように" in d and "その項目の SR を行った担当の委員が、共同で作成する" in d and "もう 1名の確認を、提出の条件にするかは、決めていない" in d for d in dec)
     doc = lambda n: _re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, "manuals", "out", n)).read("word/document.xml").decode("utf-8"))
-    m5 = doc("4_手順書_時期5_EtD.docx"); assert "SR を行った担当の先生が、共同で作成します。原稿は、項目ごとに 1つです。" in m5 and "3. 共同で作成するとき" in m5 and "「保存」の上に、その版が出ます" in m5 and "2026年12月10日 改訂" in m5
+    m5 = doc("4_手順書_時期5_EtD.docx"); assert "SR を行った担当の先生が、共同で作成します。原稿は、項目ごとに 1つです。" in m5 and "3. 共同で作成するとき" in m5 and "押したボタンの上に、その版が出ます" in m5 and "「下書きとして記録する」または「提出として記録する」を押します" in m5 and "2026年12月10日 改訂" in m5
     # 共同の作業は、担当の 2名が、Zoom やメールで協議しながら行う(統括委員長の決定 2026-12-10)。提出に、担当の全員の確認の操作は置かない(検討事項の一覧から除いた)
     assert any("基本二人でZoomやメールで協議しながら共同編集でいいと思う" in d for d in dec) and "担当の先生どうしで、Zoom やメールで協議しながら、同じ原稿を、順に直します" in m5
-    c2 = doc("2_統括委員会の検討事項.docx"); assert "全員の確認を条件にするか" not in c2 and "統括委員会の決定を待つ事項の一覧です" in c2 and "2023年版の引用文献として「論文」に登録した文献を、SR-5 で評価するか" in c2
+    assert not os.path.exists(os.path.join(root, "manuals", "out", "2_統括委員会の検討事項.docx"))   # 決定を待つ事項の一覧の文書は、全ての事項の決定(2026-12-10)で除いた
+
+
+def test_decisions_of_2026_12_10_are_implemented(env):
+    """統括委員長の決定(2026-12-10。決定を待つ事項の 14件を、全て決定した)。
+    介入語の規則、検索式(成分名の語)、定量的統合の自動計算と SR-8 の一時保存、SR-5 の協議の依頼、EtD の「提出」(投票可能)、曖昧な語を残さないこと。"""
+    import title_filter, meta, json as J, zipfile, glob, openpyxl
+    root = os.path.join(HERE, "..", "..")
+    # 1. タイトルに、検索式の介入語(D 群)がない文献は、タイトルスクリーニングで除外する
+    x = title_filter.lacks_intervention("N1", "Frozen gloves for paclitaxel-induced neuropathy")
+    assert x["decision"] == "除外" and x["reason"] == "本CQの介入を評価していない" and x["reason"] in H.SCREEN_REASONS and x["basis"] == "タイトルにある検索式の介入語(cryotherapy、compression): 0件"
+    for cq, ti in (("N1", "Cryotherapy for neuropathy"), ("N2", "Exercises and neuropathy"), ("F1", "Vitamin B12 for CIPN"), ("P1", "Gosha-jinki-gan trial"), ("F3", "Opioids in cancer pain"), ("F2", "Nonsteroidal anti-inflammatory drugs")):
+        assert title_filter.lacks_intervention(cq, ti) is None, (cq, ti)
+    # 3. 検索式: MeSH の見出し語に、成分名の語を加える。併用療法の式は、変えない(決定 2)。版を変えて、検索し直す
+    sp = J.load(open(os.path.join(root, "data", "search_plan.json"), encoding="utf-8")); q = {s["id"]: s["query"] for s in sp["searches"]}
+    assert sp["sr_version"].startswith("2026-12-10 第3回") and q["T1-M1"].endswith('AND ("Duloxetine Hydrochloride"[Mesh] OR duloxetine)') and q["N2-M1"].endswith('AND ("Exercise"[Mesh] OR "Exercise Therapy"[Mesh] OR exercise)')
+    assert q["F3-M1"].endswith('AND ("Analgesics, Opioid"[Mesh] OR opioid)') and "OR ketoprofen OR" in q["F2-M1"] and q["P1-M1"].endswith("AND goshajinkigan") and q["F4-M1"].endswith('NOT "combination chemotherapy"[tiab]')
+    assert sp["counts_2026-12-10"]["counts"]["N1-M2"] == 1630 and sp["counts_2026-12-10"]["counts"]["F2-M1"] is None
+    # 7. 定量的統合の自動計算: 公表されている例(BCG ワクチンの 13試験。DerSimonian-Laird 法で、対数リスク比 -0.714、τ² 0.309、I² 92%)と同じ値になる
+    bcg = [(4, 119, 11, 128), (6, 300, 29, 274), (3, 228, 11, 209), (62, 13536, 248, 12619), (33, 5036, 47, 5761), (180, 1361, 372, 1079), (8, 2537, 10, 619), (505, 87886, 499, 87892), (29, 7470, 45, 7232), (17, 1699, 65, 1600), (186, 50448, 141, 27197), (5, 2493, 3, 2338), (27, 16886, 29, 17825)]
+    st = lambda i, a, n1, c, n2, design="RCT": {"pmid": str(i), "design": design, "counts": {"int_num": a, "int_den": n1, "ctrl_num": c, "ctrl_den": n2}}
+    r = meta.pool([st(i, a, a + b, c, c + d) for i, (a, b, c, d) in enumerate(bcg, 1)])
+    assert r["ok"] and (r["fields"]["eff_type"], r["fields"]["eff_val"], r["fields"]["eff_ci"], r["tau2"], r["i2"], r["k"]) == ("RR", "0.49", "0.34〜0.70", 0.3088, 92.1, 13) and r["label"] == "RCT 13件、I² 92%"
+    one = meta.pool([st(1, 12, 60, 21, 58)]); assert one["fields"] == {"eff_type": "RR", "eff_val": "0.55", "eff_ci": "0.30〜1.02", "abs_val": "1000人あたり -162人", "abs_ci": "-253〜+6", "ctrl_den": 58, "ctrl_num": 21, "int_den": 60, "int_num": 12} and "(1件。その研究の値)" in one["label"]
+    mixed = meta.pool([st(1, 12, 60, 21, 58), st(2, 10, 50, 20, 50), st(3, 1, 10, 9, 10, "non_RCT")]); assert mixed["scope"] == "RCT" and mixed["k"] == 2 and mixed["pmids"] == ["1", "2"]   # RCT があるときは、RCT だけを統合する
+    assert meta.pool([st(1, 0, 20, 0, 20)])["ok"] is False and meta.pool([{"pmid": "1", "design": "RCT", "counts": {"int_num": "", "int_den": None}}])["reason"] == "対照群と介入群の、分母と分子が記録された研究が 0件です"
+    assert meta.pool([st(1, 0, 30, 5, 30)])["fields"]["eff_val"] == "0.09"                                                                   # 0 のセルがある研究は、4つのセルに 0.5 を加える
+    # SR-8 の画面の内容: 自動計算の値と、一時保存(承認の前の、自分の内容)
+    register_paper("11111111"); register_paper("22222222"); o = "CIPN Grade2以上の発生"; items = {k: {"v": 0, "evidence": [], "quote": "x"} for k in H.ITEM_KEYS}
+    for pm, cnt in (("11111111", {"int_num": 12, "int_den": 60, "ctrl_num": 21, "ctrl_den": 58}), ("22222222", {"int_num": 10, "int_den": 50, "ctrl_num": 20, "ctrl_den": 50})):
+        for who in (R1, R2): call("PUT", f"/papers/P1/{pm}", {"chars": {"design": "RCT", "chemo_class": "白金製剤", "cancer": "大腸癌"}}, who)
+        assert call("PUT", f"/f45/P1/{pm}/{o}/final", {"items": items, "counts": cnt}, LEAD)[0] == 200
+    s8 = lambda who: next(x for x in call("GET", "/sr8/P1", who=who)[1]["outcomes"] if x["outcome"] == o)
+    m8 = s8(R1)["meta"]; want = meta.pool([st("11111111", 12, 60, 21, 58), st("22222222", 10, 50, 20, 50)])
+    assert m8["ok"] and m8["k"] == 2 and m8["fields"] == want["fields"] and m8["fields"]["eff_type"] == "RR" and m8["by_class"] == [] and "DerSimonian-Laird" in m8["method"] and s8(R1)["tmp"] is None
+    c, d1 = call("PUT", f"/sr8/P1/{o}", {"draft": True, "certainty": "B(中)", "eff_type": "RR", "eff_val": "0.50", "eff_ci": ""}, R1); assert c == 200 and d1["draft"] is True
+    assert s8(R1)["tmp"]["eff_val"] == "0.50" and s8(R1)["mine"] is None and s8(R2)["tmp"] is None and s8(R1)["state"] == "" and call("PUT", f"/sr8/P1/{o}", {"draft": True}, dict(email="x@example.org", groups=("SR委員",)))[0] == 403
+    body8 = {"rob": 0, "inconsistency": 0, "imprecision": -1, "indirectness": 0, "publication_bias": 0, "upgrade": 0, "certainty": "B(中)", **{k: str(v) for k, v in want["fields"].items()}}
+    assert call("PUT", f"/sr8/P1/{o}", body8, R1)[0] == 200 and s8(R1)["tmp"] is None and s8(R1)["mine"]["eff_val"] == want["fields"]["eff_val"] and call("PUT", f"/sr8/P1/{o}", {"draft": True}, R1)[0] == 409   # 承認すると、一時保存は消える
+    assert any(a["action"] == "SR-8の一時保存" and a["actor"] == "元雄良治" for a in call("GET", "/audit")[1])
+    # 6. SR-5: 2名が承認した内容が違うときは、2名のホームに、協議の依頼の通知が出る。確定すると、消える
+    register_paper("33333333"); path = f"/f45/P1/33333333/{o}"; it2 = {**items, "concealment": {"v": -1, "evidence": [], "quote": "記載なし"}}
+    r1 = call("PUT", path, {"items": items, "submitted": True}, R1)[1]; assert not r1.get("reconcile") and call("GET", "/dashboard", who=R1)[1]["notices"] == []
+    r2 = call("PUT", path, {"items": it2, "submitted": True}, R2)[1]; assert r2["reconcile"] is True and r2["diff"] == 1
+    n1, n2 = call("GET", "/dashboard", who=R1)[1]["notices"], call("GET", "/dashboard", who=R2)[1]["notices"]
+    assert [(n["kind"], n["title"], n["pmid"], n["outcome"], n["with"], n["n"], n["page"]) for n in n1] == [("SR-5 の協議の依頼", "牛車腎気丸による予防", "33333333", o, ["菊池健"], 1, "f45")] and n2[0]["with"] == ["元雄良治"] and call("GET", "/dashboard", who=LEAD)[1]["notices"] == []
+    assert any(a["action"] == "SR-5の協議の依頼(2名の内容が違う)" and "違う欄 1件" in a["detail"] for a in call("GET", "/audit")[1])
+    assert call("PUT", path + "/final", {"items": it2}, R2)[0] == 200 and call("GET", "/dashboard", who=R1)[1]["notices"] == [] and call("GET", "/dashboard", who=R2)[1]["notices"] == []
+    # 11・12. EtD: 「提出」で提出済み(CQ は投票可能)。提出の後も、修正を保存できる。下書きに戻す、確定した記録を変えるのは、統括委員会
+    assert call("PUT", "/etd/P1", {"status": "提出済み"}, R1)[0] == 400 and "推奨文案を記入してから、「提出」を押してください" in call("PUT", "/etd/P1", {"status": "提出済み"}, R1)[1]["error"]
+    assert call("PUT", "/etd/P1", {"rec_draft": "下書きの推奨文案"}, R1)[1]["status"] == "下書き" and next(x for x in H.etd_rows([H.get("CQ", "P1")]))["submitted"] is False
+    assert call("PUT", "/etd/P1", {"rec_draft": "提出する推奨文案", "status": "提出済み"}, R1)[1]["status"] == "提出済み" and next(x for x in H.etd_rows([H.get("CQ", "P1")]))["submitted"] is True
+    assert call("PUT", "/etd/P1", {"narrative": "提出の後に直した解説。"}, R2)[1]["status"] == "提出済み" and call("PUT", "/etd/P1", {"status": "下書き", "narrative": "x"}, R1)[1]["status"] == "提出済み"
+    assert call("PUT", "/etd/P1", {"status": "下書き"})[1]["status"] == "下書き" and call("PUT", "/etd/P1", {"status": "確定"})[1]["status"] == "確定" and call("PUT", "/etd/P1", {"narrative": "y"}, R1)[0] == 403
+    H.put("ETD", "P2", {"cq": "P2", "rec_draft": "以前の記録", "status": "協議中", "considerations": {}, "vote": {}})                             # 2026-12-10 より前の状態「協議中」は、「提出済み」と読む
+    assert call("GET", "/etd/P2")[1]["etd"]["status"] == "提出済み" and next(c for c in call("GET", "/dashboard")[1]["cq"] if c["id"] == "P2")["counts"]["etd_status"] == "提出済み"
+    assert call("PUT", "/etd/N3", {"status": "提出済み"})[0] == 400 and "記載を記入してから" in call("PUT", "/etd/N3", {"status": "提出済み"})[1]["error"] and call("PUT", "/etd/N3", {"rec_draft": "現在のエビデンスの要約。", "status": "提出済み"})[1]["status"] == "提出済み"   # FRQ も、「提出」で提出済み
+    # 15. 「統括委員会の検討事項」の文書は、置かない
+    assert not any("検討事項" in k for k, _, _ in H.DOCS) and "2_統括委員会の検討事項.docx" in H.DOC_RETIRED and not glob.glob(os.path.join(root, "manuals", "out", "2_*"))
+    # 16. 状態を表す「未〜」の語と「待つ」を、画面と文書に残さない(行う作業の語、または記録の事実の語にする)
+    web = os.path.join(HERE, "..", "web"); js = open(os.path.join(web, "app.js"), encoding="utf-8").read(); html = open(os.path.join(web, "index.html"), encoding="utf-8").read()
+    shown = re.sub(r"(?m)^\s*//.*$|\s{2,}//.*$|/\*.*?\*/", "", js, flags=re.S) + html; vague = re.compile(r"未(?![満来然知収])[一-龥ぁ-ん]{1,3}|待つ|待って|待ち|協議中|査読中|執筆中")
+    assert not vague.findall(shown), sorted(set(vague.findall(shown)))
+    text = lambda f: re.sub(r"<[^>]+>", "", zipfile.ZipFile(f).read("word/document.xml").decode("utf-8")); bad = {}
+    for d in ("manuals", "procedures", "soron"):
+        for f in sorted(glob.glob(os.path.join(root, d, "out", "*.docx"))):
+            tt = text(f); tt = tt.split("2. 2023年版の全文")[0] if d == "soron" else tt
+            if vague.findall(tt): bad[os.path.basename(f)] = sorted(set(vague.findall(tt)))
+    assert not bad, bad
+    ws = openpyxl.load_workbook(os.path.join(root, "scope", "out", "minds", "SC-3_スコープ.xlsx")).active; sc = "\n".join(str(c.value) for row in ws.iter_rows() for c in row if c.value)
+    assert not vague.findall(sc) and "害のアウトカムは、CIPNの悪化である" in sc and "草案は、PDFで、学会ホームページから配布する" in sc and "棄権は、参加の人数の外とする" in sc and "成分名の語" in sc and "ポータルが2名に協議の依頼を通知し" in sc
+    for s in ('id="etdSubmit"', "下書き保存", "修正を保存", "投票可能", 'data-act="tmp"', "自動計算の値を入力欄に入れる", 'id="notices"', "お知らせ(協議の依頼", "この原稿を提出", "一次 判定する文献", "二次 判定する文献"): assert s in js, s
+    assert "成立の条件(項目ごと): 参加した委員(1〜5 のどれかに投票した委員)が投票者の 75% 以上" in js and "参加した委員(1〜5 に投票)" in js and "<th>参加した委員<br>/ 投票者</th>" in js and "全ての CQ の EtD の提出(投票可能)を確認して、投票を開始する" in js and "EtD の下書きを確認して" not in js and "投票した委員が投票者の" not in js and "<th>投票した委員" not in js   # 決定 5: 画面の表示も、参加を、1〜5 に投票した委員で数える
+    assert "もう一度「${esc(btn)}」を押してください" in js and "もう一度「保存」" not in js   # 重なりの説明は、委員が押したボタンの名称(下書き保存、提出、修正を保存)で示す
+    plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
+    assert "未提出・未対応などの曖昧な語を一切のこさないこと" in dec[-1] and "棄権した委員を、参加(75%)に数えない" in dec[-1] and "害のアウトカムはCIPNの悪化" in dec[-1]
 
 
 def test_screening_decisions_and_update_word_are_imported(env):
     """統括委員長の指示(2026-12-09)。スクリーニング: 委員ごとの判定用の一覧(Excel)に、採否と除外理由を記入して取り込む。記録は、画面の判定の入力と同じ処理(除外理由、二次の対象、判定の変更の理由、2名がそろった後の扱い)。
-    推奨文・解説: Update 版(Word)の「推奨文」(FRQ は「記載」)と「解説」を、「EtD・推奨」の記録にする。提出として記録すると、状態が「協議中」になり、投票の前の提出の数に入る。統括委員会は、委員の代わりに登録できる。"""
+    推奨文・解説: Update 版(Word)の「推奨文」(FRQ は「記載」)と「解説」を、「EtD・推奨」の記録にする。提出として記録すると、状態が「提出済み」になり、投票の前の提出の数に入る。統括委員会は、委員の代わりに登録できる。"""
     import openpyxl, io as _io, imports as I, guideline
     m1, m2 = mid("元雄良治"), mid("菊池健"); pms = ["61000001", "61000002", "61000003", "61000004", "61000005"]
     for i, pm in enumerate(pms):
@@ -3065,18 +3160,18 @@ def test_screening_decisions_and_update_word_are_imported(env):
     doc = lambda rec, narr, first="推奨文": guideline.docx([("p", "がん薬物療法に伴う末梢神経障害診療ガイドライン2028年版"), ("title", "予防: 牛車腎気丸による予防"), ("p", "下の推奨文と解説は、2023年版の記述である。改訂して、2028年版の文にする。"), ("label", first), ("p", rec),
                                                                ("p", "推奨の強さ: 未記入　エビデンスの確実性: 未記入"), ("p", "投票: 記録なし"), ("label", "解説")] + [("p", t) for t in narr] + [("table", [["表", "1"]]), ("label", "文献"), ("p", "1) Kono T. Title. PMID 61000001")])
     d1 = doc("牛車腎気丸を投与しないことを弱く推奨する。", ["RCT は 5件ある。", "以上より、投与しないことを提案する。"])
-    pe = call("POST", "/import/P1/read", {"kind": "etd", "name": "推奨_牛車腎気丸_元雄.docx", "data": _b64(d1)}, R1)[1]; assert pe["problems"] == [] and pe["modes"] == [["save", "下書きとして記録する"], ["submit", "提出として記録する(状態を「協議中」にする)"]]
+    pe = call("POST", "/import/P1/read", {"kind": "etd", "name": "推奨_牛車腎気丸_元雄.docx", "data": _b64(d1)}, R1)[1]; assert pe["problems"] == [] and pe["modes"] == [["save", "下書きとして記録する"], ["submit", "提出として記録する"]]
     assert pe["ops"] == [{"key": "etd", "changed": 2, "body": {"rec_draft": "牛車腎気丸を投与しないことを弱く推奨する。", "narrative": "RCT は 5件ある。\n以上より、投与しないことを提案する。", "rev": 0}}] and pe["note"] == ""
     assert [(x["label"], x["skip"]) for x in pe["rows"]] == [("推奨文", ""), ("解説(30字)", ""), ("表", "Word のファイルに残る(記録するのは、文だけ)")] and not (H.get("ETD", "P1") or {}).get("rec_draft")
-    we = call("POST", "/import/P1/write", {"kind": "etd", "mode": "submit", "name": "推奨_牛車腎気丸_元雄.docx", "ops": pe["ops"]}, R1)[1]; assert we["results"] == [{"key": "etd", "ok": True, "msg": "提出(協議中)"}]
-    e = H.get("ETD", "P1"); assert (e["rec_draft"], e["narrative"], e["status"]) == ("牛車腎気丸を投与しないことを弱く推奨する。", "RCT は 5件ある。\n以上より、投与しないことを提案する。", "協議中") and next(x for x in H.etd_rows([H.get("CQ", "P1")]))["submitted"] is True
+    we = call("POST", "/import/P1/write", {"kind": "etd", "mode": "submit", "name": "推奨_牛車腎気丸_元雄.docx", "ops": pe["ops"]}, R1)[1]; assert we["results"] == [{"key": "etd", "ok": True, "msg": "提出"}]
+    e = H.get("ETD", "P1"); assert (e["rec_draft"], e["narrative"], e["status"]) == ("牛車腎気丸を投与しないことを弱く推奨する。", "RCT は 5件ある。\n以上より、投与しないことを提案する。", "提出済み") and next(x for x in H.etd_rows([H.get("CQ", "P1")]))["submitted"] is True
     # 共有ドライブで編集された Update 版(fetch.sh がポータルに反映した版)を、統括委員長が、菊池の名前で登録する(代行)
     assert call("GET", "/import/P1")[1]["update"] is None and call("POST", "/import/P1/read", {"kind": "etd", "member": m2, "source": "update"})[0] == 404
     d2 = doc("牛車腎気丸を投与しないことを強く推奨する。", ["RCT は 6件ある。"]); boto3.client("s3").put_object(Bucket=H.BUCKET, Key="update/cq/P1/Update版.docx", Body=d2); H.put("UPD", "cq/P1", {"key": "update/cq/P1/Update版.docx", "at": H.now(), "by": "共有ドライブで編集"})
     assert call("GET", "/import/P1")[1]["update"]["by"] == "共有ドライブで編集"
     pu = call("POST", "/import/P1/read", {"kind": "etd", "member": m2, "source": "update"})[1]; assert pu["proxy"] is True and pu["name"] == "共有ドライブで編集された Update 版" and pu["ops"][0]["body"]["rec_draft"] == "牛車腎気丸を投与しないことを強く推奨する。"
     assert call("POST", "/import/P1/write", {"kind": "etd", "member": m2, "mode": "save", "name": pu["name"], "ops": pu["ops"]})[1]["results"] == [{"key": "etd", "ok": True, "msg": "下書き"}]
-    e2 = H.get("ETD", "P1"); assert e2["rec_draft"] == "牛車腎気丸を投与しないことを強く推奨する。" and e2["status"] == "協議中" and any(a["action"] == "EtDの更新" and a.get("for_member") == m2 and a["actor"] == "華井明子" for a in H.query("AUDIT"))
+    e2 = H.get("ETD", "P1"); assert e2["rec_draft"] == "牛車腎気丸を投与しないことを強く推奨する。" and e2["status"] == "提出済み" and any(a["action"] == "EtDの更新" and a.get("for_member") == m2 and a["actor"] == "華井明子" for a in H.query("AUDIT"))
     # FRQ は、見出し「記載」。見出しがないファイルは、直す箇所として示す
     f1 = guideline.docx([("title", "FRQ: 鍼灸による予防"), ("label", "記載"), ("p", "現在のエビデンスの要約。"), ("label", "解説"), ("p", "今後の研究課題。"), ("label", "文献")])
     pf = call("POST", "/import/N3/read", {"kind": "etd", "name": "FRQ.docx", "data": _b64(f1)})[1]; assert pf["ops"][0]["body"] == {"rec_draft": "現在のエビデンスの要約。", "narrative": "今後の研究課題。", "rev": 0} and pf["rows"][0]["label"] == "記載"

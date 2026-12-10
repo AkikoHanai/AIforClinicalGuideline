@@ -44,21 +44,22 @@ S = [
 ]
 
 OLD = S   # 2026-11-29 までの式(前回の式と案)。search_plan.json の replaced に、記録として残す
-RULE = "共通+介入成分名(MeSH)"; RULE_N = "共通+介入成分名(MeSH の見出し語がない成分)"
-SRC = "統括委員長の指示(2026-11-30): 共通＋介入成分名(なるべくMesh)。見出し語と件数は、PubMed で確認した(2026-11-30)"
+RULE = "共通+介入成分名(MeSH の見出し語と、成分名の語)"; RULE_N = "共通+介入成分名(MeSH の見出し語がない成分)"
+NSAID_WORDS = '"non steroidal anti inflammatory drugs" OR NSAIDs OR aspirin OR acemetacin OR ampiroxicam OR ibuprofen OR indometacin OR ethenzamide OR etodolac OR oxaprozin OR zaltoprofen OR diclofenac OR sulindac OR celecoxib OR "tiaprofenic acid" OR nabumetone OR naproxen OR piroxicam OR pranoprofen OR "flufenamic acid" OR "mefenamic acid" OR meloxicam OR loxoprofen OR lornoxicam OR ketoprofen OR "sodium salicylate"'
+SRC = "統括委員長の指示(2026-11-30): 共通＋介入成分名(なるべくMesh)。統括委員長の決定(2026-12-10): MeSH の見出し語だけでなく、成分名の語(タイトル・抄録などの全ての項目)も加える。件数は、PubMed で確認した(2026-12-10)"
 # (以前の検索の ID, 新しい ID, 介入成分名, MeSH の見出し語か, 実行するか, 件数(2026-11-30 PubMed), 注意)
 MAP = [("P1-1", "P1-M1", "goshajinkigan", False, True, 18, ["牛車腎気丸は MeSH の見出し語がない(補助概念 gosha-jinki-gan)。成分名で検索する"]),
-       ("P2-1", "P2-M1", '"Pregabalin"[Mesh]', True, True, 34, []), ("P2-2", "P2-M2", "Mirogabalin", False, True, 21, ["ミロガバリンは MeSH の見出し語がない(補助概念)。成分名で検索する"]),
-       ("P3-1", "P3-M1", '"Acetylcarnitine"[Mesh]', True, True, 7, []), ("N1-1", "N1-M1", '"Cryotherapy"[Mesh]', True, True, 128, []), ("N1-2", "N1-M2", '"Compression Bandages"[Mesh]', True, True, 30, []),
-       ("N2-1", "N2-M1", '("Exercise"[Mesh] OR "Exercise Therapy"[Mesh])', True, True, 1086, []), ("N3-1", "N3-M1", '"Acupuncture Therapy"[Mesh]', True, True, 327, []),
-       ("T1-1", "T1-M1", '"Duloxetine Hydrochloride"[Mesh]', True, True, 40, []), ("T2-1", "T2-M1", '"Amitriptyline"[Mesh]', True, True, 12, []),
-       ("T3-1", "T3-M1", '"Pregabalin"[Mesh]', True, True, 34, []), ("T3-2", "T3-M2", "Mirogabalin", False, True, 21, ["ミロガバリンは MeSH の見出し語がない(補助概念)。成分名で検索する"]),
-       ("N4-1", "N4-M1", '("Exercise"[Mesh] OR "Exercise Therapy"[Mesh])', True, True, 1086, []), ("N5-1", "N5-M1", '"Acupuncture Therapy"[Mesh]', True, True, 327, []),
-       ("F1-1", "F1-M1", '"Vitamin B 12"[Mesh]', True, True, 45, []),
+       ("P2-1", "P2-M1", '("Pregabalin"[Mesh] OR pregabalin)', True, True, 74, []), ("P2-2", "P2-M2", "Mirogabalin", False, True, 21, ["ミロガバリンは MeSH の見出し語がない(補助概念)。成分名で検索する"]),
+       ("P3-1", "P3-M1", '("Acetylcarnitine"[Mesh] OR acetylcarnitine OR "acetyl-L-carnitine")', True, True, 14, []), ("N1-1", "N1-M1", '("Cryotherapy"[Mesh] OR cryotherapy)', True, True, 246, []), ("N1-2", "N1-M2", '("Compression Bandages"[Mesh] OR compression)', True, True, 1630, []),
+       ("N2-1", "N2-M1", '("Exercise"[Mesh] OR "Exercise Therapy"[Mesh] OR exercise)', True, True, 2237, []), ("N3-1", "N3-M1", '("Acupuncture Therapy"[Mesh] OR acupuncture)', True, True, 749, []),
+       ("T1-1", "T1-M1", '("Duloxetine Hydrochloride"[Mesh] OR duloxetine)', True, True, 117, []), ("T2-1", "T2-M1", '("Amitriptyline"[Mesh] OR amitriptyline)', True, True, 31, []),
+       ("T3-1", "T3-M1", '("Pregabalin"[Mesh] OR pregabalin)', True, True, 74, []), ("T3-2", "T3-M2", "Mirogabalin", False, True, 21, ["ミロガバリンは MeSH の見出し語がない(補助概念)。成分名で検索する"]),
+       ("N4-1", "N4-M1", '("Exercise"[Mesh] OR "Exercise Therapy"[Mesh] OR exercise)', True, True, 2237, []), ("N5-1", "N5-M1", '("Acupuncture Therapy"[Mesh] OR acupuncture)', True, True, 749, []),
+       ("F1-1", "F1-M1", '("Vitamin B 12"[Mesh] OR "vitamin B 12")', True, True, 55, []),
        ("F1-1", "F1-M2", "mecobalamin", False, True, 19, ["統括委員長の指定(2026-12-02): ビタミンB12 は mecobalamin。mecobalamin は MeSH の見出し語がない(補助概念)。成分名で検索する",
                                                          "件数 19 は、2026-12-02 に PubMed コネクタで、検索期間 2026/11/30 までで数えた(共通の部分を、同値の短い式((survivor OR cancer))に置き換えた)。19件のうち 14件は、F1-M1(\"Vitamin B 12\"[Mesh]。同じ期間で 45件)に含まれない。F1-M1 の 45件のうち、タイトル・抄録に mecobalamin がある文献は 2件、methylcobalamin がある文献は 5件"]),
-       ("F2-1", "F2-M1", '"Anti-Inflammatory Agents, Non-Steroidal"[Mesh]', True, True, 355, []),
-       ("F3-1", "F3-M1", '"Analgesics, Opioid"[Mesh]', True, True, 856, []),
+       ("F2-1", "F2-M1", '("Anti-Inflammatory Agents, Non-Steroidal"[Mesh] OR ' + NSAID_WORDS + ')', True, True, None, ["成分名の語は、2023年版の検索式(手引き2017 の式)の NSAIDs の語。件数は、PubMed コネクタの演算子の数の上限(20)を超えるため、数えていない(実行したときの検索の記録に出る)"]),
+       ("F3-1", "F3-M1", '("Analgesics, Opioid"[Mesh] OR opioid)', True, True, 1439, []),
        ("F4-1", "F4-M1", '("Drug Therapy, Combination"[Mesh:NoExp] OR "combination therapy"[tiab] OR "combined therapy"[tiab]) AND ("Peripheral Nervous System Diseases/chemically induced"[Mesh] OR CIPN OR "chemotherapy-induced peripheral neuropathy" OR "chemotherapy-induced neuropathy" OR "chemotherapy-related neuropathy" OR "chemotherapy-induced neurotoxicity") NOT "combination chemotherapy"[tiab]', True, True, 14,
         ["統括委員長の指示(2026-11-30): Combination を必須、CIPN に対するもの、がんの併用化学療法(combination cancer chemotherapy)を除外する",
          "Combination: MeSH の見出し語(下位の見出し語「Antineoplastic Combined Chemotherapy Protocols」を含めない指定 NoExp)、またはタイトル・抄録の combination therapy / combined therapy。CIPN: MeSH の「Peripheral Nervous System Diseases/chemically induced」、または CIPN 特異的用語(A群)。除外: タイトル・抄録の combination chemotherapy",
@@ -77,10 +78,12 @@ for sid, cq, d, q, kind, src, ok, prior_end, start, basis, notes in S:
                 "start": start, "start_basis": basis, "end": END, "notes": notes, "full_query": f'({q}) AND ("{start}"[dp] : "{END}"[dp])'})
 for s_ in out: s_["proposal"] = False   # 案はない(全ての式が、規則で決まる)
 assert {s["cq"] for s in out} == set(names)
-_old = os.path.join(ROOT, "data", "search_plan.json"); _keep = {k: v for k, v in (json.load(open(_old, encoding="utf-8")) if os.path.exists(_old) else {}).items() if k not in ("decision", "date_field", "searches", "replaced", "counts_2026-11-30", "sr_version")}   # 確認結果(mesh_check、count_check、recall_check)は残す
-json.dump({**_keep, "sr_version": "2026-11-30 第2回(検索期間 2026/11/30 まで)",   # SR の版(統括委員長の指示 2026-11-30: 11月30日付で再SR)。版を変えると、setup_portal.sh が、プログラムが登録した検索の記録と、データベース検索の文献を除いて、検索し直す。第2回: 2026-12-01 の実行で、以前に取り込んだ検索の記録(以前の式)と文献が除かれなかったため、やり直す
-           "decision": "統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。検索期間は 2026年11月30日まで(2026-11-30 に、10月1日から延ばした)。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
-           "counts_2026-11-30": {"period_end": "2026/10/01(件数を数えた時の検索期間の終わり。2026/11/30 までの件数は、実行した時の検索の記録に出る)", "by": "式と期間をそのまま検索した件数。P1-M1・P2-M1・P3-M1・N1-M1・N3-M1・N5-M1・T1-M1・T2-M1・T3-M1・F2-M1・F4-M1 は PubMed コネクタ(2026-11-30)。N1-M2・N2-M1・N4-M1・F1-M1・F3-M1 は 2026-11-22 の件数、P2-M2・T3-M2 は 2026-11-27 の件数(式が同じ)。F1-M2 は 2026-12-02 の件数(検索期間 2026/11/30 まで)", "counts": COUNTS,
+_old = os.path.join(ROOT, "data", "search_plan.json"); _keep = {k: v for k, v in (json.load(open(_old, encoding="utf-8")) if os.path.exists(_old) else {}).items() if k not in ("decision", "date_field", "searches", "replaced", "counts_2026-11-30", "counts_2026-12-10", "sr_version")}   # 確認結果(mesh_check、count_check、recall_check)は残す
+json.dump({**_keep, "sr_version": "2026-12-10 第3回(検索式に、成分名の語を加えた。検索期間 2026/11/30 まで)",   # SR の版(統括委員長の指示 2026-11-30: 11月30日付で再SR)。版を変えると、setup_portal.sh が、プログラムが登録した検索の記録と、データベース検索の文献を除いて、検索し直す。第2回: 2026-12-01 の実行で、以前に取り込んだ検索の記録(以前の式)と文献が除かれなかったため、やり直す
+           "decision": "統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。統括委員長の決定(2026-12-10): MeSH の見出し語だけでなく、成分名の語(タイトル・抄録などの全ての項目)も加える。併用療法の式は、現行のまま。検索期間は 2026年11月30日まで(2026-11-30 に、10月1日から延ばした)。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
+           "counts_2026-12-10": {"period_end": "2026/11/30", "by": "PubMed コネクタ(2026-12-10)で、式と期間をそのまま検索した件数(共通の部分の P 節は、同値の短い式((survivor OR cancer))に置き換えた)。F2-M1 は、演算子の数の上限のため、数えていない。P1-M1、P2-M2、T3-M2、F1-M2、F4-M1 は、式を変えていない(以前の件数)",
+                                 "counts": COUNTS, "MeSH の見出し語だけの式の件数(2026-11-30 の記録)": {"プレガバリン": 34, "アセチルLカルニチン": 7, "冷却": 128, "圧迫": 30, "運動": 1086, "鍼灸": 327, "デュロキセチン": 40, "アミトリプチリン": 12, "ビタミンB12": 45, "NSAIDs": 355, "オピオイド": 856}},
+           "counts_2026-11-30": {"period_end": "2026/10/01(件数を数えた時の検索期間の終わり。2026/11/30 までの件数は、実行した時の検索の記録に出る)", "by": "式と期間をそのまま検索した件数。P1-M1・P2-M1・P3-M1・N1-M1・N3-M1・N5-M1・T1-M1・T2-M1・T3-M1・F2-M1・F4-M1 は PubMed コネクタ(2026-11-30)。N1-M2・N2-M1・N4-M1・F1-M1・F3-M1 は 2026-11-22 の件数、P2-M2・T3-M2 は 2026-11-27 の件数(式が同じ)。F1-M2 は 2026-12-02 の件数(検索期間 2026/11/30 まで)。件数は、MeSH の見出し語だけの式(2026-12-10 に成分名の語を加える前)のもの",
                                  "比較(同じ期間。以前の式の件数は 2026-11-22・11-27 の記録)": {"プレガバリン": "成分名 73 → MeSH 34", "アセチルLカルニチン": "成分名 14 → MeSH 7", "冷却": "成分名 242 → MeSH 128", "鍼灸": "成分名 734 → MeSH 327", "デュロキセチン": "成分名 114 → MeSH 40", "ミロガバリン": "成分名 21、補助概念の指定 9", "牛車腎気丸": "手引き2017 の式 19、成分名 18、補助概念の指定 6", "NSAIDs": "手引き2017 の式 22 → MeSH 355", "アミトリプチリン": "amitriptyline/ketamine 31 → MeSH 12"},
                                  "併用療法の条件ごとの件数(2021/07/01〜2026/10/01)": {"共通 AND Drug Therapy, Combination[Mesh]": 25840, "共通 AND Drug Therapy, Combination[Mesh:NoExp](がんの併用化学療法の見出し語を含めない)": 528,
                                                                              "Combination[Mesh] AND CIPN(MeSH または A群)": 119, "同 NOT Antineoplastic Combined Chemotherapy Protocols[Mesh]": 0, "Combination[Mesh:NoExp] AND CIPN(MeSH または A群)": 0,

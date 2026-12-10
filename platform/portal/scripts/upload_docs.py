@@ -18,6 +18,8 @@ def main(email):
         with open(f, "rb") as fh:
             urllib.request.urlopen(urllib.request.Request(r["url"], method="PUT", data=fh.read(), headers={"Content-Type": "application/vnd.openxmlformats-officedocument." + ("spreadsheetml.sheet" if f.endswith(".xlsx") else "wordprocessingml.document")}))
         print("置きました:", os.path.basename(f))
+    gone = (tok.call("POST", "/docs/retire", {}) or {}).get("removed") or []   # 除いた文書(統括委員長の決定で、置かなくなった文書)を、ポータルから除く
+    if gone: print("除きました:", "、".join(gone))
     print("\n委員に見える一覧(この利用者の役割):"); [print(" ", d["name"], "/", d["target"]) for d in tok.call("GET", "/docs")]
 
 

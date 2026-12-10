@@ -133,6 +133,24 @@ def place(dest, data, copied, skipped, dry, overwrite=False):
 
 RENAMED = []   # 名称が変わったため、名前を変えたファイル(表示用)
 KEPT = []      # 共有ドライブの依頼書のうち、ポータルの版と違い、生成した版と照合できないため、置き換えなかったもの(表示用)
+RETIRED_DOCS = ["2_統括委員会の検討事項.docx", "2_統括委員会へのお願い_スケジュールとアプリの精査.docx"]   # 除いた文書(統括委員長の決定 2026-12-10: 決定を待つ事項を、全て決定した。一覧の文書は、置かない)
+RETIRED = []   # 共有ドライブから除いた文書、または編集された版として残した文書(表示用): (場所, 扱い)
+
+
+def retire(base, generated, dry):
+    """除いた文書を、共有ドライブの「マニュアル」のフォルダから除く。生成した版のままのファイルだけを除く。人が編集した版、または判定できない版は、残して知らせる。"""
+    if not os.path.isdir(base): return
+    for name in RETIRED_DOCS:
+        gens = generated(name)
+        for sub in sorted(os.listdir(base)):
+            old = os.path.join(base, sub, name)
+            if not os.path.isfile(old): continue
+            if gens is not None and doc_digest(open(old, "rb").read()) in gens:
+                if not dry: os.remove(old)
+                RETIRED.append((old, "除いた"))
+            else: RETIRED.append((old, "編集された版のため、残した(内容を確かめて、手で除いてください)"))
+
+
 MOVED = []     # 配る相手(対象)が変わったため、フォルダを移した、または以前のフォルダから除いた手順書(表示用): (以前の場所, 扱い)
 
 
@@ -256,7 +274,7 @@ def register_links(tok, docs, ids=drive_attr, wait=300, sleep=time.sleep):
             v = ids(path); seen = seen or bool(v); local = local or bool(v and v.startswith("local-")) or (not v and seen and t < 30)   # 置いた直後は、ID がまだ付いていないことがある
             if v and not v.startswith("local-"): links[name] = f"https://drive.google.com/file/d/{v}/view"; del pending[name]
         if not pending or not local or t >= wait: break
-        if t and t % 30 == 0: print(f"  Google Drive の同期を待っています(残り {len(pending)}件。最長 {wait // 60}分)", flush=True)
+        if t and t % 30 == 0: print(f"  Google Drive の同期の完了を確認しています(残り {len(pending)}件。最長 {wait // 60}分)", flush=True)
         sleep(5); t += 5
     new = {n: u for n, u in links.items() if u != docs[n][1]}
     if new: tok.call("PUT", "/docs/links", {"links": new})
@@ -368,6 +386,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
         if "url" not in r: sys.exit(f"ポータルへの登録に失敗しました({body['filename']}): {r.get('error', r)}")
         return r["url"]
     XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    retire(L.top("マニュアル"), generated, dry)   # 除いた文書を、共有ドライブから除く
     for d in tok.call("GET", "/docs?kind=all"):
         name = d["name"]; scope = d["target"] == "Scope"
         if scope:   # SC-1〜SC-4 は、第3章の様式ごとのフォルダ(chap3_SC_1_… など)。なければ Chap3_スコープ、なければ ポータル出力/Scope
@@ -404,6 +423,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
     print(("【転送の内容の表示だけ。ファイルは置いていません】\n" if dry else "") + f"転送 {len(copied)}件、変更なしで飛ばした {len(skipped)}件")
     for p in copied: print("  置いた:" if not dry else "  置く:", rel(p))
     if RENAMED: print(f"名称の変更(項目の名称、総論のタイトル、手順書の名前)に合わせて、ファイルの名前を変え{'る' if dry else 'た'}: {len(RENAMED)}件"); [print("  ", rel(a), "→", os.path.basename(b)) for a, b in RENAMED]; RENAMED.clear()
+    if RETIRED: print(f"統括委員長の決定で除いた文書を、共有ドライブから片づけ{'る' if dry else 'た'}: {len(RETIRED)}件"); [print("  ", rel(a_), "→", b_) for a_, b_ in RETIRED]
     if MOVED: print(f"配る相手が変わった手順書を、以前のフォルダから片づけ{'る' if dry else 'た'}: {len(MOVED)}件"); [print("  ", rel(a), "→", b) for a, b in MOVED]; MOVED.clear()
     if KEPT: print(f"共有ドライブの依頼書が、ポータルの版と違う。生成した版と照合できないため、共有ドライブで編集された版として、置き換えずに残{'す' if dry else 'した'}: {len(KEPT)}件"); [print("  ", rel(p)) for p in KEPT]; KEPT.clear()
     if pushed: print(f"Google Drive で編集された Scope を、ポータルに反映{'する' if dry else 'した'}: {len(pushed)}件")
@@ -420,8 +440,8 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
         n, pending, seen = register_links(tok, placed, ids, wait)
         if not seen: print("Google Drive のリンク: 登録していません(このフォルダのファイルから、Google Drive の ID を読めない)")
         else:
-            print(f"Google Drive のリンク: 新規に登録 {n}件、登録済み {len(placed) - len(pending) - n}件" + (f"、未登録 {len(pending)}件" if pending else ""))
-            if pending: print("  未登録のファイルは、Google Drive の同期が終わっていません。同期の後に、./fetch.sh をもう一度実行してください: " + "、".join(pending[:5]) + (" ほか" if len(pending) > 5 else ""))
+            print(f"Google Drive のリンク: 新規に登録 {n}件、登録済み {len(placed) - len(pending) - n}件" + (f"、登録前 {len(pending)}件" if pending else ""))
+            if pending: print("  登録前のファイルは、Google Drive の同期の後に登録します。同期の後に、./fetch.sh をもう一度実行してください: " + "、".join(pending[:5]) + (" ほか" if len(pending) > 5 else ""))
     return copied, skipped
 
 

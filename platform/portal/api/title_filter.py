@@ -1,5 +1,5 @@
-"""AI の一次スクリーニング(タイトルと抄録)。規則は title_filter.json(統括委員長の指示 2026-11-30)の語と論理式だけを使う。
-採用候補: (A OR (B AND C)) AND D。結果は下書きであり、判定の記録は委員が行う。"""
+"""AI の一次スクリーニング(タイトルと抄録)。規則は title_filter.json(統括委員長の指示 2026-11-30、決定 2026-12-10)の語と論理式だけを使う。
+タイトル: 検索式の介入語(D 群)がない文献は、除外。採用候補: (A OR (B AND C)) AND D。結果は下書きであり、判定の記録は委員が行う。"""
 import json, os, re
 
 RULES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "title_filter.json"), encoding="utf-8"))
@@ -20,7 +20,7 @@ def hits(terms, text):
 
 def screen(cqid, title, abstract, rules=RULES):
     """抄録の段階の印。戻り値: {"decision": 採用候補 / 判定なし, "reason": "", "matched": 当たった語}。
-    論理式 (A OR (B AND C)) AND D に当たる文献を「採用候補」とする。当たらない文献を、除外しない(語がないことだけを根拠に除外しない。統括委員長の指示 2026-11-30)。"""
+    論理式 (A OR (B AND C)) AND D に当たる文献を「採用候補」とする。当たらない文献は「判定なし」(抄録の段階では、除外しない。タイトルに D 群がない文献の除外は、lacks_intervention)。"""
     d_terms = (rules.get("D") or {}).get(cqid) or []
     text = f"{title} {abstract}"; m = {g: hits(rules[g], text) for g in ("A", "B", "C")}; m["D"] = hits(d_terms, text)
     ok = bool((m["A"] or (m["B"] and m["C"])) and m["D"])
@@ -28,6 +28,16 @@ def screen(cqid, title, abstract, rules=RULES):
 
 
 TITLE = RULES["タイトルスクリーニング"]
+D_REASON = "本CQの介入を評価していない"   # タイトルに、検索式の介入語(D 群)がない文献の除外理由(スクリーニングの除外理由の選択肢にある文)
+
+
+def lacks_intervention(cqid, title, rules=RULES):
+    """タイトルに、その CQ・FRQ の検索式の介入語(D 群)がない文献は、タイトルスクリーニングで除外する(統括委員長の決定 2026-12-10)。
+    戻り値: 除外の結果(介入語がないとき)、または None(介入語がある、または、その項目に D 群の指定がない)。"""
+    d = (rules.get("D") or {}).get(cqid) or []
+    if not d or not str(title or "").strip() or hits(d, title): return None
+    shown = (rules.get("D_表示") or {}).get(cqid) or "、".join(w.rstrip("*") for w in d[:4])
+    return {"decision": "除外", "criterion": 0, "reason": D_REASON, "basis": f"タイトルにある検索式の介入語({shown}): 0件", "by": "介入語の規則"}
 
 
 def title_terms(title, rule=TITLE):

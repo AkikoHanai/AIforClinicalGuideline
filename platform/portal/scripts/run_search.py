@@ -40,7 +40,7 @@ def count_all(plan):
     rows = []
     for s in plan:
         r = pubmed.esearch(s["full_query"]); rows.append((s, r))
-        print(f"{s['id']:5} | {s['cq']} {s['cq_name']} | {r['count']} | {'案' if s.get('proposal') else '確認済み' if s['confirmed'] else '未確認'} | {s['start']}〜{s['end']} | {s['formula_kind']}")
+        print(f"{s['id']:5} | {s['cq']} {s['cq_name']} | {r['count']} | {'案' if s.get('proposal') else '確認済み' if s['confirmed'] else '確認前'} | {s['start']}〜{s['end']} | {s['formula_kind']}")
         for n in s["notes"]: print(f"        注意: {n}")
         if r["count"] > MAX_IMPORT: print(f"        注意: 件数が {MAX_IMPORT}件を超える。ポータルに登録できない。式を統括委員会で確認する")
     return rows
@@ -51,7 +51,7 @@ def fetch_all(plan, out, only=None, limit=None):
     for s in plan:
         if only is not None and s["id"] not in only: continue
         if only is None and (not s["confirmed"] or s.get("proposal")):
-            print(f"{s['id']} {s['cq_name']}: 式が未確認のため、取得しない({'; '.join(s['notes'])})"); continue
+            print(f"{s['id']} {s['cq_name']}: 式が確認前のため、取得しない({'; '.join(s['notes'])})"); continue
         at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
         first = pubmed.esearch(s["full_query"]); ids, n = all_pmids(s["query"], s2d(s["start"]), s2d(s["end"]), limit)
         meta = pubmed.fetch(ids) if ids else {}
@@ -63,7 +63,7 @@ def fetch_all(plan, out, only=None, limit=None):
         with open(base + ".csv", "w", encoding="utf-8-sig", newline="") as fh:
             w = csv.writer(fh); w.writerow(["No", "PMID", "タイトル", "著者", "誌名", "年", "DOI"])
             for i, r in enumerate(recs, 1): w.writerow([i, r["pmid"], r["title"], r["authors_all"] or r["authors"], r["journal"], r["year"], r["doi"]])
-        summary.append([s["id"], s["cq"], s["cq_name"], at, "PubMed", f"{s['start']}〜{s['end']}", s["full_query"], first["count"], len(ids), "一致" if ok else "不一致", len(missing), "確認済み" if s["confirmed"] else "未確認", first["translation"]])
+        summary.append([s["id"], s["cq"], s["cq_name"], at, "PubMed", f"{s['start']}〜{s['end']}", s["full_query"], first["count"], len(ids), "一致" if ok else "不一致", len(missing), "確認済み" if s["confirmed"] else "確認前", first["translation"]])
         print(f"{s['id']} {s['cq_name']}: 件数 {first['count']}、取得した文献 {len(ids)}({'一致' if ok else '不一致。登録しない'})" + (f"、書誌を取得できなかった PMID {len(missing)}件" if missing else ""))
     with open(os.path.join(out, "検索の記録.csv"), "w", encoding="utf-8-sig", newline="") as fh:
         w = csv.writer(fh); w.writerow(["ID", "CQ", "名称", "検索日時", "データベース", "検索期間", "検索式", "件数", "取得した文献", "件数と文献の数", "書誌を取得できなかった PMID", "式の確認", "PubMed が解釈した式"]); w.writerows(summary)
@@ -79,7 +79,7 @@ def import_all(tok, folder, searcher, batch=200):
         if d["count"] > MAX_IMPORT: print(f"{s['id']}: {d['count']}件。上限 {MAX_IMPORT}件を超えるため、登録しない"); continue
         if any(x.get("query") == s["full_query"] and x.get("date") == d["searched_at"][:10] for x in tok.call("GET", f"/search/{cq}")):
             print(f"{s['id']}: 同じ検索日・検索式の記録が登録済みのため、飛ばす"); continue
-        note = f"{s['id']}。{s['formula_kind']}。式の出典: {s['formula_source']}。開始日の根拠: {s['start_basis']}。検索日時 {d['searched_at']}" + ("" if s["confirmed"] else "。式は未確認")
+        note = f"{s['id']}。{s['formula_kind']}。式の出典: {s['formula_source']}。開始日の根拠: {s['start_basis']}。検索日時 {d['searched_at']}" + ("" if s["confirmed"] else "。式は確認前")
         r = tok.call("POST", f"/search/{cq}", {"database": "PubMed", "date": d["searched_at"][:10], "searcher": searcher, "period": f"{s['start']}〜{s['end']}", "query": s["full_query"], "hits": d["count"], "note": note})
         if "error" in r: print(f"{s['id']}: {r['error']}"); continue
         added = dup = 0
@@ -165,7 +165,7 @@ def prepare_in_portal(tok, sleep=None, workers=4):
             if not isinstance(r, dict) or not r.get("status"): return f"採用候補の書類の用意 {title}: 失敗 {r}"[:400]
             if r.get("wait"):   # 委員の操作の後の、自動の用意が、この項目で進行中。終わるのを待つ(回数に数えない。最大 30分)
                 waits += 1
-                if waits == 1: print(f"  書類の用意 {title}: ポータルが、委員の操作の後の用意を進めています。終わるのを待ちます")
+                if waits == 1: print(f"  書類の用意 {title}: ポータルが、委員の操作の後の用意を進めています。終わった後に、続けます")
                 if waits > 120: return f"採用候補の書類の用意 {title}: ポータルの側の用意が 30分たっても終わりません。もう一度 ./setup_portal.sh を実行してください"
                 sleep(15); continue
             left -= 1

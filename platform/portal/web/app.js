@@ -65,7 +65,7 @@
   const pick = (cls, items, on) => items.map(([v, t]) => `<label class="tag"><input type="checkbox" class="${cls}" value="${esc(v)}" ${(on || []).includes(v) ? "checked" : ""}> ${esc(t)}</label>`).join("");   // 選択の欄(役割、CQ・FRQ、総論)
   const picked = (el, cls) => [...el.querySelectorAll("." + cls + ":checked")].map((c) => c.value);
   const cqItems = () => S.cqs.map((c) => [c.id, c.title]), cqNames = (ids) => (ids || []).map((i) => (S.cqs.find((c) => c.id === i) || {}).title || i).join("、");
-  const tag = (v, cls) => `<span class="tag ${cls || (v === "完了" || v === "確定" ? "ok" : v && v !== "未着手" ? "run" : "")}">${esc(v)}</span>`;
+  const tag = (v, cls) => `<span class="tag ${cls || (v === "完了" || v === "確定" ? "ok" : v ? "run" : "")}">${esc(v)}</span>`;
   const sel = (opts, cur, attrs = "", blank = false) => `<select class="sm" ${attrs}>${blank ? '<option value="">—</option>' : ""}${opts.map((o) => `<option value="${esc(o)}" ${String(o) === String(cur) ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
   const selL = (opts, labels, cur, attrs = "") => `<select class="sm" ${attrs}><option value="">—</option>${opts.map((o) => `<option value="${esc(o)}" ${String(o) === String(cur) ? "selected" : ""}>${esc(labels[o] || o)}</option>`).join("")}</select>`;   // 値と表示名が違う選択肢
   const DESIGN = { RCT: "RCT", non_RCT: "非ランダム化比較試験", meta_analysis: "メタアナリシス", other: "その他" };
@@ -88,7 +88,7 @@
   const sei = (n) => String(n || "");   // 表の中でも、委員の氏名(名簿の氏名)で出す(以前は、企画書の担当表の表記(姓)に縮めていた)
   const impLink = (cqid) => `<a class="tag" href="#import?cq=${esc(cqid)}">Word・Excel で作業する</a>`;   // Word・Excel で直したファイルを取り込む画面(統括委員長の指示 2026-12-09)
   const manual = (h, period, label) => { const doc = /^[1-6]$/.test(String(period)) ? "手順書_時期" + period : period; return `<a class="tag" href="#view?doc=${encodeURIComponent(doc)}&h=${encodeURIComponent(h)}">${label || "手順書"}</a>`; };   // 手順書の該当の章を、画面に表示する
-  const docLinks = (d) => d.available === false ? "未登録" : `<a href="#view?name=${encodeURIComponent(d.name)}">開く</a>${d.drive ? ` <a href="${esc(d.drive)}" target="_blank" rel="noopener">Google Drive</a>` : ""} <a href="${esc(d.url)}">ダウンロード</a>`;
+  const docLinks = (d) => d.available === false ? "登録前" : `<a href="#view?name=${encodeURIComponent(d.name)}">開く</a>${d.drive ? ` <a href="${esc(d.drive)}" target="_blank" rel="noopener">Google Drive</a>` : ""} <a href="${esc(d.url)}">ダウンロード</a>`;
   const auditTable = (list) => `<table><tr><th>日時</th><th>操作者</th><th>操作</th><th>対象</th><th>内容</th></tr>${list.map((a) => `<tr><td class="small">${esc(a.at.slice(0, 16).replace("T", " "))}</td><td>${esc(a.actor)}</td><td>${esc(a.action)}</td><td>${esc(a.target)}</td><td class="small">${esc(a.detail)}</td></tr>`).join("") || "<tr><td colspan=5 class='muted'>なし</td></tr>"}</table>`;
 
   // ---------- 本文の参照ウィンドウ ----------
@@ -161,7 +161,7 @@
         <table class="form sr5head"><tr><th>診療ガイドライン</th><td>${esc(d.guideline)}</td><th>CQ・FRQ</th><td>${esc(d.title)}</td></tr><tr><th>対象</th><td>${esc(d.pico.P)}</td><th>介入</th><td>${esc(d.pico.I)}</td></tr><tr><th>対照</th><td>${esc(d.pico.C)}</td><th>アウトカム</th><td><b>${esc(outcome)}</b></td></tr></table>
         <p class="small">各項目の評価は「高(-2)」「中／疑い(-1)」「低(0)」の 3段階。盲検化の 2項目は、0 と -1 の 2段階。</p>
         <h3>時期③の対象: 二次スクリーニングで採用の文献と、登録した論文(${A.length}件)</h3>
-        <p class="note" id="sr5Count">確定 ${nFin}件、自分が承認済み ${nMe}件、承認を待つ ${nWait}件。枠で囲んだ欄は、AI下書きから直した欄。</p>
+        <p class="note" id="sr5Count">確定 ${nFin}件、自分が承認済み ${nMe}件、これから承認する ${nWait}件。枠で囲んだ欄は、AI下書きから直した欄。</p>
         ${A.length ? tbl(A, "") : `<p class="muted">時期③の対象の文献は 0件です。<a href="#papers?cq=${esc(cqid)}">論文</a>で、二次スクリーニングで採用の文献を登録すると、ここに並びます。</p>`}
         ${d.can_edit && A.length ? `<div class="row"><button id="sr5Save" ${nDirty ? "" : "disabled"}>直した行を一時保存する(${nDirty}行)</button></div>` : ""}
         ${B.length ? `<details id="sr5Prep" ${openPrep ? "open" : ""}><summary>スクリーニングの途中の文献(時期①②): ${B.length}件。AI下書きを、先に用意してあります</summary><p class="small">二次スクリーニングで採用になると、上の表に移り、修正と承認ができます。</p>${tbl(B, "ro")}</details>` : ""}`;
@@ -180,7 +180,7 @@
       m.querySelectorAll("table.sr5, table.sr5c").forEach((t) => { t.addEventListener("change", (ev) => ev.target.dataset.pm && touch(ev.target)); t.addEventListener("input", (ev) => ev.target.dataset.pm && ev.target.tagName === "INPUT" && touch(ev.target)); });
       const put = (r, submitted) => api(`/f45/${cqid}/${r.pmid}/${encodeURIComponent(outcome)}`, "PUT", payload(r, submitted));
       m.querySelectorAll("button[data-approve]").forEach((b) => b.addEventListener("click", async () => { const r = by[b.dataset.approve]; b.disabled = true;
-        try { const x = await put(r, true); delete edits[r.pmid]; toast(x.final ? "承認しました。2名の内容が一致し、確定しました" : "承認しました"); await draw(); } catch (e) { b.disabled = false; toast(e.message, true); } }));
+        try { const x = await put(r, true); delete edits[r.pmid]; toast(x.final ? "承認しました。2名の内容が一致し、確定しました" : x.reconcile ? `承認しました。2名の内容が違う欄が ${x.diff}件あります。2名のホームに、協議の依頼を出しました` : "承認しました"); await draw(); } catch (e) { b.disabled = false; toast(e.message, true); } }));
       $("#sr5Save")?.addEventListener("click", async () => { let n = 0; try { for (const pm of Object.keys(edits)) { await put(by[pm], false); delete edits[pm]; n += 1; } toast(`${n}行を一時保存しました`); } catch (e) { toast(e.message, true); } await draw(); }); };
     await draw();
   };
@@ -208,13 +208,15 @@
           <td class="nw">${cellNow(c)}</td><td${on(c, "1")}>${f.s1_target - f.s1_open} / ${f.s1_target}</td><td${on(c, "2")}>${f.s2_target - f.s2_open} / ${f.s2_target}${nc ? ` <a href="${href("screening", { cq: c.id, show: "conflict" })}">不一致 ${nc}</a>` : ""}</td>
           <td class="num">${link(f.s2_include, "screening", { cq: c.id })}</td><td${on(c, "3")}>${n.f45_fixed} / ${n.f45_need}</td><td${on(c, "4")}>${n.sr8} / ${n.outcomes}</td><td${on(c, "5")}>${esc(n.etd_status || "記録なし")}</td></tr>`; }).join("")).join("")}</table></div></div>`;
       m.innerHTML = `<h2>ホーム</h2><p class="small">${esc(S.me.name || S.me.email)}(${esc(roleNames(S.me.groups))})</p>
+        ${(d.notices || []).length ? `<div class="card" id="notices"><h3>お知らせ(協議の依頼 ${d.notices.length}件)</h3><table><tr><th>届いた日時</th><th>内容</th><th></th></tr>
+          ${d.notices.map((n) => `<tr><td class="nw small">${esc(String(n.at || "").slice(0, 16).replace("T", " "))}</td><td><b>${esc(n.kind)}</b>: ${esc(n.title)} PMID ${esc(n.pmid)} / ${esc(n.outcome)}。${esc((n.with || []).join("・"))} と、内容が違う欄が ${esc(n.n)}件あります。2名で協議し、「照合の結果を確定する」を押してください。</td><td class="nw">${link("開く", n.page, n.q)}</td></tr>`).join("")}</table></div>` : ""}
         ${showSr ? `<div class="card"><h3>いま行う作業</h3>
-          ${nowRows.length ? `<table><tr><th>項目</th><th>時期</th><th>作業と、残りの件数</th></tr>${nowRows.join("")}</table>` : `<p class="muted">${S.me.name ? "いま行う作業は、0件です。" : "氏名が未登録です。統括委員長に連絡してください。"}</p>`}
+          ${nowRows.length ? `<table><tr><th>項目</th><th>時期</th><th>作業と、残りの件数</th></tr>${nowRows.join("")}</table>` : `<p class="muted">${S.me.name ? "いま行う作業は、0件です。" : "氏名の登録が必要です。統括委員長に連絡してください。"}</p>`}
           <p class="small">作業の順番: ${esc(order)}</p>
           <p class="small">項目ごとに、残りがある最初の時期の作業を表示します。残りが 0件になると、次の時期の作業に替わります。</p></div>` : ""}
         ${soronTable ? `<div class="card"><h3>担当の総論</h3>${soronTable}</div>` : ""}
         ${can("統括委員会", "事務局", "SR委員長", "作成グループ") ? '<div class="row"><button id="glBtn">ガイドライン草案(Word)を出力</button></div>' : ""}
-        ${!showSr && nothing ? `<div class="card"><p class="muted">${S.me.name ? "担当の総論は、0件です。" : "氏名が未登録です。統括委員長に連絡してください。"}</p></div>` : ""}
+        ${!showSr && nothing ? `<div class="card"><p class="muted">${S.me.name ? "担当の総論は、0件です。" : "氏名の登録が必要です。統括委員長に連絡してください。"}</p></div>` : ""}
         ${overview}`;
       $("#glBtn")?.addEventListener("click", async () => { try { const r = await api("/export/guideline"); if (r.url) window.open(r.url, "_blank"); toast("出力しました"); } catch (e) { toast(e.message, true); } });
     },
@@ -233,26 +235,26 @@
       const [list, ad] = await Promise.all([api("/papers/" + cqid), api(`/papers/${cqid}/adopted`)]); const ed = own(c) || isLead(); const n = ad.counts;
       const cite = (p) => esc([String(p.authors || "").split(/[,;]/)[0], p.journal, p.year].filter(Boolean).join(". "));
       const prep = ad.prep || {}, hm = (t) => String(t || "").slice(11, 16);   // 書類の用意(AI下書き)の状態
-      const AIS = { "作成中": "作成中(数分後に表示)", "未作成": "未作成", "作成できず": "作成できず", "抄録なし": "抄録なし(PDF の登録の後に、本文から作る)", "除外": "下書きの対象外(スクリーニングで除外)" };
+      const AIS = { "作成中": "作成中(数分後に表示)", "作成前": "作成前", "作成できず": "作成できず", "抄録なし": "抄録なし(PDF の登録の後に、本文から作る)", "除外": "下書きの対象外(スクリーニングで除外)" };
       const CL = { design: "研究デザイン", cancer: "がん種", chemo_class: "化学療法の分類", chemo_drugs: "薬剤名", n_total: "対象者数", n_int: "介入群の人数", intervention_detail: "介入", comparator_detail: "対照", followup: "評価時点" };
       const has = (o) => Object.values(o || {}).some(Boolean);   // 値が 1つでもあるか(全ての欄が空の記録は、ないものとして扱う)
       // 表に出す研究特性: 2名の承認が一致した内容。なければ、自分が承認した内容。なければ、下書き(委員が直した下書き、または AI の候補)
       const view = (p) => has(p.chars) ? [p.chars, ""] : has(p.chars_mine) ? [p.chars_mine, "自分の承認"] : has(p.chars_ai) ? [p.chars_ai, has(p.chars_draft?.chars) ? `下書き(${sei(p.chars_draft.by_name, c)} が修正)` : `AI下書き(${p.info_basis === "本文" || p.has_pdf ? "本文" : "抄録"}から)`] : [{}, ""];
       const cnt = (s) => list.filter((p) => !has(view(p)[0]) && p.ai_state === s).length, noInfo = list.filter((p) => !has(view(p)[0])).length;
-      const todoN = list.filter((p) => (["未作成", "作成できず"].includes(p.ai_state) && !has(view(p)[0])) || p.sr5.ai === "失敗").length + (prep.running ? 0 : ad.unregistered.length);   // 研究特性、または SR-5 の AI下書きがない文献
+      const todoN = list.filter((p) => (["作成前", "作成できず"].includes(p.ai_state) && !has(view(p)[0])) || p.sr5.ai === "失敗").length + (prep.running ? 0 : ad.unregistered.length);   // 研究特性、または SR-5 の AI下書きがない文献
       const busy = prep.running || list.some((p) => p.ai_state === "作成中");
       const rowHtml = (p) => { const [ch, from] = view(p);
           const sc = p.screen || {}, scr = sc.s2 ? `二次: ${sc.s2}` : sc.s1 ? `一次: ${sc.s1}` : sc.ai ? `AI ${sc.ai}(委員の判定前)` : "";
           return `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a>
             <div>${ed ? '<button data-act="chars" class="primary">研究特性を編集</button> ' : ""}<a class="tag" href="#f45?cq=${esc(cqid)}&pmid=${esc(p.pmid)}">SR-5</a></div>
-            <div>${p.has_pdf ? '<button data-act="pdf">PDF</button> ' : '<span class="small">PDF 未登録</span> '}${ed && !p.has_pdf ? `<button data-fill="${esc(p.pmid)}" data-title="${esc(p.title)}">PMID を入力欄に入れる</button> ` : ""}${ed && p.has_pdf && !String(p.status || "").startsWith("本文抽出済") ? '<button data-act="extract">本文を抽出する</button>' : ""}</div>
+            <div>${p.has_pdf ? '<button data-act="pdf">PDF</button> ' : '<span class="small">PDF の登録前</span> '}${ed && !p.has_pdf ? `<button data-fill="${esc(p.pmid)}" data-title="${esc(p.title)}">PMID を入力欄に入れる</button> ` : ""}${ed && p.has_pdf && !String(p.status || "").startsWith("本文抽出済") ? '<button data-act="extract">本文を抽出する</button>' : ""}</div>
             ${ed && !p.prepared ? '<div><button data-act="unreg">登録を取り消す</button></div>' : ""}</td>
           <td>${esc(p.title)}<div class="small">${cite(p)}</div></td><td>${esc(DESIGN[ch.design] || ch.design || "")}</td>
           <td class="num">${esc(ch.n_total || "")}${ch.n_int ? " / " + esc(ch.n_int) : ""}</td><td class="small">${esc(ch.intervention_detail || "")}</td><td class="small">${esc(ch.comparator_detail || "")}</td><td class="small">${esc(ch.followup || "")}</td>
           <td class="small">${scr ? esc(scr) + "<br>" : ""}${!has(ch) && p.ai_state ? `AI下書き: ${esc(AIS[p.ai_state] || p.ai_state)}${p.ai_error ? `<br>${esc(p.ai_error)}` : ""}<br>` : ""}研究特性: ${from ? esc(from) + "。" : ""}${okLine(p.chars_ok_by, p.chars_state, c)}<br>SR-5: 提出 ${p.sr5.submitted.length}名${p.sr5.final ? "、確定" : ""}${p.sr5.ai === "失敗" ? "。AI下書き: 作成できず" : p.sr5.ai === "作成中" ? "。AI下書き: 作成中" : ""}${p.prepared ? "" : `<br>登録: ${esc(sei(p.registered_by, c) || "—")}`}</td></tr>`; };
       const unregHtml = (p) => `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a>
-            <div><span class="small">PDF 未登録</span> ${ed ? `<button data-fill="${esc(p.pmid)}" data-title="${esc(p.title)}">PMID を入力欄に入れる</button>` : ""}</div></td><td>${esc(p.title)}<div class="small">${cite(p)}</div></td><td colspan="5"></td>
-          <td class="small">二次で採用(${esc(p.by)})<br>AI下書き: ${prep.running ? "作成中(数分後に表示)" : "未作成"}</td></tr>`;
+            <div><span class="small">PDF の登録前</span> ${ed ? `<button data-fill="${esc(p.pmid)}" data-title="${esc(p.title)}">PMID を入力欄に入れる</button>` : ""}</div></td><td>${esc(p.title)}<div class="small">${cite(p)}</div></td><td colspan="5"></td>
+          <td class="small">二次で採用(${esc(p.by)})<br>AI下書き: ${prep.running ? "作成中(数分後に表示)" : "作成前"}</td></tr>`;
       // 時期で分ける(統括委員長の指摘 2026-12-07): 上の表は、時期③の対象(二次スクリーニングで採用の文献、委員が登録した論文)。スクリーニングの途中の文献(AI下書きを先に用意した文献)は、下の枠に分ける
       const stage3 = (p) => !p.prepared || (p.screen || {}).s2 === "採用"; const A = list.filter(stage3), B = list.filter((p) => !stage3(p));
       const THEAD = `<colgroup>${[15, 20, 10, 8, 12, 8, 9, 18].map((w) => `<col style="width:${w}%">`).join("")}</colgroup>
@@ -262,9 +264,9 @@
         <p class="small">二次スクリーニングで採用した論文を、PMID と PDF で登録する。</p>
         <p class="small">一次の結果が採用・保留の文献と、追加・登録した文献は、数分後に、抄録から AI下書きが作られる。</p>
         ${busy ? `<p class="note need" id="prepNote">AI下書きを作成中${prep.running ? `(${esc(hm(prep.kicked_at) || hm(prep.at))} 開始)` : ""}。この画面は、30秒ごとに読み直す。</p>` : prep.status === "失敗" ? `<p class="note need">AI下書きの作成が止まった(${esc(hm(prep.at))}): ${esc(prep.error)}</p>` : ""}
-        ${ed && todoN && !prep.running ? `<div class="row"><button id="prepBtn">AI下書きを作る(下書きを待つ文献 ${todoN}件)</button></div>` : ""}
+        ${ed && todoN && !prep.running ? `<div class="row"><button id="prepBtn">AI下書きを作る(対象の文献 ${todoN}件)</button></div>` : ""}
         <p><a href="#screening?cq=${esc(cqid)}">スクリーニング</a>の記録: 一次の対象 ${n.s1_target}件、二次の対象 ${n.s2_target}件、二次で採用 ${n.s2_include}件(うち登録済み ${n.registered}件)。「論文」の登録 ${n.papers}件。AI 採用候補 ${n.ai_include}件(抄録から、研究特性と SR-5 の下書きを用意した文献 ${n.prepared}件)。</p>
-        <p id="infoLine">文献 ${list.length}件(時期③の対象 ${A.length}件、スクリーニングの途中または除外 ${B.length}件)のうち、研究特性がある文献 ${list.length - noInfo}件、空の文献 ${noInfo}件${noInfo ? `(作成中 ${cnt("作成中")}、未作成 ${cnt("未作成")}、作成できず ${cnt("作成できず")}、抄録なし ${cnt("抄録なし")}、除外 ${cnt("除外")})` : ""}。</p>
+        <p id="infoLine">文献 ${list.length}件(時期③の対象 ${A.length}件、スクリーニングの途中または除外 ${B.length}件)のうち、研究特性がある文献 ${list.length - noInfo}件、空の文献 ${noInfo}件${noInfo ? `(作成中 ${cnt("作成中")}、作成前 ${cnt("作成前")}、作成できず ${cnt("作成できず")}、抄録なし ${cnt("抄録なし")}、除外 ${cnt("除外")})` : ""}。</p>
         ${ed ? `<div class="card"><div class="row"><input id="pmid" placeholder="PMID" size="10"><input id="ptitle" placeholder="タイトル(任意)" size="40"><input type="file" id="pdf" accept="application/pdf"><button id="regBtn" class="primary">登録する</button></div></div>` : ""}
         <h3 style="margin-top:12px">時期③の対象: 二次スクリーニングで採用の文献と、登録した論文(${A.length + ad.unregistered.length}件)</h3>
         <div class="scroll"><table class="papers">${THEAD}
@@ -297,7 +299,7 @@
         const inp = (k, size) => `<label class="small fld">${CL[k]} <input data-c="${k}" value="${esc(cur[k] || "")}" size="${size}">${q(k)}</label>`;
         const e = document.createElement("tr"); e.className = "edit"; e.dataset.for = p.pmid;
         e.innerHTML = `<td colspan="8"><h3>研究特性 PMID ${esc(p.pmid)} <span class="small">${okLine(p.chars_ok_by, p.chars_state, c)}</span></h3>
-          <p class="small">${has(p.chars_mine) ? "自分が承認した内容" : has(p.chars_ai) ? `${esc(view(p)[1] || "AI下書き")}。論文で確かめ、違う欄を直す` : `AI下書きなし(${esc(AIS[p.ai_state] || "未作成")})。論文を読んで、欄に入力する`}。研究デザインと化学療法の分類は、選択肢から選ぶ。</p>
+          <p class="small">${has(p.chars_mine) ? "自分が承認した内容" : has(p.chars_ai) ? `${esc(view(p)[1] || "AI下書き")}。論文で確かめ、違う欄を直す` : `AI下書きなし(${esc(AIS[p.ai_state] || "作成前")})。論文を読んで、欄に入力する`}。研究デザインと化学療法の分類は、選択肢から選ぶ。</p>
           ${p.chars_state === "不一致" ? `<div class="note need">${diffs(p.chars_mine, p.chars_others, CL, c)}</div>` : ""}
           <div class="row"><label class="small fld">タイトル <input data-c="title" value="${esc(p.title)}" size="60"></label>
             <label class="small fld">研究デザイン ${selL(["RCT", "non_RCT", "meta_analysis", "other"], DESIGN, cur.design, 'data-c="design"')}${q("design")}</label>
@@ -314,7 +316,7 @@
               await api(`/papers/${cqid}/${p.pmid}/reextract`, "POST", {}); toast("読み取り直しています(1分ほどで、表に出ます)"); return render(); }
             const chars = {}; let title = p.title; e.querySelectorAll("[data-c]").forEach((i) => { if (i.dataset.c === "title") title = i.value; else chars[i.dataset.c] = i.value; });
             const unset = ["design", "chemo_class"].filter((k) => !chars[k] && cand[k]);   // AI の候補があるのに、委員が選んでいない欄
-            if (unset.length && !confirm(`${unset.map((k) => `${CL[k]}(AI の候補: ${cand[k]})`).join("、")} が、未選択です。このまま記録しますか。`)) return;
+            if (unset.length && !confirm(`${unset.map((k) => `${CL[k]}(AI の候補: ${cand[k]})`).join("、")} の欄が、空欄です。このまま記録しますか。`)) return;
             const r = await api(`/papers/${cqid}/${p.pmid}`, "PUT", { title, chars, mode });
             const msg = mode === "draft" ? "下書きを修正しました" : r.chars_state === "一致" ? "2名の承認が一致しました" : r.chars_state === "不一致" ? "相手の承認と内容が違います" : "承認しました";
             toast(msg); saved(`${msg}: PMID ${esc(p.pmid)}。表のこの文献の行と、${AUDIT_LINK}に残ります。`, ""); render();
@@ -342,7 +344,7 @@
       const nav = () => go("f45", { cq: $("#cqSel").value, pmid: $("#pmSel").value, outcome: $("#outSel").value });
       ["#cqSel", "#pmSel", "#outSel"].forEach((s) => $(s).addEventListener("change", nav));
       if (!pmid) return ($("#f45body").innerHTML = `<p class="muted">この CQ に登録された論文は 0件です。<a href="#papers?cq=${esc(cqid)}">論文</a>で登録してください。</p>`);
-      if (!outcome) return ($("#f45body").innerHTML = '<p class="muted">アウトカムが未登録です。統括委員長に連絡してください。</p>');
+      if (!outcome) return ($("#f45body").innerHTML = '<p class="muted">アウトカムの登録は 0件です。統括委員長に連絡してください。</p>');
       const d = await api(`/f45/${cqid}/${pmid}/${encodeURIComponent(outcome)}`);
       let text = null; try { text = await api(`/papers/${cqid}/${pmid}/text`); } catch {}
       const fromAbs = String(text?.source || "").startsWith("抄録");   // 先に用意した文献(AI 採用候補)は、PDF の登録の前は、抄録が本文
@@ -400,8 +402,8 @@
         return { items, instrument: $("#instrument").value, counts: { ctrl_num: $("#cnum").value, ctrl_den: $("#cden").value, int_num: $("#inum").value, int_den: $("#iden").value }, effect: { measure: $("#emeas").value, value: $("#eval").value, ci_low: $("#elo").value, ci_high: $("#ehi").value, ci_level: $("#elev").value }, note: $("#note45").value }; };
       const path = `/f45/${cqid}/${pmid}/${encodeURIComponent(outcome)}`;
       $("#save45")?.addEventListener("click", async () => { try { await api(path, "PUT", { ...collect("mine"), submitted: false }); toast("保存しました"); render(); } catch (e) { toast(e.message, true); } });
-      $("#submit45")?.addEventListener("click", async () => { const b = collect("mine"); if (K.some((k) => b.items[k].v === null)) return toast("未判定の項目があります。評価の対象外の項目は -1 とし、備考に理由を書いてください", true);
-        try { const r = await api(path, "PUT", { ...b, submitted: true }); toast(r.final ? "2名の承認が一致し、確定しました" : "承認しました"); render(); } catch (e) { toast(e.message, true); } });
+      $("#submit45")?.addEventListener("click", async () => { const b = collect("mine"); if (K.some((k) => b.items[k].v === null)) return toast("空欄の項目があります。全ての項目を選んでください。評価の対象外の項目は -1 とし、備考に理由を書いてください", true);
+        try { const r = await api(path, "PUT", { ...b, submitted: true }); toast(r.final ? "2名の承認が一致し、確定しました" : r.reconcile ? `承認しました。2名の内容が違う欄が ${r.diff}件あります。2名のホームに、協議の依頼を出しました` : "承認しました"); render(); } catch (e) { toast(e.message, true); } });
       $("#final45")?.addEventListener("click", async () => { try { await api(path + "/final", "PUT", collect("final")); toast("確定しました"); render(); } catch (e) { toast(e.message, true); } });
       $("#draftBtn")?.addEventListener("click", async () => { try { await api(path + "/draft", "POST", {}); toast("AI下書きを作成中です(再読み込みで表示)"); setTimeout(render, 60000); } catch (e) { toast(e.message, true); } });
     },
@@ -415,10 +417,10 @@
       const inp = (k, v, ph = "") => `<input data-k="${k}" value="${esc(v ?? "")}" ${ph ? `placeholder="${esc(ph)}"` : ""} ${ed ? "" : "readonly"}>`;
       m.innerHTML = `<h2>SR-8 エビデンス総体評価シート</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${impLink(cqid)}</div>
         <div class="row">${manual("エビデンス総体の評価(SR-8)", 4)}</div>
-        ${d.outcomes.map((o) => { const ai = o.ai && o.ai.status === "下書き" ? o.ai : null, r = ed ? (o.mine || ai || o.sr8 || {}) : (o.sr8 || {}); /* 担当の委員には、自分の承認(なければ AI下書き)。それ以外には、2名の承認が一致した内容 */ const SL = { rob: "バイアスリスク", inconsistency: "非一貫性", imprecision: "不精確性", indirectness: "非直接性", publication_bias: "その他", upgrade: "上昇要因", certainty: "確実性", eff_val: "統合値", eff_ci: "95%信頼区間", abs_val: "絶対効果" };
+        ${d.outcomes.map((o) => { const ai = o.ai && o.ai.status === "下書き" ? o.ai : null, mt = o.meta || {}, mf = mt.ok ? mt.fields : {}, r = ed ? (o.mine || o.tmp || { ...mf, ...(ai || o.sr8 || {}) }) : (o.sr8 || {}); /* 担当の委員には、自分の承認(なければ AI下書き)。それ以外には、2名の承認が一致した内容 */ const SL = { rob: "バイアスリスク", inconsistency: "非一貫性", imprecision: "不精確性", indirectness: "非直接性", publication_bias: "その他", upgrade: "上昇要因", certainty: "確実性", eff_val: "統合値", eff_ci: "95%信頼区間", abs_val: "絶対効果" };
           const studies = Object.entries(o.by_chemo_class);
           return `<div class="card" style="margin-bottom:12px" data-o="${esc(o.outcome)}"><h3>${esc(o.outcome)} <span class="small">確定した SR-5: ${o.n_studies} 研究${o.n_drafts ? `、SR-5 の AI下書き(委員の確定前): ${o.n_drafts} 研究` : ""}。${okLine(o.approved_by, o.state, c)}</span></h3>
-          <p class="small">${o.mine ? "自分が承認した内容" : ai ? `AI下書き(${ai.drafts ? `SR-5 の AI下書き ${esc(ai.drafts)} 研究${ai.finals ? `と、確定した SR-5 ${esc(ai.finals)} 研究` : ""}から。委員の確定前` : "確定した SR-5 から"})。確かめ、違う欄を直して承認する` : o.ai?.status === "作成中" ? "AI下書きを作成中(再読み込みで表示)" : o.ai?.status === "失敗" ? "AI下書きに失敗: " + esc(o.ai.error || "") : "AI下書きなし"}${ed && !ai && (o.n_studies || o.n_drafts) && o.ai?.status !== "作成中" ? ' <button data-act="draft">AI下書きを作る</button>' : ""}</p>
+          <p class="small">${o.mine ? "自分が承認した内容" : o.tmp ? `自分が一時保存した内容(${esc(String(o.tmp.at || "").slice(0, 16).replace("T", " "))})。確かめて承認する` : ai ? `AI下書き(${ai.drafts ? `SR-5 の AI下書き ${esc(ai.drafts)} 研究${ai.finals ? `と、確定した SR-5 ${esc(ai.finals)} 研究` : ""}から。委員の確定前` : "確定した SR-5 から"})。確かめ、違う欄を直して承認する` : o.ai?.status === "作成中" ? "AI下書きを作成中(再読み込みで表示)" : o.ai?.status === "失敗" ? "AI下書きに失敗: " + esc(o.ai.error || "") : "AI下書きなし"}${ed && !ai && (o.n_studies || o.n_drafts) && o.ai?.status !== "作成中" ? ' <button data-act="draft">AI下書きを作る</button>' : ""}</p>
           ${ai && !o.mine ? `<details><summary>AI下書きの理由</summary>${Object.entries(ai.reasons || {}).filter(([, v]) => v).map(([k, v]) => `<div class="small"><b>${esc(SL[k] || k)}</b> ${esc(v)}</div>`).join("")}</details>` : ""}
           ${o.state === "不一致" ? `<div class="note need">${diffs(o.mine, o.others, SL, c)}</div>` : ""}
           <h4>各研究の評価(SR-5) <a class="tag" href="#f45?cq=${esc(cqid)}&outcome=${encodeURIComponent(o.outcome)}">SR-5 の評価シートで修正・承認する</a></h4>
@@ -441,30 +443,33 @@
               <td>${ed ? sel(S.meta.cert, r.certainty, 'data-k="certainty"', true) : `<b>${esc(r.certainty || "—")}</b>`}</td></tr></table>
           <table class="sheet" style="margin-top:6px"><colgroup>${[12, 16, 27, 27, 18].map((w) => `<col style="width:${w}%">`).join("")}</colgroup><tr><th>絶対効果</th><th>絶対効果の95%信頼区間</th><th>化学療法の分類ごとの結論</th><th>効果の要約</th><th>備考</th></tr>
             <tr><td>${inp("abs_val", r.abs_val)}</td><td>${inp("abs_ci", r.abs_ci)}</td><td>${inp("strata", r.strata)}</td><td>${inp("effect_summary", r.effect_summary)}</td><td>${inp("note", r.note)}</td></tr></table>
-          <p class="small">統合値・絶対効果は、委員が計算して記入する。(%)は、分子 ÷ 分母。</p>
-          ${ed ? `<div class="row"><button data-sum='${esc(JSON.stringify(o.sums))}'>SR-5 の単純合計を入力(対照群 ${o.sums.ctrl_num}/${o.sums.ctrl_den}、介入群 ${o.sums.int_num}/${o.sums.int_den})</button><button data-act="save" class="approve">承認する</button></div>` : ""}</div>`; }).join("") || '<p class="muted">アウトカムが未登録です。</p>'}`;
+          <div class="note" data-meta><b>定量的統合の自動計算</b>(下書き。担当の委員が、確かめ、直し、消せる): ${mt.ok ? `${esc(mf.eff_type)} ${esc(mf.eff_val)}(95%信頼区間 ${esc(mf.eff_ci)})、絶対効果 ${esc(mf.abs_val)}(${esc(mf.abs_ci)})。${esc(mt.label)}。対照群 ${esc(mf.ctrl_num)}/${esc(mf.ctrl_den)}、介入群 ${esc(mf.int_num)}/${esc(mf.int_den)}` : esc(mt.reason || "")}
+            ${(mt.by_class || []).length ? `<br>化学療法の分類ごと: ${mt.by_class.map((x) => `${esc(x.class)} ${x.ok ? `${esc(x.fields.eff_type)} ${esc(x.fields.eff_val)}(${esc(x.fields.eff_ci)})、${esc(x.label)}` : esc(x.reason || "")}`).join(" / ")}` : ""}
+            <br><span class="small">方法: ${esc(mt.method || "")}。SR-5 の分母・分子から計算する。(%)は、分子 ÷ 分母。</span></div>
+          ${ed ? `<div class="row">${mt.ok ? `<button data-meta-fill='${esc(JSON.stringify(mf))}'>自動計算の値を入力欄に入れる</button>` : ""}<button data-act="tmp">一時保存</button><button data-act="save" class="approve">承認する</button></div>` : ""}</div>`; }).join("") || '<p class="muted">アウトカムの登録は 0件です。</p>'}`;
       const fill = (card) => ["ctrl", "int"].forEach((g) => { card.querySelector(`[data-pct="${g}"]`).textContent = pct(card.querySelector(`[data-k="${g}_num"]`).value, card.querySelector(`[data-k="${g}_den"]`).value); });   // (%)を、入力に合わせて表示し直す
       m.querySelectorAll(".card[data-o]").forEach((card) => card.addEventListener("input", () => fill(card)));
       $("#cqSel").addEventListener("change", () => go("sr8", { cq: $("#cqSel").value }));
-      m.querySelectorAll("button[data-sum]").forEach((b) => b.addEventListener("click", () => { const s = JSON.parse(b.dataset.sum), c = b.closest(".card"); Object.entries(s).forEach(([k, v]) => { c.querySelector(`[data-k="${k}"]`).value = v; }); fill(c); }));
+      m.querySelectorAll("button[data-meta-fill]").forEach((b) => b.addEventListener("click", () => { const s = JSON.parse(b.dataset.metaFill), c = b.closest(".card"); Object.entries(s).forEach(([k, v]) => { c.querySelector(`[data-k="${k}"]`).value = v; }); fill(c); toast("自動計算の値を入力欄に入れました。確かめて、一時保存または承認してください"); }));
       m.querySelectorAll("button[data-act=draft]").forEach((b) => b.addEventListener("click", async () => { try { await api(`/sr8/${cqid}/${encodeURIComponent(b.closest(".card").dataset.o)}/draft`, "POST", {}); toast("AI下書きを作成中です(再読み込みで表示)"); setTimeout(render, 60000); render(); } catch (e) { toast(e.message, true); } }));
-      m.querySelectorAll("button[data-act=save]").forEach((b) => b.addEventListener("click", async () => { const d2 = b.closest(".card"); const body = {}; d2.querySelectorAll("[data-k]").forEach((i) => (body[i.dataset.k] = i.value));
-        try { const r2 = await api(`/sr8/${cqid}/${encodeURIComponent(d2.dataset.o)}`, "PUT", body); toast((r2.agreed_by || []).length ? "2名の承認が一致しました" : "承認しました"); render(); } catch (e) { toast(e.message, true); } }));
+      m.querySelectorAll("button[data-act=save], button[data-act=tmp]").forEach((b) => b.addEventListener("click", async () => { const d2 = b.closest(".card"); const body = {}, tmp = b.dataset.act === "tmp"; d2.querySelectorAll("[data-k]").forEach((i) => (body[i.dataset.k] = i.value));
+        try { const r2 = await api(`/sr8/${cqid}/${encodeURIComponent(d2.dataset.o)}`, "PUT", { ...body, ...(tmp ? { draft: true } : {}) }); toast(tmp ? "一時保存しました" : (r2.agreed_by || []).length ? "2名の承認が一致しました" : "承認しました");
+          if (tmp) saved(`SR-8 を一時保存しました: ${esc(d2.dataset.o)}。この画面の入力欄と、${AUDIT_LINK}に残ります。承認は、「承認する」で行います。`); render(); } catch (e) { toast(e.message, true); } }));
     },
 
     async etd(m) {
-      const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const d = await api("/etd/" + cqid); const e = d.etd; const g = d.gl2023; const ed = isGroup() || own({ id: cqid }); let rev = e.rev || 0; const hist = d.history || [];
+      const q = Q(); const cqid = q.cq || S.cqs[0]?.id; const d = await api("/etd/" + cqid); const e = d.etd; const g = d.gl2023; const st = e.status || "下書き", frq = S.cqs.find((c) => c.id === cqid)?.kind === "FRQ"; const ed = (isGroup() || own({ id: cqid })) && (st !== "確定" || can("統括委員会")); let rev = e.rev || 0; const hist = d.history || [];   // 確定した記録を変えるのは、統括委員会
       const cons = S.meta.etd_considerations;
       const at = (s) => esc(String(s || "").slice(0, 16).replace("T", " ")), cqNow = S.cqs.find((c) => c.id === cqid);
       const version = (v, head) => `<div class="card" style="margin-top:10px"><h3>${head}</h3><p><b>推奨文案</b> ${esc(v.rec_draft || "")}</p><p>推奨の強さ ${esc(v.strength || "—")} / エビデンスの確実性 ${esc(v.certainty || "—")} / 状態 ${esc(v.status || "下書き")}</p><p><b>適用範囲・2023年版からの変更点</b> ${esc(v.scope_note || "")}</p>
         ${cons.map(([k, ja]) => `<p><b>${esc(ja)}</b> ${esc(v.considerations?.[k]?.text || "")} <span class="small">${(v.considerations?.[k]?.evidence || []).map((x) => "PMID " + esc(x)).join("、")}</span></p>`).join("")}<p><b>解説</b></p>${String(v.narrative || "").split(/\n{2,}/).filter((x) => x.trim()).map((x) => `<p>${esc(x).replace(/\n/g, "<br>")}</p>`).join("")}</div>`;   // 記入できる委員: その項目の担当(企画書「2.執筆担当」)、作成グループ、SR委員長、統括委員会
       m.innerHTML = `<h2>EtD・推奨</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${tag(e.status)} ${impLink(cqid)}</div>
-        <ol class="steps"><li>2023年版の記述と、<a href="#sr8?cq=${esc(cqid)}">SR-8</a> の確実性を確認する</li><li>項目の担当の委員が、共同で「2028年版(案)」に記入し、状態を「協議中」にして保存する(EtD の下書きの提出)</li>
+        <ol class="steps"><li>2023年版の記述と、<a href="#sr8?cq=${esc(cqid)}">SR-8</a> の確実性を確認する</li><li>項目の担当の委員が、共同で「2028年版(案)」に記入し、「提出」を押す。CQ は、投票可能になる。提出の後も、修正を保存できる</li>
           <li>統括委員会が、全ての CQ の提出を確認して、<a href="#vote">推奨の投票</a>を開始する</li><li>統括委員会が確定する</li></ol><div class="row">${manual("手順", 5)} <a class="tag" href="#view?u=cq/${esc(cqid)}">Update 版(Word)</a></div>
         <div class="split">
           <div class="card"><h3>2023年版</h3>${g ? `<p><b>推奨文</b> ${esc(g.rec)}</p><p>推奨の強さ ${esc(g.strength)} / エビデンスの確実性 ${esc(g.certainty)} ${g.votes ? `/ 投票 ${g.votes.denominator}名(強さ 1〜5 の順: ${(g.votes.counts || []).join("・")}。除外: COI ${g.votes.coi}、SR担当 ${g.votes.sr})` : ""}</p>
-            <div class="paras">${(g.paragraphs || []).map((p) => `<div class="para"><div>${sup(p.text)}</div></div>`).join("")}</div>` : '<p class="muted">2023年版の記述は、未登録です。</p>'}
-            <h3 style="margin-top:12px">SR-8 の確実性</h3><ul class="plain">${Object.entries(d.sr8).map(([o, r]) => `<li>${esc(o)}: <b>${esc(r.certainty || "—")}</b> ${esc(r.strata || "")}</li>`).join("") || "<li class='muted'>未記入</li>"}</ul></div>
+            <div class="paras">${(g.paragraphs || []).map((p) => `<div class="para"><div>${sup(p.text)}</div></div>`).join("")}</div>` : '<p class="muted">2023年版の記述は、登録 0件です。</p>'}
+            <h3 style="margin-top:12px">SR-8 の確実性</h3><ul class="plain">${Object.entries(d.sr8).map(([o, r]) => `<li>${esc(o)}: <b>${esc(r.certainty || "—")}</b> ${esc(r.strata || "")}</li>`).join("") || "<li class='muted'>記入 0件</li>"}</ul></div>
           <div class="card"><h3>2028年版(案)</h3>
             <p class="small" id="etdJoint">この項目の原稿は、担当の委員(${esc(tanto(cqNow) || "—")})が、共同で書く。原稿は 1つで、保存するたびに、版が 1つ進む。<br>
               <span id="etdLast">${e.rev ? `最後の保存: <b>${esc(e.saved_name || "")}</b> ${at(e.saved_at)}(第${esc(e.rev)}版)${e.saved_via ? `　代行: ${esc(e.saved_via)}` : ""}` : "保存した版: 0件"}</span></p>
@@ -477,11 +482,12 @@
             <table class="form" style="margin-top:8px"><tr><th>考慮事項</th><th>内容</th><th>根拠(PMID)</th></tr>
               ${cons.map(([k, ja]) => `<tr><td>${esc(ja)}</td><td><textarea data-ck="${k}" data-f="text" rows="3" cols="40" ${ed ? "" : "readonly"}>${esc(e.considerations?.[k]?.text || "")}</textarea></td><td><input data-ck="${k}" data-f="evidence" value="${esc((e.considerations?.[k]?.evidence || []).join(","))}" size="18" ${ed ? "" : "readonly"}></td></tr>`).join("")}</table>
             <h3 style="margin-top:12px">投票</h3>
-            <p>${e.vote?.round ? `第${e.vote.round}回(${esc(e.vote.date)}): ${(e.vote.counts || []).map((n, i) => `${i + 1}: ${n}票`).join("、")}、棄権 ${e.vote.abstain ?? 0}。投票した委員 ${e.vote.participants ?? e.vote.denominator} / ${e.vote.eligible ?? "—"}名。最多の選択肢 ${e.vote.agreement ?? "—"}%(棄権を除く)` : "投票の記録は、投票の終了の後に入ります"}<br><a href="#vote">推奨の投票を開く</a></p>
+            <p>${e.vote?.round ? `第${e.vote.round}回(${esc(e.vote.date)}): ${(e.vote.counts || []).map((n, i) => `${i + 1}: ${n}票`).join("、")}、棄権 ${e.vote.abstain ?? 0}。参加した委員(1〜5 に投票) ${e.vote.participants ?? e.vote.denominator} / ${e.vote.eligible ?? "—"}名。最多の選択肢 ${e.vote.agreement ?? "—"}%(棄権を除く)` : "投票の記録は、投票の終了の後に入ります"}<br><a href="#vote">推奨の投票を開く</a></p>
             <label class="small">解説(引用文献を、番号と PMID で示す)<br><textarea id="narr" rows="14" cols="60" ${ed ? "" : "readonly"}>${esc(e.narrative || "")}</textarea></label>
             <div id="etdConflictBox"></div>
-            <div class="row">${ed ? `<button id="etdSave" class="primary">保存</button> 状態 ${sel(["下書き", "協議中"].concat(e.status === "確定" ? ["確定"] : []), e.status, 'id="etdStatus"')} ${can("統括委員会") && e.status !== "確定" ? '<button id="etdFix" class="approve">確定する(統括委員会)</button>' : ""} <button id="etdDraft">AI下書きを作る</button>` : ""} <button id="exportBtn">Minds書類(xlsx)を出力</button> <button id="formsBtn">Minds の様式(公式テンプレートの書式)を出力</button></div><div id="formsBox"></div>
-            ${e.ai_draft ? `<div class="card" style="margin-top:10px"><h3>AI下書き <span class="small">${esc(e.ai_draft.status || "")} ${esc((e.ai_draft.at || "").slice(0, 16))} ${e.ai_draft.error ? esc(e.ai_draft.error) : ""}</span></h3>
+            <div class="row"><span id="etdState">状態 ${tag(st)}${st === "提出済み" && !frq ? " 投票可能" : ""}</span> ${ed ? `${st === "下書き" ? '<button id="etdSave">下書き保存</button> <button id="etdSubmit" class="primary">提出</button>' : '<button id="etdSave" class="primary">修正を保存</button>'}
+              ${can("統括委員会") && st !== "確定" ? '<button id="etdFix" class="approve">確定する(統括委員会)</button>' : ""} ${can("統括委員会") && st !== "下書き" ? '<button id="etdBack">下書きに戻す(統括委員会)</button>' : ""} <button id="etdDraft">AI下書きを作る</button>` : ""} <button id="exportBtn">Minds書類(xlsx)を出力</button> <button id="formsBtn">Minds の様式(公式テンプレートの書式)を出力</button></div><div id="formsBox"></div>
+            ${e.ai_draft ? `<div class="card" style="margin-top:10px"><h3>AI下書き <span class="small">${esc(e.ai_draft.status || "")} ${esc((e.ai_draft.at || "").slice(0, 16).replace("T", " "))} ${e.ai_draft.error ? esc(e.ai_draft.error) : ""}</span></h3>
               ${e.ai_draft.rec_draft ? `<p><b>推奨文案</b> ${esc(e.ai_draft.rec_draft)}</p>${cons.map(([k, ja]) => `<p><b>${esc(ja)}</b> ${esc(e.ai_draft.considerations?.[k]?.text || "")} <span class="small">${(e.ai_draft.considerations?.[k]?.evidence || []).map((x) => "PMID " + esc(x)).join("、")}</span></p>`).join("")}<p><b>解説文案</b></p>${String(e.ai_draft.narrative || "").split(/\n{2,}/).filter((t) => t.trim()).map((t) => `<p>${esc(t).replace(/\n/g, "<br>")}</p>`).join("")}
               ${(e.ai_draft.refs || []).length ? `<p><b>引用文献</b>(本文の番号に対応)</p><ul class="plain refs">${e.ai_draft.refs.map((r) => `<li>${esc(r.n)}) ${esc(r.cite || "")} <a href="https://pubmed.ncbi.nlm.nih.gov/${esc(r.pmid)}/" target="_blank" rel="noopener">PMID ${esc(r.pmid)}</a></li>`).join("")}</ul>` : ""}
               <p class="small">2023年版からの変更点: ${esc(e.ai_draft.changes_from_2023 || "")}</p>
@@ -495,15 +501,18 @@
       $("#exportBtn")?.addEventListener("click", async () => { try { const r = await api("/export/" + cqid); toast(`出力しました(${r.sheets.join("・")})`); if (r.url) window.open(r.url, "_blank"); } catch (e2) { toast(e2.message, true); } });
       $("#etdCopy")?.addEventListener("click", () => { const a = e.ai_draft; $("#rec").value = a.rec_draft || ""; cons.forEach(([k]) => { m.querySelector(`[data-ck="${k}"][data-f="text"]`).value = a.considerations?.[k]?.text || ""; m.querySelector(`[data-ck="${k}"][data-f="evidence"]`).value = (a.considerations?.[k]?.evidence || []).join(","); }); $("#narr").value = (a.narrative || "") + ((a.refs || []).length ? "\n\n【引用文献】\n" + a.refs.map((r) => `${r.n}) ${r.cite ? r.cite + " " : ""}PMID ${r.pmid}`).join("\n") : ""); toast("写しました。修正して保存してください"); });
       const saveEtd = async (status) => { const considerations = {}; cons.forEach(([k]) => (considerations[k] = { text: m.querySelector(`[data-ck="${k}"][data-f="text"]`).value, evidence: m.querySelector(`[data-ck="${k}"][data-f="evidence"]`).value.split(/[,\s]+/).filter(Boolean) }));
-        try { const r = await api("/etd/" + cqid, "PUT", { rev, rec_draft: $("#rec").value, strength: $("#strength")?.value, certainty: $("#cert")?.value, scope_note: $("#scope").value, considerations, narrative: $("#narr").value, status: status || $("#etdStatus").value }); toast(status ? "確定しました" : "保存しました");
-          saved(`EtD・推奨を保存しました(第${esc(r.rev || 0)}版、状態 ${esc(r.status || "下書き")})。「2028年版(案)」の「保存の記録」と、${AUDIT_LINK}に残ります。`); render(); }
+        try { const r = await api("/etd/" + cqid, "PUT", { rev, rec_draft: $("#rec").value, strength: $("#strength")?.value, certainty: $("#cert")?.value, scope_note: $("#scope").value, considerations, narrative: $("#narr").value, ...(status ? { status } : {}) }); toast(status === "確定" ? "確定しました" : status === "提出済み" ? "提出しました" : "保存しました");
+          saved(`EtD・推奨を${status === "提出済み" ? "提出" : "保存"}しました(第${esc(r.rev || 0)}版、状態 ${esc(r.status || "下書き")}${r.status === "提出済み" && !frq ? "。この CQ は、投票可能です" : ""})。「2028年版(案)」の「保存の記録」と、${AUDIT_LINK}に残ります。`); render(); }
         catch (e2) { const c = e2.body?.conflict; if (!c) return toast(e2.message, true);
           rev = c.rev;   // 相手の版を確かめた後の保存は、その版の次の版になる
-          $("#etdConflictBox").innerHTML = `<div class="note need" id="etdConflict"><b>${esc(c.name || "ほかの委員")}</b> が、${at(c.at)} に保存した版(第${esc(c.rev)}版)があります。入力欄は、ご自分が書いた内容のままです。この下の版から、残す文を入力欄に写し、もう一度「保存」を押してください。保存すると、入力欄の内容が、第${esc(c.rev + 1)}版になります。</div>${version(c, `${esc(c.name || "")} が保存した版(第${esc(c.rev)}版)`)}`;
-          $("#etdLast").innerHTML = `最後の保存: <b>${esc(c.name || "")}</b> ${at(c.at)}(第${esc(c.rev)}版)`; $("#etdConflictBox").scrollIntoView({ block: "nearest" }); toast("ほかの委員が保存した版があります。「保存」の上の説明を確かめてください", true); } };
+          const btn = status === "確定" ? "確定する(統括委員会)" : status === "下書き" ? "下書きに戻す(統括委員会)" : status === "提出済み" ? "提出" : st === "下書き" ? "下書き保存" : "修正を保存";   // 委員が押したボタンの名称
+          $("#etdConflictBox").innerHTML = `<div class="note need" id="etdConflict"><b>${esc(c.name || "ほかの委員")}</b> が、${at(c.at)} に保存した版(第${esc(c.rev)}版)があります。入力欄は、ご自分が書いた内容のままです。この下の版から、残す文を入力欄に写し、もう一度「${esc(btn)}」を押してください。押すと、入力欄の内容が、第${esc(c.rev + 1)}版になります。</div>${version(c, `${esc(c.name || "")} が保存した版(第${esc(c.rev)}版)`)}`;
+          $("#etdLast").innerHTML = `最後の保存: <b>${esc(c.name || "")}</b> ${at(c.at)}(第${esc(c.rev)}版)`; $("#etdConflictBox").scrollIntoView({ block: "nearest" }); toast(`ほかの委員が保存した版があります。「${btn}」の上の説明を確かめてください`, true); } };
       m.querySelector("#etdHist")?.addEventListener("click", async (ev) => { const b = ev.target.closest("button[data-rev]"); if (!b) return;
         try { const v = await api(`/etd/${cqid}/history/${b.dataset.rev}`); $("#etdOther").innerHTML = version(v, `第${esc(v.rev)}版(${esc(v.name || "")} ${at(v.at)})`) ; $("#etdOther").scrollIntoView({ behavior: "smooth" }); } catch (e2) { toast(e2.message, true); } });
       $("#etdSave")?.addEventListener("click", () => saveEtd());
+      $("#etdSubmit")?.addEventListener("click", () => saveEtd("提出済み"));
+      $("#etdBack")?.addEventListener("click", () => { if (confirm("この項目の EtD・推奨を、下書きに戻しますか。")) saveEtd("下書き"); });
       $("#etdFix")?.addEventListener("click", () => { if (confirm("この CQ の EtD・推奨を確定しますか。")) saveEtd("確定"); });
     },
 
@@ -512,27 +521,29 @@
       const mineOnly = !admin && !isLead();
       const rows = list.filter((s) => !mineOnly || ownSoron(s));
       m.innerHTML = `<h2>総論(A〜N)の執筆・査読</h2>
-        <ol class="steps"><li>行の「依頼書・2023年版」を開く</li><li>依頼書を修正した原稿(Word)を提出し、状態を「査読中」にして保存する</li><li>統括委員会が、査読コメントを書く</li><li>修正版を提出する</li><li>統括委員会が「完了」にする</li></ol>
+        <ol class="steps"><li>行の「依頼書・2023年版」を開く</li><li>依頼書を修正した原稿(Word)を選び、「提出」を押す。状態が「提出済み」になる</li><li>統括委員会が、査読コメントを書く</li><li>執筆者が、修正版を選び、「提出」を押す(提出の後も、修正版を提出できる)</li><li>統括委員会が「完了」にする</li></ol>
         ${can("統括委員会", "事務局", "総説執筆者") ? `<div class="row">${manual("3. 手順", "総論の執筆者の手順書")}</div>` : ""}
         <table><tr><th>項目</th><th>タイトル</th><th>担当</th><th>状態</th><th>期限</th><th>最新の原稿</th><th>査読コメント</th><th>備考</th><th></th></tr>
         ${rows.map((s) => { const o = ownSoron(s); const ed = o || admin;
           return `<tr data-key="${esc(s.key)}"><td class="nw">${esc(s.label)}</td><td class="w">${esc(s.title)}</td><td class="nw">${esc(fulls(s.author))}</td>
-            <td>${ed ? sel(S.meta.soron_states.filter((x) => admin || x !== "完了"), s.status, "data-status") : tag(s.status)}</td>
+            <td>${admin ? sel(S.meta.soron_states, s.status, "data-status") : tag(s.status)}${s.submitted_at ? `<div class="small">提出 ${esc(s.submitted_at.slice(0, 16).replace("T", " "))} ${esc(s.submitted_by || "")}</div>` : ""}</td>
             <td>${ed ? `<input type="date" data-due value="${esc(s.due || "")}">` : esc(s.due || "")}</td>
-            <td class="small">${s.file ? `<a href="#" data-dl="${esc(s.key)}">${esc(s.file)}</a><br>${esc((s.file_at || "").slice(0, 16))} ${esc(s.file_by || "")}` : "—"}${ed ? `<br><input type="file" data-up accept=".docx,.doc,.pdf"> <button data-act="upload">提出</button>` : ""}</td>
-            <td>${admin ? `<textarea data-review rows="2" cols="24">${esc(s.review || "")}</textarea>` : esc(s.review || "")}${s.review_by ? `<div class="small">${esc(s.review_by)} ${esc((s.review_at || "").slice(0, 16))}</div>` : ""}</td>
+            <td class="small">${s.file ? `<a href="#" data-dl="${esc(s.key)}">${esc(s.file)}</a><br>${esc((s.file_at || "").slice(0, 16).replace("T", " "))} ${esc(s.file_by || "")}` : "—"}${ed && (admin || s.status !== "完了") ? `<br><input type="file" data-up accept=".docx,.doc,.pdf"> <button data-act="upload" class="primary">提出</button>${s.file && s.status === "提出前" ? ' <button data-act="submit">この原稿を提出</button>' : ""}` : ""}</td>
+            <td>${admin ? `<textarea data-review rows="2" cols="24">${esc(s.review || "")}</textarea>` : esc(s.review || "")}${s.review_by ? `<div class="small">${esc(s.review_by)} ${esc((s.review_at || "").slice(0, 16).replace("T", " "))}</div>` : ""}</td>
             <td>${ed ? `<input data-note value="${esc(s.note || "")}" size="14">` : esc(s.note || "")}</td><td>${ed ? '<button data-act="save">保存</button> ' : ""}<button data-gl="${esc(s.key)}">依頼書・2023年版</button> <a href="#view?u=soron/${esc(s.key)}">Update 版</a></td></tr>`; }).join("") || "<tr><td colspan=9 class='muted'>担当の総論は 0件です</td></tr>"}</table><div id="gl2023Box"></div>`;
-      m.querySelectorAll("button[data-act=save]").forEach((b) => b.addEventListener("click", async () => { const tr = b.closest("tr"); const body = { status: tr.querySelector("[data-status]").value, due: tr.querySelector("[data-due]").value, note: tr.querySelector("[data-note]").value };
+      m.querySelectorAll("button[data-act=save]").forEach((b) => b.addEventListener("click", async () => { const tr = b.closest("tr"); const body = { due: tr.querySelector("[data-due]").value, note: tr.querySelector("[data-note]").value }; const stSel = tr.querySelector("[data-status]"); if (stSel) body.status = stSel.value;
         const rv = tr.querySelector("[data-review]"); if (rv) body.review = rv.value;
         try { await api("/soron/" + tr.dataset.key, "PUT", body); toast("保存しました"); render(); } catch (e) { toast(e.message, true); } }));
       m.querySelectorAll("button[data-act=upload]").forEach((b) => b.addEventListener("click", async () => { const tr = b.closest("tr"); const f = tr.querySelector("[data-up]").files[0]; if (!f) return toast("原稿のファイルを選んでください", true);
         try { const r = await api("/soron/" + tr.dataset.key + "/upload-url", "POST", { filename: f.name, content_type: f.type || "application/octet-stream" });
           const u = await fetch(r.url, { method: "PUT", headers: { "Content-Type": f.type || "application/octet-stream" }, body: f }); if (!u.ok) throw new Error("原稿の送信に失敗しました");
-          toast("原稿を提出しました"); render(); } catch (e) { toast(e.message, true); } }));
+          toast("原稿を提出しました"); saved(`総論の原稿を提出しました: ${esc(f.name)}(状態 ${esc(r.status || "提出済み")})。この表の「最新の原稿」の欄と、${AUDIT_LINK}に残ります。提出の後も、修正版を提出できます。`); render(); } catch (e) { toast(e.message, true); } }));
+      m.querySelectorAll("button[data-act=submit]").forEach((b) => b.addEventListener("click", async () => { const tr = b.closest("tr");
+        try { const r = await api("/soron/" + tr.dataset.key, "PUT", { submit: true }); toast("原稿を提出しました"); saved(`総論の原稿を提出しました: ${esc(r.file || "")}(状態 ${esc(r.status)})。この表の「最新の原稿」の欄と、${AUDIT_LINK}に残ります。`); render(); } catch (e) { toast(e.message, true); } }));
       m.querySelectorAll("a[data-dl]").forEach((a) => a.addEventListener("click", async (ev) => { ev.preventDefault(); try { const r = await api("/soron/" + a.dataset.dl + "/download-url"); window.open(r.url, "_blank"); } catch (e) { toast(e.message, true); } }));
       m.querySelectorAll("button[data-gl]").forEach((b) => b.addEventListener("click", async () => {
         try { const g = await api("/soron/" + b.dataset.gl + "/gl2023"); const box = $("#gl2023Box");
-          if (!g.paragraphs) { box.innerHTML = '<p class="note need">依頼書は、未登録です。</p>'; return; }
+          if (!g.paragraphs) { box.innerHTML = '<p class="note need">依頼書の登録は 0件です。統括委員長に連絡してください。</p>'; return; }
           box.innerHTML = `<div class="card" style="margin-top:12px"><h3>総論${esc(b.dataset.gl.replace("_", "-"))} ${esc(String(g.title || "").replace(/^[A-N](?:-\d)?\.\s*/, ""))}</h3>
             <p>${g.docx_url ? `<a href="${esc(g.docx_url)}" target="_blank" rel="noopener"><b>依頼書(Word)を開く</b></a> ` : ""}${g.paragraphs.length ? "依頼書に、2023年版の全文が入っています。修正して、表の「提出」から提出してください。" : "2028年版で新設の項目です。"}</p>
             ${g.paragraphs.length ? `<p class="small">2023年版の本文(段落 ID 付き)。表と図の体裁は、依頼書(Word)にあります。</p><div class="paras">${g.paragraphs.map(para23).join("")}</div>` : ""}</div>`;
@@ -585,7 +596,7 @@
       const f = d.flow, P = d.candidates, me = S.me.name; const need = (t) => `<span class="approve">${esc(t)}</span>`;
       const myDec = (p, st) => (p.mine[st] || {}).decision || "";
       const s2ok = (p) => p.direct || ["採用", "保留"].includes(p.s1.decision) || ["採用", "保留"].includes(myDec(p, "s1"));
-      const FIL = { all: ["全て", () => true], my1: ["一次 未判定", (p) => !p.direct && !myDec(p, "s1")], my2: ["二次 未判定", (p) => s2ok(p) && !myDec(p, "s2")],
+      const FIL = { all: ["全て", () => true], my1: ["一次 判定する文献", (p) => !p.direct && !myDec(p, "s1")], my2: ["二次 判定する文献", (p) => s2ok(p) && !myDec(p, "s2")],
         conflict: ["不一致", (p) => p.s1.state === "不一致" || p.s2.state === "不一致"], s2: ["二次の対象", (p) => p.direct || ["採用", "保留"].includes(p.s1.decision)],
         inc: ["採用", (p) => p.s2.decision === "採用"], exc: ["除外", (p) => p.s1.decision === "除外" || p.s2.decision === "除外"],
         aiIn: ["AI 採用候補", (p) => p.ai?.decision === "採用候補"], aiHold: ["AI 判定なし", (p) => p.ai?.decision === "判定なし"], aiEx: ["AI 除外", (p) => p.ai?.decision === "除外"] };
@@ -609,7 +620,7 @@
       const cell = (p, st) => { const opts = st === "s1" ? ["採用", "除外", "保留"] : ["採用", "除外"]; const cur = p.mine[st] || {}; const na = st === "s1" ? p.direct : !s2ok(p);
         if (na) return `<td>${st === "s1" ? "二次に直接追加" : p.s1.decision === "除外" ? "一次で除外" : "一次の結果なし"}</td>`;   // 二次の対象は、一次の結果が採用・保留の文献。記録の事実だけを出す(「対象外」とは書かない)
         return `<td class="w">${d.reviewer ? `<div>自分: ${sel(opts, cur.decision || "", `data-dec="${st}"`, true)} <select class="sm${cur.decision === "除外" ? "" : " hidden"}" data-reason="${st}"><option value="">(除外理由)</option>${d.reasons.filter((o) => st === "s2" || !d.reasons_s2_only.includes(o)).map((o) => `<option ${o === cur.reason ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>` : ""}
-          ${st === "s2" && d.reviewer ? `<div>全文: ${sel(["未入手", "入手済", "読了"], p.mine.ft || "未入手", "data-ft")}</div>` : ""}<div>結果: ${result(p, st)}${st === "s2" && p.s2.decision === "採用" ? ` <a href="#papers?cq=${esc(cqid)}">「論文」に登録する</a>` : ""}</div>${others(p, st) ? `<div class="small">${others(p, st)}</div>` : ""}
+          ${st === "s2" && d.reviewer ? `<div>全文: ${sel(["入手前", "入手済", "読了"], p.mine.ft || "入手前", "data-ft")}</div>` : ""}<div>結果: ${result(p, st)}${st === "s2" && p.s2.decision === "採用" ? ` <a href="#papers?cq=${esc(cqid)}">「論文」に登録する</a>` : ""}</div>${others(p, st) ? `<div class="small">${others(p, st)}</div>` : ""}
           ${d.can_edit && (p[st].state === "不一致" || p[st].decision) && p[st].n >= 2 ? `<button class="${p[st].state === "不一致" ? "approve" : "link"}" data-final="${st}">${p[st].state === "不一致" ? "協議の結論を記録する" : "結果を修正する(協議の結論)"}</button>` : ""}</td>`; };
       const rowHtml = (p) => `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a></td>
             <td class="w">${esc(p.title || "(タイトルなし)")}<div class="small">${esc([p.authors, p.journal, p.year].filter(Boolean).join(". "))}</div><div class="small">出典: ${esc(p.source)}${p.added_why ? `(${esc(p.added_why)})` : ""}</div>${p.ai?.decision ? `<div class="small">AI の一次スクリーニング: ${esc(p.ai.decision)}${p.ai.reason ? `(タイトルから。${esc(p.ai.reason)}。根拠の語句: ${esc(p.ai.basis || "")})` : ""}</div>` : ""}${p.has_abstract ? `<details data-abs><summary>抄録</summary><div class="abs">読み込み中…</div></details>` : ""}
@@ -619,8 +630,8 @@
       const cnt = (k) => P.filter(FIL[k][1]).length; const jump = (k, t) => `<a href="#" data-show="${k}">${t} ${cnt(k)}件</a>`;
       const drawSteps = () => { $("#scrSteps").innerHTML = `<ol class="steps">
           ${aiN ? `<li>AI の一次スクリーニング(下書き)を確認する: ${jump("aiIn", "AI 採用候補")}、${jump("aiHold", "AI 判定なし")}、${jump("aiEx", "AI 除外")}</li>` : ""}
-          <li>一次(タイトル・抄録)を判定する: ${d.reviewer ? jump("my1", "未判定") : jump("all", "対象")}</li>
-          <li>二次(全文)を判定する: ${d.reviewer ? jump("my2", "未判定") : jump("s2", "対象")}</li>
+          <li>一次(タイトル・抄録)を判定する: ${d.reviewer ? jump("my1", "判定する文献") : jump("all", "対象")}</li>
+          <li>二次(全文)を判定する: ${d.reviewer ? jump("my2", "判定する文献") : jump("s2", "対象")}</li>
           <li>不一致の文献を 2名で協議し、結論を記録する: ${jump("conflict", "不一致")}</li>
           <li>採用した文献の PDF を登録する: <a href="#papers?cq=${esc(cqid)}">論文</a>(採用 ${cnt("inc")}件)</li></ol>
           <p class="small">一次の結果が採用・保留の文献と、二次に直接加えた文献は、数分後に「論文」に入る(抄録から AI下書き)。</p>
@@ -628,7 +639,7 @@
       const drawList = () => { drawSteps(); const rows = P.filter(FIL[show][1]); page = Math.min(page, Math.max(0, Math.ceil(rows.length / PER) - 1)); const view = rows.slice(page * PER, page * PER + PER);
         $("#scrList").innerHTML = `<h3>文献(${rows.length}件 / 対象 ${P.length}件)</h3>
           <div class="row">${Object.entries(FIL).filter(([k]) => (d.reviewer || !k.startsWith("my")) && (aiN || !k.startsWith("ai"))).map(([k, [ja, fn]]) => `<button class="tag ${k === show ? "run" : ""}" data-show="${k}">${esc(ja)} ${P.filter(fn).length}</button>`).join("")}</div>
-          ${show === "aiEx" && d.reviewer && aiTodo() ? `<div class="row"><button id="aiConfirm" class="primary">AI 除外のうち、自分が未判定の ${aiTodo()}件を、自分の判定(除外)として記録する</button><span class="small">採用または保留にする文献は、先に、その文献の「自分」の欄で選ぶ</span></div>` : ""}
+          ${show === "aiEx" && d.reviewer && aiTodo() ? `<div class="row"><button id="aiConfirm" class="primary">AI 除外のうち、自分の判定が空欄の ${aiTodo()}件を、自分の判定(除外)として記録する</button><span class="small">採用または保留にする文献は、先に、その文献の「自分」の欄で選ぶ</span></div>` : ""}
           <table class="scr"><tr><th>PMID</th><th>文献</th><th>一次(タイトル・抄録)</th><th>二次(全文)</th></tr>${view.map(rowHtml).join("") || '<tr><td colspan="4" class="muted">該当する文献は 0件です</td></tr>'}</table>
           <div class="row">${page > 0 ? `<button data-page="${page - 1}">前の ${PER}件</button>` : ""} ${rows.length ? `${page * PER + 1}〜${Math.min(rows.length, (page + 1) * PER)}件目` : ""} ${(page + 1) * PER < rows.length ? `<button data-page="${page + 1}">次の ${PER}件</button>` : ""}</div>`; };
       m.innerHTML = `<h2>スクリーニング(一次・二次)と文献選択の流れ図</h2><div class="row">CQ ${cqSelect(cqid, "cqSel")} ${manual("一次スクリーニング(タイトルと抄録)", 1, "手順書 ① 一次")} ${manual("二次スクリーニング(全文)", 2, "手順書 ② 二次")} ${impLink(cqid)}</div>
@@ -649,7 +660,7 @@
         show = a.dataset.show; page = 0; drawList(); $("#scrList").scrollIntoView({ behavior: "smooth" }); });
       $("#scrExport").addEventListener("click", async () => { try { const r = await api(`/export/${cqid}/screening`); if (r.url) window.open(r.url, "_blank"); toast("別添を出力しました"); } catch (e) { toast(e.message, true); } });
       const L = $("#scrList"); const rowOf = (el) => P.find((p) => p.pmid === el.closest("tr").dataset.pmid);
-      L.addEventListener("click", async (ev) => { if (ev.target.id !== "aiConfirm") return; if (!confirm(`AI が除外とした文献のうち、自分が未判定の ${aiTodo()}件を、自分の一次の判定(除外)として記録します。`)) return;
+      L.addEventListener("click", async (ev) => { if (ev.target.id !== "aiConfirm") return; if (!confirm(`AI が除外とした文献のうち、自分の判定が空欄の ${aiTodo()}件を、自分の一次の判定(除外)として記録します。`)) return;
         try { const r = await api(`/screening/${cqid}/ai-confirm`, "POST", {}); toast(`${r.recorded}件を記録しました`);
           saved(`${esc(r.recorded)}件を、自分の一次の判定(除外)として記録しました。各文献の行の「自分」の欄と、${AUDIT_LINK}に残ります。`); render(); } catch (e) { toast(e.message, true); } });
       const PREP_MSG = "「論文」に、抄録から AI下書きを用意します(数分)";
@@ -701,7 +712,7 @@
       const keep = "vote-draft-" + (live ? live.round : 0);   // 選択の途中の内容を、このブラウザのこの画面にだけ残す(「EtD・推奨」を読んで戻ったときのため)。サーバーには送らない
       const draft = (() => { try { return JSON.parse(sessionStorage.getItem(keep) || "{}"); } catch (e) { return {}; } })();
       const verdict = (r) => r.passed ? `<span class="tag ok">成立: ${esc(L[r.strength - 1])}</span>` : r.final_none ? `<span class="tag warn">${d.max_rounds}回目も不成立: 推奨なし</span>` : '<span class="tag warn">不成立(次の回の対象)</span>';
-      const resultHtml = (r) => `<div class="scroll"><table class="vote"><tr><th>項目</th>${L.map((x, i) => `<th>${i + 1}</th>`).join("")}<th>棄権</th><th>投票した委員<br>/ 投票者</th><th>参加の割合</th><th>最多の選択肢の割合<br><span class="small">棄権を除く</span></th><th>判定</th></tr>
+      const resultHtml = (r) => `<div class="scroll"><table class="vote"><tr><th>項目</th>${L.map((x, i) => `<th>${i + 1}</th>`).join("")}<th>棄権</th><th>参加した委員<br>/ 投票者</th><th>参加の割合</th><th>最多の選択肢の割合<br><span class="small">棄権を除く</span></th><th>判定</th></tr>
         ${r.items.map((it) => `<tr><td>${esc(it.title)}</td>${it.result.counts.map((n) => `<td class="num">${n}</td>`).join("")}<td class="num">${it.result.abstain}</td><td class="num">${it.result.participants} / ${it.result.eligible}</td><td class="num">${it.result.participation_pct}%</td><td class="num">${it.result.agreement_pct}%</td><td>${verdict(it.result)}</td></tr>`).join("")}</table></div>`;
       const mine = Object.fromEntries((me.items || []).map((x) => [x.cq, x]));
       const ballot = !(live && me.voter && !me.voted) ? "" : `<p class="note need"><span class="approve">要投票</span> 第${live.round}回${live.deadline ? "(締切 " + esc(live.deadline) + ")" : ""}。全ての項目を選び、「投票する」を押してください。</p>
@@ -715,35 +726,35 @@
         : live ? '<p class="muted">受付中の回の投票者は、統括委員会が COI を確認した、統括委員会・作成グループの委員です。</p>'
         : '<p class="muted">投票の受付は、統括委員会が開始します。開始の後、ホームの「いま行う作業」に表示されます。</p>';
       const etdTable = !adm ? "" : `<div class="scroll"><table class="vote"><tr><th>項目</th><th>推奨文案</th><th>解説</th><th>EtD の状態</th><th>投票者</th><th>前の回の結果</th><th></th></tr>
-        ${adm.etd.map((r) => `<tr><td>${esc(r.title)}</td><td>${r.rec ? "記入あり" : '<span class="approve">空欄</span>'}</td><td class="num">${r.narrative}字</td><td>${r.status === d.submitted || r.status === "確定" ? esc(r.status) : `<span class="approve">${esc(r.status)}</span>`}</td>
+        ${adm.etd.map((r) => `<tr><td>${esc(r.title)}</td><td>${r.rec ? "記入あり" : '<span class="approve">空欄</span>'}</td><td class="num">${r.narrative}字</td><td>${r.status === "確定" ? esc(r.status) : r.submitted ? `${esc(r.status)}(投票可能)` : `<span class="approve">${esc(r.status)}</span>`}</td>
           <td class="num">${r.voters}名</td><td>${r.last ? (r.last.passed ? `第${r.last.round}回 成立: ${esc(L[r.last.strength - 1])}` : r.last.final_none ? `第${r.last.round}回 不成立: 推奨なし` : `第${r.last.round}回 不成立`) : "—"}</td><td class="nw"><a href="#etd?cq=${esc(r.cq)}">開く</a></td></tr>`).join("")}</table></div>`;
       const coiTable = !adm ? "" : `<div class="scroll"><table id="coiTable" class="coi"><tr><th>委員</th><th>役割</th><th>アカウント</th><th>SR担当の項目<br><span class="small">自動で除く</span></th><th>COI を確認した</th><th>投票から除く項目<br><span class="small">COI のため</span></th><th>除く理由</th></tr>
-        ${adm.members.map((u) => `<tr data-id="${esc(u.id)}"><td class="nw">${esc(u.name)}</td><td>${esc(roleNames(u.roles))}</td><td>${u.accounts ? "登録あり" : '<span class="approve">登録を待つ</span>'}</td><td>${esc(u.sr.join("、")) || "—"}</td>
+        ${adm.members.map((u) => `<tr data-id="${esc(u.id)}"><td class="nw">${esc(u.name)}</td><td>${esc(roleNames(u.roles))}</td><td>${u.accounts ? "登録あり" : '<span class="approve">登録前</span>'}</td><td>${esc(u.sr.join("、")) || "—"}</td>
           <td><label><input type="checkbox" class="cOk" ${u.confirmed ? "checked" : ""} ${live ? "disabled" : ""}> 確認した</label>${u.at ? ` <span class="small">${day(u.at)}</span>` : ""}</td>
           <td><details><summary>${u.exclude.length ? u.exclude.length + "項目" : "選ぶ"}</summary>${adm.etd.map((r) => `<div><label><input type="checkbox" class="cEx" value="${esc(r.cq)}" ${u.exclude.includes(r.cq) ? "checked" : ""} ${live ? "disabled" : ""}> ${esc(r.title)}</label></div>`).join("")}</details></td>
           <td><input class="cWhy" size="12" value="${esc(u.reason)}" ${live ? "disabled" : ""}></td></tr>`).join("")}</table></div>`;
       // 画面は、時系列に並べる(統括委員長の指摘 2026-12-07): 投票の準備(手順 1〜3。いま行う手順だけを開く)→ 投票 → 終了と集計 → 結果。その時点の作業だけを出す
       const nextN = adm ? adm.etd.filter((r) => r.next).length : 0, nConf = adm ? adm.members.filter((u) => u.confirmed).length : 0, nSub = adm ? adm.etd.filter((r) => r.next && r.rec && r.status === d.submitted).length : 0;
-      const waitCoi = adm ? adm.blockers.some((x) => x.startsWith("投票者が")) || !nConf : false, waitEtd = adm ? adm.blockers.some((x) => x.startsWith("EtD の下書きの提出を待つ")) : false;
+      const waitCoi = adm ? adm.blockers.some((x) => x.startsWith("投票者が")) || !nConf : false, waitEtd = adm ? adm.blockers.some((x) => x.startsWith("担当の委員が EtD を提出する CQ")) : false;
       const stepNow = waitCoi ? 1 : waitEtd ? 2 : 3;
       const det = (no, title, sum, body) => `<details class="step" data-step="${no}" ${stepNow === no ? "open" : ""}><summary>手順${no} ${title}(${sum})</summary>${body}</details>`;
       const prep = !adm || live || !adm.next_round ? "" : !nextN ? '<div class="card"><h3>運営(統括委員会)</h3><p>全ての CQ の推奨の強さが、成立しています。</p></div>'
         : `<div class="card"><h3>運営(統括委員会): 投票の準備(第${adm.next_round}回、${nextN}項目)</h3>
           <p class="small">手順 1 から順に行います。いま行う手順を、開いて表示しています。</p>${adm.blockers.map((x) => `<p class="note need">${esc(x)}</p>`).join("")}
           ${det(1, "COI の確認", `確認した委員 ${nConf}名`, `<p class="small">COI を確認した委員に印を付けます。印のある委員が、投票者になります。</p>${coiTable}<p><button id="coiSave">COI の確認を保存</button></p>`)}
-          ${det(2, "EtD の下書きの確認", `提出 ${nSub} / ${nextN}項目`, `<p class="small">提出は、推奨文案の記入があり、状態が「${esc(d.submitted)}」の項目です。橙の欄は、提出を待つ項目です。</p>${etdTable}`)}
-          ${det(3, "投票の開始", adm.blockers.length ? "手順 1・2 の後に開始できます" : "開始できます", `<div class="row"><label><input type="checkbox" id="vChecked"> 対象の全ての項目の EtD の下書きを確認した</label> <label class="small">締切(任意) <input id="vDl" type="date"></label>
+          ${det(2, "EtD の提出の確認", `投票可能 ${nSub} / ${nextN}項目`, `<p class="small">担当の委員が「EtD・推奨」で「提出」を押した CQ が、投票可能です。橙の欄は、担当の委員が提出する CQ です。</p>${etdTable}`)}
+          ${det(3, "投票の開始", adm.blockers.length ? "手順 1・2 の後に開始できます" : "開始できます", `<div class="row"><label><input type="checkbox" id="vChecked"> 対象の全ての CQ の、提出済みの EtD を確認した</label> <label class="small">締切(任意) <input id="vDl" type="date"></label>
               <button id="vOpen" class="primary" ${adm.blockers.length ? "disabled" : ""}>第${adm.next_round}回の投票を開始する</button></div>`)}</div>`;
       const closing = !(adm && live) ? "" : `<div class="card"><h3>運営(統括委員会): 投票の終了と集計(第${live.round}回、${live.items.length}項目)</h3>
-          <p>投票済み ${live.voted} / ${live.voters}名。未投票の委員: ${esc(adm.not_voted.join("、")) || "0名"}</p>
+          <p>投票済み ${live.voted} / ${live.voters}名。これから投票する委員: ${esc(adm.not_voted.join("、")) || "0名"}</p>
           <p class="small">終了は、統括委員会が行います。終了すると、ポータルが項目ごとに集計し、成立を判定します。</p><p><button id="vClose" class="approve">第${live.round}回を終了し、集計する</button></p></div>`;
       const over = adm && !live && !adm.next_round ? `<div class="card"><h3>運営(統括委員会)</h3><p>投票は、第${d.max_rounds}回まで終了しました。</p>${etdTable}</div>` : "";
       const ended = d.rounds.filter((r) => r.status === "終了" && r.items.every((it) => it.result));
       m.innerHTML = `<h2>推奨の投票</h2>
-        <ol class="steps"><li>統括委員会が、委員の COI と、全ての CQ の EtD の下書きを確認して、投票を開始する</li><li>投票者が、全ての CQ を 1回で投票する</li>
+        <ol class="steps"><li>統括委員会が、委員の COI と、全ての CQ の EtD の提出(投票可能)を確認して、投票を開始する</li><li>投票者が、全ての CQ を 1回で投票する</li>
           <li>統括委員会が、投票を終了する。ポータルが、項目ごとに集計し、推奨の強さの成立を判定する</li><li>成立した強さが、<a href="#etd">EtD・推奨</a>に入る。不成立の項目は、統括委員会が次の回を開始する(最大${d.max_rounds}回)</li></ol>
         <p class="note">投票の対象は、推奨を作る CQ(${d.targets}項目)です。投票者は、統括委員会が COI を確認した、統括委員会と作成グループの委員です。</p>
-        <p class="note">成立の条件(項目ごと): 投票した委員が投票者の 75% 以上、かつ、最多の選択肢が、棄権を除いた票の 80% 以上。</p>
+        <p class="note">成立の条件(項目ごと): 参加した委員(1〜5 のどれかに投票した委員)が投票者の 75% 以上、かつ、最多の選択肢が、棄権を除いた票の 80% 以上。</p>
         <p class="note">${d.max_rounds}回目も不成立の項目は「推奨なし」です。</p>
         <div class="row">${manual("投票の手順", 6)}</div>
         ${prep}<div class="card"><h3>あなたの投票</h3>${myCard}</div>${closing}${over}
@@ -755,10 +766,10 @@
         try { await api("/vote/cast", "POST", { round: live.round, choices }); try { sessionStorage.removeItem(keep); } catch (e) { /* 何もしない */ } toast("投票しました"); render(); } catch (e) { toast(e.message, true); } });
       $("#coiSave")?.addEventListener("click", async () => { const items = [...m.querySelectorAll("#coiTable tr[data-id]")].map((tr) => ({ id: tr.dataset.id, confirmed: tr.querySelector(".cOk").checked, exclude: [...tr.querySelectorAll(".cEx:checked")].map((x) => x.value), reason: tr.querySelector(".cWhy").value }));
         try { const r = await api("/vote/coi", "PUT", { items }); toast(`保存しました(COI を確認した委員 ${r.confirmed}名)`); render(); } catch (e) { toast(e.message, true); } });
-      $("#vOpen")?.addEventListener("click", async () => { if (!$("#vChecked").checked) return toast("EtD の下書きを確認し、確認の欄に印を付けてください", true);
+      $("#vOpen")?.addEventListener("click", async () => { if (!$("#vChecked").checked) return toast("提出済みの EtD を確認し、確認の欄に印を付けてください", true);
         if (!confirm(`第${adm.next_round}回の投票を、${nextN}項目で開始します。`)) return;
         try { const r = await api("/vote/open", "POST", { deadline: $("#vDl").value, etd_checked: true }); toast(`投票を開始しました(${r.items}項目、投票者 ${r.voters}名)`); render(); } catch (e) { toast(e.message, true); } });
-      $("#vClose")?.addEventListener("click", async () => { if (!confirm(`第${live.round}回を終了し、集計します(未投票 ${adm.not_voted.length}名)。`)) return;
+      $("#vClose")?.addEventListener("click", async () => { if (!confirm(`第${live.round}回を終了し、集計します(これから投票する委員 ${adm.not_voted.length}名)。`)) return;
         try { const r = await api("/vote/close", "POST", {}); toast(`集計しました(成立 ${r.passed}項目、次の回の対象 ${r.next}項目)`); render(); } catch (e) { toast(e.message, true); } });
     },
 
@@ -800,7 +811,7 @@
       const have = list.filter((d) => d.available !== false), miss = list.filter((d) => d.available === false);
       m.innerHTML = `<h2>手順書</h2>
         ${have.length ? `<table><tr><th>手順書</th><th>対象</th><th>更新日</th><th></th></tr>${have.map((d) => `<tr><td>${esc(d.name.replace(/\.docx$/, ""))}</td><td>${esc(d.target)}</td><td class="nw">${esc(d.updated)}</td><td class="nw">${docLinks(d)}</td></tr>`).join("")}</table>` : '<p class="muted">登録されている手順書は 0件です。</p>'}
-        ${miss.length ? `<div class="card"><h3>未登録の手順書</h3><p>${miss.map((x) => esc(x.name)).join("、")}</p><p class="small">./setup_portal.sh で登録する。</p></div>` : ""}`;
+        ${miss.length ? `<div class="card"><h3>登録前の手順書</h3><p>${miss.map((x) => esc(x.name)).join("、")}</p><p class="small">./setup_portal.sh で登録する。</p></div>` : ""}`;
     },
 
     async view(m) {

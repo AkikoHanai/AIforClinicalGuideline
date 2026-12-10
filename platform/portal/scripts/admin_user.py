@@ -7,7 +7,7 @@
   python3 platform/portal/scripts/admin_user.py --seed <メールアドレス>            その利用者として POST /admin/seed を実行(仮パスワードの入力を求める)
   python3 platform/portal/scripts/admin_user.py --gl2023 <etd_2023.json> <メールアドレス>   2023年版の記述(run_jascc.sh first が作る)を取り込む
   python3 platform/portal/scripts/admin_user.py --outcomes <メールアドレス> [アウトカム名]   全CQ・FRQにアウトカムを登録する(既定は CIPN。統括委員長の決定 2026-11-16)。
-      アウトカムが未登録の CQ だけに登録する。別のアウトカムが登録済みの CQ は変えずに一覧に出す
+      アウトカムの登録前の CQ だけに登録する。別のアウトカムが登録済みの CQ は変えずに一覧に出す
 展開の出力(platform/portal/out/outputs.json)から、利用者プールと API の URL を読む。
 """
 import getpass, json, os, re, sys, time, urllib.error, urllib.request
@@ -155,7 +155,7 @@ def reset_password(email=None):
     u = idp.admin_get_user(UserPoolId=OUT["UserPoolId"], Username=stored)
     if not u.get("Enabled", True): idp.admin_enable_user(UserPoolId=OUT["UserPoolId"], Username=stored); print("無効になっていた利用者を、有効にしました")
     if u.get("UserStatus") == "UNCONFIRMED":
-        idp.admin_confirm_sign_up(UserPoolId=OUT["UserPoolId"], Username=stored); print("未確認だった利用者を、確認済みにしました")
+        idp.admin_confirm_sign_up(UserPoolId=OUT["UserPoolId"], Username=stored); print("利用者を、確認済みにしました")
     if {a["Name"]: a["Value"] for a in u.get("UserAttributes", [])}.get("email_verified") != "true":
         idp.admin_update_user_attributes(UserPoolId=OUT["UserPoolId"], Username=stored, UserAttributes=[{"Name": "email_verified", "Value": "true"}]); print("メールアドレスを、確認済みにしました(「Forgot your password?」のメールが届くようにするため)")
     while True:

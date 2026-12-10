@@ -13,7 +13,7 @@ import json, os, sys, traceback, urllib.error
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ETD_REV = __import__("re").search(r'^ETD_REV = "([^"]+)"', open(os.path.join(ROOT, "portal", "api", "draft45.py"), encoding="utf-8").read(), __import__("re").M).group(1)   # 推奨文案の下書きの、今の書き方の版
-EXPECT_DOCS = ["操作マニュアル", "手順書_時期1", "手順書_時期2", "手順書_時期3", "手順書_時期4", "手順書_時期5", "手順書_時期6", "SR委員長の業務手順", "論文PDFの入手", "総論の執筆者の手順書", "用語の定義", "統括委員会の検討事項"]
+EXPECT_DOCS = ["操作マニュアル", "手順書_時期1", "手順書_時期2", "手順書_時期3", "手順書_時期4", "手順書_時期5", "手順書_時期6", "SR委員長の業務手順", "論文PDFの入手", "総論の執筆者の手順書", "用語の定義"]
 
 
 def verify(tok):
@@ -21,7 +21,7 @@ def verify(tok):
     out = []
     docs = tok.call("GET", "/docs?missing=1&kind=all")   # 手順書と Scope(SC-1〜SC-4の18件); docs = docs if isinstance(docs, list) else []
     have = [d["name"] for d in docs if d.get("available", True)]; miss = [d["name"] for d in docs if d.get("available") is False]
-    out.append((not miss and bool(have), f"手順書・Scope: 登録 {len(have)}件" + (f"、未登録 {', '.join(miss)}" if miss else "")))
+    out.append((not miss and bool(have), f"手順書・Scope: 登録 {len(have)}件" + (f"、登録前 {', '.join(miss)}" if miss else "")))
     sor = tok.call("GET", "/gl2023/soron"); sor = sor if isinstance(sor, list) else []
     plan = tok.call("GET", "/soron"); plan = plan if isinstance(plan, list) else []
     n23 = len(json.load(open(os.path.join(ROOT, "data", "gl2023", "units.json"), encoding="utf-8"))); n_text = sum(1 for x in sor if x.get("paragraphs"))   # 2023年版にある総論の数(2023年版にない項目の本文は、ない)
@@ -64,12 +64,12 @@ def verify(tok):
     ng = [v["title"] for v in sr.values() if not v.get("consistent")]; left = sum(v.get("title_left", 0) for v in sr.values())
     out.append((bool(sr) and not ng, f"検索と文献の登録: {len(sr)}項目。検索の件数の合計 {sum(v['hits'] for v in sr.values())} = 登録 {sum(v['added'] for v in sr.values())} + 重複 {sum(v['duplicates'] for v in sr.values())}"
                 + (f"。件数が合わない項目: {', '.join(ng)}" if ng else "。全項目で一致")))
-    # タイトルスクリーニング(AI): 残りがなければ OK。残りがあり、失敗の記録がなければ、未完了(None)。続きは、次の実行で判定する
+    # タイトルスクリーニング(AI): 残りがなければ OK。残りがあり、失敗の記録がなければ、途中(None)。続きは、次の実行で判定する
     failed = [f"{v['title']}(残り {v['title_left']}件)" for v in sr.values() if v.get("title_left") and v.get("title_status") == "失敗"]
     if failed: out.append((False, f"タイトルスクリーニング: 失敗した項目 {'、'.join(failed)}。もう一度 ./setup_portal.sh を実行すると、残りを続けます。上の「失敗」の行を、そのまま貼ってください"))
     elif left: out.append((None, f"タイトルスクリーニング: 残り {left}件(" + "、".join(f"{v['title']} {v['title_left']}件" for v in sr.values() if v.get("title_left")) + ")。文献の登録は済んでいます。もう一度 ./setup_portal.sh を実行すると、続きから判定します"))
     else: out.append((bool(sr), "タイトルスクリーニング: 残り 0件"))
-    # 採用候補の書類の用意(「論文」への登録と、抄録からの SR-5 の AI下書き): 残りがなければ OK。残りがあり、失敗の記録がなければ、未完了(None)
+    # 採用候補の書類の用意(「論文」への登録と、抄録からの SR-5 の AI下書き): 残りがなければ OK。残りがあり、失敗の記録がなければ、途中(None)
     for v in sr.values():
         if v.get("prep_targets"): print(f"  {v['title']}: 書類を先に用意する文献 {v['prep_targets']}件(SR-5 の下書きあり {v.get('prep_ready', 0)}件、抄録がない文献 {v.get('prep_no_abstract', 0)}件、下書きを作れなかった文献 {v.get('prep_failed', 0)}件、残り {v.get('prep_left', 0)}件)。"
                                         f"「論文」の表 {v.get('paper_rows', 0)}行(研究特性の AI下書きがある行 {v.get('paper_rows_ai', 0)}、本文または抄録がある行 {v.get('paper_rows_text', 0)})")
@@ -132,10 +132,10 @@ def main(email=None):
     except Exception as e:
         if offline(e): return stop("ポータルに登録された内容")
         raise
-    for ok, msg in res: print(("[未完了] " if ok is None else "[確認] " if ok == "確認" else "[OK] " if ok else "[NG] ") + msg)   # [確認]: 統括委員長の、画面での操作が要る(もう一度実行しても、変わらない)
+    for ok, msg in res: print(("[途中] " if ok is None else "[確認] " if ok == "確認" else "[OK] " if ok else "[NG] ") + msg)   # [確認]: 統括委員長の、画面での操作が要る(もう一度実行しても、変わらない)
     bad = [m for ok, m in res if ok is False] + [f"{n}: {m}" for n, m in failed]; rest = [m for ok, m in res if ok is None]; ask = [m for ok, m in res if ok == "確認"]
     print("\n" + ("登録されていないものがあります。上の [NG] の行を確認してください。" if bad else
-                  "登録は、全て済んでいます。AI の下書き(上の [未完了] の行)に、残りがあります。もう一度 ./setup_portal.sh を実行してください(続きから行います)。" if rest else "全て登録されています。")
+                  "登録は、全て済んでいます。AI の下書き(上の [途中] の行)に、残りがあります。もう一度 ./setup_portal.sh を実行してください(続きから行います)。" if rest else "全て登録されています。")
           + ("\n上の [確認] の行は、ポータルの画面での操作をお願いします。" if ask else ""))
     return 1 if bad or rest else 0
 

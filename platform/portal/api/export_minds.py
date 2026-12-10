@@ -1,6 +1,6 @@
 """ポータルの記録から、CQ ごとの Minds 書類(xlsx)を作る。
 シート: CQ / 検索の記録 / 文献選択の流れ図 / スクリーニング / 研究特性 / SR-5(確定。アウトカムごとのブロック) / SR-8 / SoF表 / EtD・推奨 / 作成経過
-数値は記録のまま。統合値(メタアナリシス)は計算しない(確定は SR チームの協議による)。"""
+数値は記録のまま。統合値と絶対効果は、SR-8 の記録(ポータルが自動で計算した値を、担当の委員が確かめ、直した値)。"""
 import io
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -117,7 +117,7 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
         ws.append([o, r.get("design_n") or "、".join(f"{k} {n}件" for k, n in dc.items()), v(r.get("rob")), v(r.get("inconsistency")), v(r.get("imprecision")), v(r.get("indirectness")), v(r.get("publication_bias")), v(r.get("upgrade")),
                    v(r.get("ctrl_den")), v(r.get("ctrl_num")), pct(r.get("ctrl_num"), r.get("ctrl_den")), v(r.get("int_den")), v(r.get("int_num")), pct(r.get("int_num"), r.get("int_den")),
                    r.get("eff_type", ""), r.get("eff_val", ""), r.get("eff_ci", ""), r.get("certainty", ""), v(r.get("importance")), r.get("note", ""), r.get("abs_val", ""), r.get("abs_ci", ""), r.get("strata", ""), r.get("effect_summary", ""), r.get("by", "")])
-    ws.append([]); ws.append(["注", "エビデンスの強さは、RCT は強(A)から開始。各ドメインは 高(-2)・中/疑い(-1)・低(0)。上昇要因は 高(+2)・中(+1)・低(0)。統合値と絶対効果は、委員が記入した値であり、ポータルは計算しない。(%)は、分子 ÷ 分母の単純な割合"])
+    ws.append([]); ws.append(["注", "エビデンスの強さは、RCT は強(A)から開始。各ドメインは 高(-2)・中/疑い(-1)・低(0)。上昇要因は 高(+2)・中(+1)・低(0)。統合値と絶対効果は、ポータルが SR-5 の分母・分子から自動で計算した値(リスク比。逆分散法、ランダム効果モデル)を、担当の委員が確かめ、直した値である。(%)は、分子 ÷ 分母の単純な割合"])
     style(ws, widths=[18, 20] + [9] * 6 + [8, 8, 8, 8, 8, 8, 10, 10, 14, 12, 8, 30, 12, 14, 30, 30, 10])
 
     ws = wb.create_sheet("SoF表")
@@ -133,7 +133,7 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
         n_part = tot("ctrl_den") + tot("int_den")
         effects = "; ".join(f"{f['pmid']}: {(f.get('effect') or {}).get('measure') or '—'} {(f.get('effect') or {}).get('value') or ''}" for f in fs)
         ws.append([o, f"{len(fs)}({n_part})" if n_part else str(len(fs)), f"{tot('ctrl_num')}/{tot('ctrl_den')}", f"{tot('int_num')}/{tot('int_den')}", effects, r.get("certainty", ""), r.get("strata", "")])
-    ws.append([]); ws.append(["注", "統合値(メタアナリシス)は計算していない。各研究の効果はSR-5の記録のまま。確実性はSR-8の記入"])
+    ws.append([]); ws.append(["注", "各研究の効果は、SR-5 の記録のまま。統合値は、SR-8 のシートにある。確実性はSR-8の記入"])
     style(ws, widths=[18, 14, 16, 16, 50, 14, 30])
 
     ws = wb.create_sheet("EtD・推奨")
