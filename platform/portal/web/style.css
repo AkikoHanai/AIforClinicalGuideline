@@ -66,6 +66,9 @@ tr.mine td[rowspan] { background:var(--card); }   /* 区分・監修の欄(行�
 .note { border-left:4px solid var(--line); padding:4px 10px; margin:8px 0; color:var(--ink); background:#fafbfc; }
 .note.need { border-left-color:var(--warn); background:var(--warnbg); }
 .note.ok { border-left-color:var(--ok); background:var(--okbg); }
+/* 協議の依頼(相手の委員と、判定・内容が違うもの): 赤い枠と、メニューの赤い件数 */
+.card.alert { border:2px solid var(--bad); } .card.alert h3 { color:var(--bad); border-left-color:var(--bad); }
+.navn { display:inline-block; margin-left:6px; padding:0 6px; border:1px solid var(--bad); border-radius:9px; background:var(--badbg); color:var(--bad); font-weight:700; white-space:nowrap; }
 tr.hl td { background:#fff7d6; }
 ol.steps { margin:6px 0; padding-left:26px; } ol.steps li { margin:2px 0; }
 

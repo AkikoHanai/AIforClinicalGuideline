@@ -26,7 +26,7 @@ def esearch(term, retstart=0, retmax=0):
 
 
 def parse(data):
-    """efetch の XML から、PMID ごとのタイトル・著者・誌名・年・DOI・抄録を取り出す。"""
+    """efetch の XML から、PMID ごとのタイトル・著者・誌名・年・DOI・PMC の番号・抄録を取り出す。"""
     root = ET.fromstring(data)
     text = lambda e: re.sub(r"\s+", " ", "".join(e.itertext())).strip() if e is not None else ""
     out = {}
@@ -38,8 +38,9 @@ def parse(data):
         year = text(art.find("./Journal/JournalIssue/PubDate/Year")) or (re.findall(r"\d{4}", text(art.find("./Journal/JournalIssue/PubDate/MedlineDate"))) or [""])[0]
         ab = " ".join(((x.get("Label") + ": ") if x.get("Label") else "") + text(x) for x in art.findall("./Abstract/AbstractText"))
         doi = next((text(x) for x in a.findall("./PubmedData/ArticleIdList/ArticleId") if x.get("IdType") == "doi"), "")
+        pmc = next((text(x) for x in a.findall("./PubmedData/ArticleIdList/ArticleId") if x.get("IdType") == "pmc"), "")   # PubMed Central の番号(全文が PMC にある論文)
         out[pmid] = {"title": text(art.find("ArticleTitle")), "authors": ", ".join(au[:3]) + (", et al" if len(au) > 3 else ""), "authors_all": ", ".join(au),
-                     "journal": text(art.find("./Journal/ISOAbbreviation")) or text(art.find("./Journal/Title")), "year": year, "doi": doi, "abstract": ab[:6000]}
+                     "journal": text(art.find("./Journal/ISOAbbreviation")) or text(art.find("./Journal/Title")), "year": year, "doi": doi, "pmcid": pmc, "abstract": ab[:6000]}
     for a in root.findall(".//PubmedBookArticle"):   # 書籍の章。タイトルだけを取る
         pmid = text(a.find("./BookDocument/PMID"))
         if pmid: out[pmid] = {"title": text(a.find("./BookDocument/ArticleTitle")) or text(a.find("./BookDocument/Book/BookTitle")), "authors": "", "authors_all": "", "journal": "(書籍)", "year": text(a.find("./BookDocument/Book/PubDate/Year")), "doi": "", "abstract": ""}

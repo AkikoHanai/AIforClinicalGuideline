@@ -484,7 +484,11 @@ def main(argv, session=None, fetch=get_bytes, home=None):
         session = Session
     import time
     while True:
-        try: sync(session(email), drive, dry=opts["dry"], fetch=fetch, reset=opts["reset"])
+        try:
+            tok = session(email); sync(tok, drive, dry=opts["dry"], fetch=fetch, reset=opts["reset"])
+            try:   # 論文 PDF の用意(フォルダの PDF をポータルに付ける、PMC のオープンアクセスの論文を自動で取得する、PDF を入手する論文の一覧を置く)。ここでの誤りは、文書の転送の結果に影響させない
+                import sync_pdfs; sync_pdfs.run(tok, Layout(drive).top(sync_pdfs.FOLDER), dry=opts["dry"], fetch=fetch)
+            except Exception as e: print("論文 PDF の用意に失敗しました(次の回に、もう一度行います):", type(e).__name__, e)
         except SystemExit: raise
         except Exception as e:
             if not opts["watch"]: raise

@@ -52,6 +52,12 @@
     $("#bootRetry").addEventListener("click", () => location.reload()); $("#bootOut").addEventListener("click", logout);
   }
   function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.className = "toast" + (bad ? " bad" : ""); setTimeout(() => t.classList.add("hidden"), 4000); }
+  // 論文の PDF を、新しいタブで開く。タブは、ボタンを押した時点で開き、PDF のアドレスを受け取った後に、PDF を表示する(ボタンを押した後に、時間を置いて開くタブを、止めるブラウザがあるため)
+  async function openPdf(cqid, pmid) {
+    const w = window.open("", "_blank");
+    try { const r = await api(`/papers/${cqid}/${pmid}/pdf-url`); if (w) w.location.href = r.url; else toast("新しいタブを開く許可が必要です。ブラウザの設定で、このサイトのポップアップを許可してください", true); }
+    catch (e) { if (w) w.close(); throw e; }
+  }
   const AUDIT_LINK = '<a href="#audit">作成経過の記録</a>';
   const saved = (html, id) => { S.saved = { page: (location.hash || "#scope").slice(1).split("?")[0], html, id }; };   // 記録した内容と、記録が残る場所を、次に画面を表示するとき、タイトルの下に出す
   const can = (...gs) => S.me && S.me.groups.some((g) => gs.includes(g));
@@ -180,7 +186,7 @@
       m.querySelectorAll("table.sr5, table.sr5c").forEach((t) => { t.addEventListener("change", (ev) => ev.target.dataset.pm && touch(ev.target)); t.addEventListener("input", (ev) => ev.target.dataset.pm && ev.target.tagName === "INPUT" && touch(ev.target)); });
       const put = (r, submitted) => api(`/f45/${cqid}/${r.pmid}/${encodeURIComponent(outcome)}`, "PUT", payload(r, submitted));
       m.querySelectorAll("button[data-approve]").forEach((b) => b.addEventListener("click", async () => { const r = by[b.dataset.approve]; b.disabled = true;
-        try { const x = await put(r, true); delete edits[r.pmid]; toast(x.final ? "承認しました。2名の内容が一致し、確定しました" : x.reconcile ? `承認しました。2名の内容が違う欄が ${x.diff}件あります。2名のホームに、協議の依頼を出しました` : "承認しました"); await draw(); } catch (e) { b.disabled = false; toast(e.message, true); } }));
+        try { const x = await put(r, true); delete edits[r.pmid]; toast(x.final ? "承認しました。2名の内容が一致し、確定しました" : x.reconcile ? `承認しました。2名の内容が違う欄が ${x.diff}件あります。2名に、協議の依頼を出しました(ホームの「お知らせ」と、メール)` : "承認しました"); await draw(); } catch (e) { b.disabled = false; toast(e.message, true); } }));
       $("#sr5Save")?.addEventListener("click", async () => { let n = 0; try { for (const pm of Object.keys(edits)) { await put(by[pm], false); delete edits[pm]; n += 1; } toast(`${n}行を一時保存しました`); } catch (e) { toast(e.message, true); } await draw(); }); };
     await draw();
   };
@@ -207,9 +213,10 @@
         ${groups(d.cq).map((g) => g.rows.map((c, i) => { const n = c.counts, f = n.flow, nc = f.s1_conflict + f.s2_conflict; return `<tr class="${c.mine ? "mine" : ""}">${i ? "" : `<td rowspan="${g.rows.length}">${esc(g.k)}</td>`}<td>${link(esc(c.title), "papers", { cq: c.id })}</td><td class="nw">${esc(tanto(c))}</td>
           <td class="nw">${cellNow(c)}</td><td${on(c, "1")}>${f.s1_target - f.s1_open} / ${f.s1_target}</td><td${on(c, "2")}>${f.s2_target - f.s2_open} / ${f.s2_target}${nc ? ` <a href="${href("screening", { cq: c.id, show: "conflict" })}">不一致 ${nc}</a>` : ""}</td>
           <td class="num">${link(f.s2_include, "screening", { cq: c.id })}</td><td${on(c, "3")}>${n.f45_fixed} / ${n.f45_need}</td><td${on(c, "4")}>${n.sr8} / ${n.outcomes}</td><td${on(c, "5")}>${esc(n.etd_status || "記録なし")}</td></tr>`; }).join("")).join("")}</table></div></div>`;
+      S.noticeN = (d.notices || []).length; S.noticeAt = Date.now();   // メニューの赤い件数(協議の依頼)
       m.innerHTML = `<h2>ホーム</h2><p class="small">${esc(S.me.name || S.me.email)}(${esc(roleNames(S.me.groups))})</p>
-        ${(d.notices || []).length ? `<div class="card" id="notices"><h3>お知らせ(協議の依頼 ${d.notices.length}件)</h3><table><tr><th>届いた日時</th><th>内容</th><th></th></tr>
-          ${d.notices.map((n) => `<tr><td class="nw small">${esc(String(n.at || "").slice(0, 16).replace("T", " "))}</td><td><b>${esc(n.kind)}</b>: ${esc(n.title)} PMID ${esc(n.pmid)} / ${esc(n.outcome)}。${esc((n.with || []).join("・"))} と、内容が違う欄が ${esc(n.n)}件あります。2名で協議し、「照合の結果を確定する」を押してください。</td><td class="nw">${link("開く", n.page, n.q)}</td></tr>`).join("")}</table></div>` : ""}
+        ${(d.notices || []).length ? `<div class="card alert" id="notices"><h3>お知らせ(協議の依頼 ${d.notices.length}件)</h3><p class="small">相手の委員と、判定・内容が違うものです。${d.mail_on ? "新しい依頼は、1時間ごとに、メールでもお知らせします。" : ""}</p><table><tr><th>内容</th><th></th></tr>
+          ${d.notices.map((n) => `<tr><td><b>${esc(n.kind)}</b>: ${esc(n.text)}</td><td class="nw">${link("開く", n.page, n.q)}</td></tr>`).join("")}</table></div>` : ""}
         ${showSr ? `<div class="card"><h3>いま行う作業</h3>
           ${nowRows.length ? `<table><tr><th>項目</th><th>時期</th><th>作業と、残りの件数</th></tr>${nowRows.join("")}</table>` : `<p class="muted">${S.me.name ? "いま行う作業は、0件です。" : "氏名の登録が必要です。統括委員長に連絡してください。"}</p>`}
           <p class="small">作業の順番: ${esc(order)}</p>
@@ -324,7 +331,7 @@
       m.querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", async () => {
         const tr = b.closest("tr"), pmid = tr.dataset.pmid, p = list.find((x) => x.pmid === pmid);
         try {
-          if (b.dataset.act === "pdf") { const r = await api(`/papers/${cqid}/${pmid}/pdf-url`); window.open(r.url, "_blank"); }
+          if (b.dataset.act === "pdf") await openPdf(cqid, pmid);
           if (b.dataset.act === "extract") { const x = await api(`/papers/${cqid}/${pmid}/extract`, "POST", {}); toast(`本文を抽出しました(${x.pages}頁、${x.paragraphs}段落)`); render(); }
           if (b.dataset.act === "chars") openEditor(tr, p);
           if (b.dataset.act === "unreg") { if (!confirm(`PMID ${pmid} の「論文」への登録を取り消します。登録した PDF、PDF から取り出した本文、その本文から作った AI下書き、研究特性の承認を除きます。`)) return;
@@ -384,7 +391,7 @@
           <div class="row">${ed ? `<button id="save45">一時保存</button> <button id="submit45" class="approve">承認する</button>` : ""} ${(d.reconcile_open && d.submitted_me) || isLead() ? `<button id="final45" class="approve">照合の結果を確定する</button>` : ""}</div>
           ${ai?.paragraphs_used ? `<p class="small">AI下書きの根拠: ${ai.paragraphs_used.length}段落(${ai.basis === "抄録" ? "抄録" : "Method・Result"})。モデル ${esc(ai.model)}</p>` : ""}</div></div>`;
       if (text) wireParas($("#paraBox"));
-      $("#pdfBtn")?.addEventListener("click", async () => { try { const r = await api(`/papers/${cqid}/${pmid}/pdf-url`); window.open(r.url, "_blank"); } catch (e) { toast(e.message, true); } });
+      $("#pdfBtn")?.addEventListener("click", async () => { try { await openPdf(cqid, pmid); } catch (e) { toast(e.message, true); } });
       // 段落 ID を押すと、本文の該当の段落に移り、色を付ける。引用の文が段落の中にあれば、その文に印を付ける。押すたびに、色を付け直す
       const plain = (el) => { const d = el.querySelector(":scope > div"); if (d && d.querySelector("mark")) d.textContent = d.textContent; el.querySelector(".here")?.remove(); el.classList.remove("flash"); };
       const markQuote = (el, q) => { const d = el.querySelector(":scope > div"); const t = d ? d.textContent : ""; q = String(q || "").replace(/\s+/g, " ").trim(); if (!d || !q || q === "記載なし") return;
@@ -403,7 +410,7 @@
       const path = `/f45/${cqid}/${pmid}/${encodeURIComponent(outcome)}`;
       $("#save45")?.addEventListener("click", async () => { try { await api(path, "PUT", { ...collect("mine"), submitted: false }); toast("保存しました"); render(); } catch (e) { toast(e.message, true); } });
       $("#submit45")?.addEventListener("click", async () => { const b = collect("mine"); if (K.some((k) => b.items[k].v === null)) return toast("空欄の項目があります。全ての項目を選んでください。評価の対象外の項目は -1 とし、備考に理由を書いてください", true);
-        try { const r = await api(path, "PUT", { ...b, submitted: true }); toast(r.final ? "2名の承認が一致し、確定しました" : r.reconcile ? `承認しました。2名の内容が違う欄が ${r.diff}件あります。2名のホームに、協議の依頼を出しました` : "承認しました"); render(); } catch (e) { toast(e.message, true); } });
+        try { const r = await api(path, "PUT", { ...b, submitted: true }); toast(r.final ? "2名の承認が一致し、確定しました" : r.reconcile ? `承認しました。2名の内容が違う欄が ${r.diff}件あります。2名に、協議の依頼を出しました(ホームの「お知らせ」と、メール)` : "承認しました"); render(); } catch (e) { toast(e.message, true); } });
       $("#final45")?.addEventListener("click", async () => { try { await api(path + "/final", "PUT", collect("final")); toast("確定しました"); render(); } catch (e) { toast(e.message, true); } });
       $("#draftBtn")?.addEventListener("click", async () => { try { await api(path + "/draft", "POST", {}); toast("AI下書きを作成中です(再読み込みで表示)"); setTimeout(render, 60000); } catch (e) { toast(e.message, true); } });
     },
@@ -620,7 +627,7 @@
       const cell = (p, st) => { const opts = st === "s1" ? ["採用", "除外", "保留"] : ["採用", "除外"]; const cur = p.mine[st] || {}; const na = st === "s1" ? p.direct : !s2ok(p);
         if (na) return `<td>${st === "s1" ? "二次に直接追加" : p.s1.decision === "除外" ? "一次で除外" : "一次の結果なし"}</td>`;   // 二次の対象は、一次の結果が採用・保留の文献。記録の事実だけを出す(「対象外」とは書かない)
         return `<td class="w">${d.reviewer ? `<div>自分: ${sel(opts, cur.decision || "", `data-dec="${st}"`, true)} <select class="sm${cur.decision === "除外" ? "" : " hidden"}" data-reason="${st}"><option value="">(除外理由)</option>${d.reasons.filter((o) => st === "s2" || !d.reasons_s2_only.includes(o)).map((o) => `<option ${o === cur.reason ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>` : ""}
-          ${st === "s2" && d.reviewer ? `<div>全文: ${sel(["入手前", "入手済", "読了"], p.mine.ft || "入手前", "data-ft")}</div>` : ""}<div>結果: ${result(p, st)}${st === "s2" && p.s2.decision === "採用" ? ` <a href="#papers?cq=${esc(cqid)}">「論文」に登録する</a>` : ""}</div>${others(p, st) ? `<div class="small">${others(p, st)}</div>` : ""}
+          ${st === "s2" ? ((d.pdf || []).includes(p.pmid) ? `<div><button data-pdf="${esc(p.pmid)}">PDF を開く</button></div>` : '<div class="small">PDF の用意の前</div>') : ""}${st === "s2" && d.reviewer ? `<div>全文: ${sel(["入手前", "入手済", "読了"], p.mine.ft || "入手前", "data-ft")}</div>` : ""}<div>結果: ${result(p, st)}${st === "s2" && p.s2.decision === "採用" ? ` <a href="#papers?cq=${esc(cqid)}">「論文」に登録する</a>` : ""}</div>${others(p, st) ? `<div class="small">${others(p, st)}</div>` : ""}
           ${d.can_edit && (p[st].state === "不一致" || p[st].decision) && p[st].n >= 2 ? `<button class="${p[st].state === "不一致" ? "approve" : "link"}" data-final="${st}">${p[st].state === "不一致" ? "協議の結論を記録する" : "結果を修正する(協議の結論)"}</button>` : ""}</td>`; };
       const rowHtml = (p) => `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a></td>
             <td class="w">${esc(p.title || "(タイトルなし)")}<div class="small">${esc([p.authors, p.journal, p.year].filter(Boolean).join(". "))}</div><div class="small">出典: ${esc(p.source)}${p.added_why ? `(${esc(p.added_why)})` : ""}</div>${p.ai?.decision ? `<div class="small">AI の一次スクリーニング: ${esc(p.ai.decision)}${p.ai.reason ? `(タイトルから。${esc(p.ai.reason)}。根拠の語句: ${esc(p.ai.basis || "")})` : ""}</div>` : ""}${p.has_abstract ? `<details data-abs><summary>抄録</summary><div class="abs">読み込み中…</div></details>` : ""}
@@ -665,6 +672,8 @@
           saved(`${esc(r.recorded)}件を、自分の一次の判定(除外)として記録しました。各文献の行の「自分」の欄と、${AUDIT_LINK}に残ります。`); render(); } catch (e) { toast(e.message, true); } });
       const PREP_MSG = "「論文」に、抄録から AI下書きを用意します(数分)";
       const put = async (p, body) => { try { const r = await api(`/screening/${cqid}/${p.pmid}`, "PUT", body); Object.assign(p, r.row); toast(r.prep ? "記録しました。" + PREP_MSG : "記録しました"); } catch (e) { toast(e.message, true); } drawList(); };
+      L.addEventListener("click", async (ev) => { const b = ev.target.closest("button[data-pdf]"); if (!b) return;   // 二次スクリーニング: 統括委員長が用意した PDF を開く
+        try { await openPdf(cqid, b.dataset.pdf); } catch (e) { toast(e.message, true); } });
       L.addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (!b) return;
         if (b.dataset.show) { show = b.dataset.show; page = 0; return drawList(); }
         if (b.dataset.page !== undefined) { page = Number(b.dataset.page); drawList(); return L.scrollIntoView(); }
@@ -840,7 +849,7 @@
                      sr8: ["④ SR-8 エビデンス総体", "SR-8 の様式(Excel)", "sr8", "④ SR-8 エビデンス総体"], etd: ["⑤ 推奨文・解説", "Update版(Word)", "etd", "⑤ EtD・推奨"] };
       const b64 = (file) => new Promise((ok, ng) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1] || ""); fr.onerror = () => ng(new Error("ファイルの読み込みに失敗しました")); fr.readAsDataURL(file); });
       m.innerHTML = `<h2>Word・Excel の取り込み</h2>
-        <div class="row">CQ ${cqSelect(cqid, "cqSel")} ${info.proxy ? `登録する委員 <select id="impWho"><option value="">${esc(info.me.name)}(自分)</option>${info.members.map((x) => `<option value="${esc(x.id)}" ${x.id === q.member ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : ""} ${manual("4. Word・Excel で作業するとき", "操作マニュアル")}</div>
+        <div class="row">CQ ${cqSelect(cqid, "cqSel")} ${info.proxy ? `登録する委員 <select id="impWho"><option value="">${esc(info.me.name)}(自分)</option>${info.members.map((x) => `<option value="${esc(x.id)}" ${x.id === q.member ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>` : ""} ${manual("5. Word・Excel で作業するとき", "操作マニュアル")}</div>
         <ol class="steps"><li>「受け取る」で、ファイルを受け取る。Word・Excel で直して、保存する</li><li>「直したファイル」で、保存したファイルを選ぶ。ポータルが読んだ内容を、下に表示する</li><li>表示された内容を確かめて、「記録する」を押す</li></ol>
         ${info.proxy ? '<p class="small">統括委員会は、委員から受け取ったファイルを、「登録する委員」で選んだ委員の記録として登録できる(代行)。</p>' : ""}
         <table id="impTable"><tr><th>作業</th><th>受け取るファイル</th><th>直したファイル</th></tr>
@@ -873,6 +882,9 @@
     async audit(m) { const list = await api("/audit"); m.innerHTML = `<h2>作成経過の記録</h2><p class="small">${list.length}件(追記のみ)</p>${auditTable(list)}`; },
   };
 
+  // メニューの「ホーム」の横に、協議の依頼の件数を、赤で出す(どの画面を開いていても、気づけるように。統括委員長の指摘 2026-12-10)
+  async function badge() { try { if (!S.noticeAt || Date.now() - S.noticeAt > 60000) { S.noticeAt = Date.now(); S.noticeN = ((await api("/notices")).notices || []).length; }
+    const el = $("#navNotice"); if (el) el.innerHTML = S.noticeN ? `<span class="navn" title="協議の依頼(2名の内容・判定が違うもの)">協議 ${S.noticeN}</span>` : ""; } catch (e) { /* 件数の表示だけ */ } }
   async function render() {
     const page = (location.hash || "#scope").slice(1).split("?")[0];
     document.querySelectorAll(".side a").forEach((a) => a.classList.toggle("active", a.dataset.page === page));
@@ -882,6 +894,7 @@
       if (!sr && ["cq", "search", "screening", "papers", "f45", "sr8", "etd", "vote", "import"].includes(page)) throw new Error("この画面は、SR の流れの画面です。SR委員、SR委員長、作成グループ、統括委員会の役割で開けます");
       const sv = S.saved && S.saved.page === page ? S.saved : null; S.saved = null; S.savedId = sv ? sv.id : "";
       await (pages[page] || pages.dashboard)(m);
+      badge();
       if (sv) { const n = document.createElement("div"); n.className = "note ok"; n.id = "savedNote"; n.innerHTML = sv.html; const h = m.querySelector("h2"); if (h) h.after(n); else m.prepend(n); }
       // 幅の広い表は、画面全体ではなく表の枠の中で横に送る
       m.querySelectorAll("table").forEach((t) => { if (!t.parentElement.classList.contains("scroll")) { const w = document.createElement("div"); w.className = "scroll"; t.replaceWith(w); w.appendChild(t); } });

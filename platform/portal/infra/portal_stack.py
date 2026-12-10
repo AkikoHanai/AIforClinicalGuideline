@@ -6,7 +6,7 @@
 import os
 import aws_cdk as cdk
 from aws_cdk import (Duration, RemovalPolicy, Stack, aws_apigatewayv2 as apigw, aws_apigatewayv2_authorizers as authz, aws_apigatewayv2_integrations as integ,
-                     aws_cloudfront as cf, aws_cloudfront_origins as origins, aws_cognito as cognito, aws_dynamodb as ddb, aws_iam as iam, aws_lambda as lam,
+                     aws_cloudfront as cf, aws_cloudfront_origins as origins, aws_cognito as cognito, aws_dynamodb as ddb, aws_events as events, aws_events_targets as targets, aws_iam as iam, aws_lambda as lam,
                      aws_logs as logs, aws_s3 as s3, aws_s3_deployment as s3deploy)
 from constructs import Construct
 
@@ -74,6 +74,10 @@ class PortalStack(Stack):
         fn.add_to_role_policy(iam.PolicyStatement(actions=["lambda:InvokeFunction"], resources=[f"arn:aws:lambda:{self.region}:{self.account}:function:*"]))
         fn.add_to_role_policy(iam.PolicyStatement(actions=["cognito-idp:AdminCreateUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminListGroupsForUser", "cognito-idp:AdminGetUser"],
                                                   resources=[pool.user_pool_arn]))
+        # メールの通知(統括委員長の決定 2026-12-10): ポータルが、委員に、協議の依頼・投票の開始・新しい作業を、メールで知らせる(Amazon SES)。1時間ごとに、新しい依頼がある委員にだけ、まとめて 1通
+        fn.add_environment("SITE_URL", site)
+        fn.add_to_role_policy(iam.PolicyStatement(actions=["ses:SendEmail", "ses:SendRawEmail"], resources=["*"]))
+        events.Rule(self, "NotifyHourly", schedule=events.Schedule.rate(Duration.hours(1)), targets=[targets.LambdaFunction(fn, event=events.RuleTargetInput.from_object({"task": "notify"}), retry_attempts=0)])
 
         api = apigw.HttpApi(self, "HttpApi", api_name=name,
                             cors_preflight=apigw.CorsPreflightOptions(allow_origins=[site, local], allow_methods=[apigw.CorsHttpMethod.ANY], allow_headers=["Authorization", "Content-Type"], max_age=Duration.hours(1)))

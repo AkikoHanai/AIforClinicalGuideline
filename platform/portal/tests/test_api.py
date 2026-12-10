@@ -648,7 +648,7 @@ def test_pubmed_xml_is_parsed(monkeypatch):
     import pubmed
     monkeypatch.setattr(pubmed, "call", lambda path, params, **k: xml)
     m = H.pubmed_meta(["123456"])["123456"]
-    assert m == {"title": "A trial of cooling.", "authors": "Hanai A, Ito B, Sato C, et al", "authors_all": "Hanai A, Ito B, Sato C, Abe D", "journal": "J Test", "year": "2020", "doi": "", "abstract": "METHODS: Randomized. RESULTS: Fewer events."}
+    assert m == {"title": "A trial of cooling.", "authors": "Hanai A, Ito B, Sato C, et al", "authors_all": "Hanai A, Ito B, Sato C, Abe D", "journal": "J Test", "year": "2020", "doi": "", "pmcid": "", "abstract": "METHODS: Randomized. RESULTS: Fewer events."}
 
 
 def test_search_reference_is_separate_from_records(env):
@@ -1443,18 +1443,18 @@ def test_member_manuals_state_only_decided_facts():
     for i, ngs in {1: ("二次 判定する文献", "PMID を入力欄に入れる", "SR-5 個別研究評価", "SR-8 エビデンス総体", "投票する"), 2: ("AI 採用候補", "研究特性を編集", "SR-8 エビデンス総体", "投票する"), 3: ("AI 採用候補", "二次 判定する文献", "SR-5 の単純合計を入力", "投票する"),
                    4: ("AI 採用候補", "二次 判定する文献", "研究特性を編集", "投票する"), 5: ("AI 採用候補", "二次 判定する文献", "研究特性を編集", "投票する"), 6: ("AI 採用候補", "二次 判定する文献", "研究特性を編集", "入力欄に写す")}.items():
         for ng in ngs: assert ng not in PD[i], (i, ng)
-    op = docs["1_操作マニュアル.docx"]; assert "3. 作業の順番" in op and "投票する" not in op and "AI 採用候補" not in op and all(f"時期{m}" in op for m in "①②③④⑤⑥") and "残りがある最初の時期の作業が出ます" in op
+    op = docs["1_操作マニュアル.docx"]; assert "4. 作業の順番" in op and "3. ポータルからのお知らせ(メール)" in op and "1時間ごとにまとめて 1通" in op and "投票する" not in op and "AI 採用候補" not in op and all(f"時期{m}" in op for m in "①②③④⑤⑥") and "残りがある最初の時期の作業が出ます" in op
     assert "担当の先生 2名の判定が同じとき、その判定が結果になります" in PD[1] and "担当の先生 2名の判定が同じとき、その判定が結果になります" in PD[2] and "担当の先生 2名の承認の内容が同じとき、確定します" in PD[3] and "担当の先生 2名の承認の内容が同じとき、確定します" in PD[4] and "0 と -1 の 2段階で評価します" in PD[3]
     lens = {1: len(PD[1].split("\n4.2 AI の一次スクリーニングの規則\n")[0]), **{i: len(PD[i]) for i in range(2, 7)}}
     assert all(lens[i] < lim for i, lim in {1: 2900, 2: 2300, 3: 2500, 4: 1200, 5: 1200, 6: 1600}.items()), lens   # 長くしない(時期①は、規則の表(4.2。語の一覧)を除いて数える。時期⑤は、2026-12-10 に「3. 共同で作成するとき」を加えた)
     # 統括委員長の指示(2026-11-29): 文献の検索と登録は、統括委員長の作業ではない。SR委員の仕事は、一次・二次スクリーニングの確認と、ハンドサーチの追加。Minds にない運用は、論文 PDF の取り寄せの依頼だけ
     assert "AI が、一次スクリーニングの下書き(採用候補、判定なし、除外)を付けて" in sr and "採用語の欠如または除外語の出現のみを根拠とした除外は行わない" in sr and "allodynia" in sr and "Charcot-Marie-Tooth" in sr and "その確認と修正をお願いします" in sr and "AI の結果は下書きです" in sr and "(A または (B かつ C)) かつ D" in sr
-    assert "統括委員長(華井明子)に取り寄せを依頼してください" in PD[2] and "ハンドサーチで見つけた文献も、この時期に追加します" in PD[2]
+    assert "「PDF の用意の前」と出ている文献は、統括委員長(華井明子)が PDF を用意した後に、判定します" in PD[2] and "文献の行の「PDF を開く」を押し、全文を読みます(PDF は、統括委員長が用意します)" in PD[2] and "ハンドサーチで見つけた文献も、この時期に追加します" in PD[2]
     for n, t in members.items():
         for ng in ("統括委員長が行い", "検索を実行", "推奨文案と解説の下書き", "タイトルの選別", "タイトルフィルタ", "COI 申告書", "メールでお知らせ", "状況を聞き", "アウトカムを理由に"): assert ng not in t, (n, ng)   # 根拠のない記載を書かない
     assert "SR-5" not in docs["3_SR委員長の業務手順.docx"] and "第三者としてのご意見" in docs["3_SR委員長の業務手順.docx"]
     for it in plan_["SR項目"] + plan_["FRQ項目"]: assert it["名称"] in sr and "・".join(H.full_names(it["担当"]) + (["公募"] if it.get("公募") else [])) in sr, it["名称"]     # 誰が担当かを、名簿の氏名(フルネーム)で示す
-    assert all(len(t) < 1700 for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}   # 長くしない
+    assert all(len(t) < (2100 if n.startswith("1_") else 1700) for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}   # 長くしない(操作マニュアルは、2026-12-10 に「3. ポータルからのお知らせ(メール)」を加えた)
     # 投票の手順書(時期⑥)は、誰が開始し、誰が投票し、誰が終了し、何が決まるかを書く(統括委員長の指摘 2026-12-07)。「会議は開きません」は誤り
     for must in ("統括委員会が、全ての CQ の EtD の提出(投票可能)と、委員の COI を確認して、投票を開始します", "参加した委員(1〜5 のどれかに投票した委員)が、投票者の 75% 以上。棄権は、参加の人数の外です", "投票者は、統括委員会が COI を確認した、統括委員会と作成グループの委員です", "統括委員会が、投票を終了します", "ポータルが、CQ ごとに票を集計し、推奨の強さの成立を判定します",
                  "最多の選択肢が、棄権を除いた票の 80% 以上", "不成立の CQ は、統括委員会が、次の回の投票を開始します", "FRQ の 5項目は、投票の対象外です"): assert must in PD[6], must
@@ -2236,7 +2236,7 @@ def test_ai_model_is_discovered_checked_and_recorded(env, monkeypatch):
     assert M.select(Tok(), FakeBedrock(), lambda mid: (None, ["AttributeError: 'BedrockRuntime' object has no attribute 'converse'"]), lines.append) == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"
     assert call("GET", "/admin/ai-model")[1]["model"] == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0"
     stack = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read(); assert '"bedrock:ListFoundationModels", "bedrock:ListInferenceProfiles"' in stack and "Duration.seconds(900)" in stack
-    setup = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert setup.index("ai_model.main(email)") < setup.index("search_step(email))") < setup.index("prepare_step(email))]")   # 検索・タイトルスクリーニングの前に、モデルを確かめる。採用候補の書類の用意は、その後
+    setup = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert setup.index("ai_model.main(email)") < setup.index("search_step(email))") < setup.index("prepare_step(email)),") < setup.index("mail_setup.main(email, show=False)")   # 検索・タイトルスクリーニングの前に、モデルを確かめる。採用候補の書類の用意は、その後
     draft45.configure("", "A")
 
 
@@ -3039,7 +3039,8 @@ def test_decisions_of_2026_12_10_are_implemented(env):
     sp = J.load(open(os.path.join(root, "data", "search_plan.json"), encoding="utf-8")); q = {s["id"]: s["query"] for s in sp["searches"]}
     assert sp["sr_version"].startswith("2026-12-10 第3回") and q["T1-M1"].endswith('AND ("Duloxetine Hydrochloride"[Mesh] OR duloxetine)') and q["N2-M1"].endswith('AND ("Exercise"[Mesh] OR "Exercise Therapy"[Mesh] OR exercise)')
     assert q["F3-M1"].endswith('AND ("Analgesics, Opioid"[Mesh] OR opioid)') and "OR ketoprofen OR" in q["F2-M1"] and q["P1-M1"].endswith("AND goshajinkigan") and q["F4-M1"].endswith('NOT "combination chemotherapy"[tiab]')
-    assert sp["counts_2026-12-10"]["counts"]["N1-M2"] == 1630 and sp["counts_2026-12-10"]["counts"]["F2-M1"] is None
+    cn = sp["counts_2026-12-10"]; assert cn["counts"]["N1-M2"] == 1630 and cn["counts"]["F2-M1"] == 3155 and all(isinstance(v, int) for v in cn["counts"].values()) and len(cn["counts"]) == 19   # 全 19 検索の件数を数えた(統括委員長の指摘 2026-12-10:「全部数えて反映しないと意味ないです」)
+    assert len(cn["項目ごとの件数(重複を除く)"]) == 15 and cn["項目ごとの件数の合計"] == 12862 and cn["以前の式の項目ごとの件数の合計"] == 4531 and cn["項目ごとの件数(重複を除く)"]["N1"] == 1862
     # 7. 定量的統合の自動計算: 公表されている例(BCG ワクチンの 13試験。DerSimonian-Laird 法で、対数リスク比 -0.714、τ² 0.309、I² 92%)と同じ値になる
     bcg = [(4, 119, 11, 128), (6, 300, 29, 274), (3, 228, 11, 209), (62, 13536, 248, 12619), (33, 5036, 47, 5761), (180, 1361, 372, 1079), (8, 2537, 10, 619), (505, 87886, 499, 87892), (29, 7470, 45, 7232), (17, 1699, 65, 1600), (186, 50448, 141, 27197), (5, 2493, 3, 2338), (27, 16886, 29, 17825)]
     st = lambda i, a, n1, c, n2, design="RCT": {"pmid": str(i), "design": design, "counts": {"int_num": a, "int_den": n1, "ctrl_num": c, "ctrl_den": n2}}
@@ -3097,7 +3098,7 @@ def test_decisions_of_2026_12_10_are_implemented(env):
     assert "成立の条件(項目ごと): 参加した委員(1〜5 のどれかに投票した委員)が投票者の 75% 以上" in js and "参加した委員(1〜5 に投票)" in js and "<th>参加した委員<br>/ 投票者</th>" in js and "全ての CQ の EtD の提出(投票可能)を確認して、投票を開始する" in js and "EtD の下書きを確認して" not in js and "投票した委員が投票者の" not in js and "<th>投票した委員" not in js   # 決定 5: 画面の表示も、参加を、1〜5 に投票した委員で数える
     assert "もう一度「${esc(btn)}」を押してください" in js and "もう一度「保存」" not in js   # 重なりの説明は、委員が押したボタンの名称(下書き保存、提出、修正を保存)で示す
     plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
-    assert "未提出・未対応などの曖昧な語を一切のこさないこと" in dec[-1] and "棄権した委員を、参加(75%)に数えない" in dec[-1] and "害のアウトカムはCIPNの悪化" in dec[-1]
+    d98 = next(x for x in dec if "決定を待つ事項の 14件を、全て決定する" in x); assert "未提出・未対応などの曖昧な語を一切のこさないこと" in d98 and "棄権した委員を、参加(75%)に数えない" in d98 and "害のアウトカムはCIPNの悪化" in d98
 
 
 def test_screening_decisions_and_update_word_are_imported(env):
@@ -3181,9 +3182,216 @@ def test_screening_decisions_and_update_word_are_imported(env):
     # 画面: メニューと、各作業の画面からの入口。受け取る → 直したファイルを選ぶ → 読んだ内容を確かめる → 記録する。統括委員会には、「登録する委員」の選択を出す
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); html = open(os.path.join(HERE, "..", "web", "index.html"), encoding="utf-8").read()
     assert '<a href="#import" data-page="import">Word・Excel の取り込み</a>' in html and js.count("${impLink(cqid)}") == 4 and "async import(m) {" in js and '"vote", "import"].includes(page)' in js
-    for t in ("登録する委員", "「受け取る」で、ファイルを受け取る。Word・Excel で直して、保存する", "表示された内容を確かめて、「記録する」を押す", "直す箇所(${r.problems.length}件)", "記録する委員: ", "(代行。操作する人: ${esc(S.me.name)})", "の記録として記録しました", "ops.slice(i, i + 50)", 'manual("4. Word・Excel で作業するとき", "操作マニュアル")', "f.size > 3500000"): assert t in js, t
+    for t in ("登録する委員", "「受け取る」で、ファイルを受け取る。Word・Excel で直して、保存する", "表示された内容を確かめて、「記録する」を押す", "直す箇所(${r.problems.length}件)", "記録する委員: ", "(代行。操作する人: ${esc(S.me.name)})", "の記録として記録しました", "ops.slice(i, i + 50)", 'manual("5. Word・Excel で作業するとき", "操作マニュアル")', "f.size > 3500000"): assert t in js, t
     import zipfile
     man = re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", zipfile.ZipFile(os.path.join(HERE, "..", "..", "manuals", "out", "1_操作マニュアル.docx")).read("word/document.xml").decode("utf-8")))
-    for t in ("4. Word・Excel で作業するとき\n", "時期①〜⑤の作業は、メニューの「Word・Excel の取り込み」で、Word・Excel のファイルでも行えます。", "統括委員長(華井明子)は、先生からメールで受け取ったファイルを、その先生の記録として登録します(代行)。", "共有ドライブの様式のファイルは、ポータルの記録から作り直されます。", "5. 困ったとき\n", "6. お願い\n"): assert t in man, t
+    for t in ("5. Word・Excel で作業するとき\n", "時期①〜⑤の作業は、メニューの「Word・Excel の取り込み」で、Word・Excel のファイルでも行えます。", "統括委員長(華井明子)は、先生からメールで受け取ったファイルを、その先生の記録として登録します(代行)。", "共有ドライブの様式のファイルは、ポータルの記録から作り直されます。", "6. 困ったとき\n", "7. お願い\n"): assert t in man, t
     # 1回に記録できるのは 100件まで(画面が、分けて送る)。SR委員だけの利用者も、取り込みの入口を使える
     assert call("POST", "/import/P1/write", {"kind": "screening", "mode": "record", "ops": [{}] * 101}, R1)[0] == 400 and "import" in H.SR_ONLY
+
+
+def test_mail_notification_reaches_members_hourly(env, monkeypatch):
+    """メールの通知(統括委員長の指摘 2026-12-10:「決定６は通知が意味をなしてなくない？？」「架空でなくて個々人がどういう動きになるか再度確認を」。決定: 自動でメールを送る、協議が要る全ての場面、投票の開始、作業の対象の追加、1時間ごとにまとめて 1通)。
+    委員がポータルを開いていない間も、メールで届く。前回のメールの後に加わった項目だけを、委員ごとに 1通にまとめる。画面には、協議の依頼を、赤い枠で出す。"""
+    o = "CIPN"; H.put("CQ", "P1", {**H.get("CQ", "P1"), "outcomes": [o]})
+    def cand(pm): H.put("CAND", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": "Goshajinkigan trial " + pm, "authors": "Kono T", "journal": "J", "year": "2024", "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}, "has_abstract": False, "meta_fetched": "x"})
+    for pm in ("51000001", "51000002", "51000003"): cand(pm)
+    sent = []; monkeypatch.setattr(H, "send_mail", lambda cfg, to, subject, text: sent.append((list(to), subject, text)))
+    # 1. 送信元の設定の前は、送らない。設定は、統括委員会だけ
+    assert H.notify_round()["status"] == "送信元の設定の前" and call("POST", "/admin/mail", {"from": "chair@example.org", "enabled": True}, R1)[0] == 403
+    assert call("POST", "/admin/mail", {"from": "アドレス", "enabled": True})[0] == 400 and call("POST", "/admin/mail/test", {})[0] == 409
+    c, cfg = call("POST", "/admin/mail", {"from": "chair@example.org", "enabled": True, "site": "https://portal.example.org"}); assert c == 200 and cfg == {"from": "chair@example.org", "enabled": True, "site": "https://portal.example.org"}
+    c, r = call("POST", "/admin/mail/test", {}); assert c == 200 and r == {"sent": "chair@example.org"} and sent[-1][0] == ["chair@example.org"] and "メールの通知の確認" in sent[-1][1]; sent.clear()
+    # 2. 最初の回: アカウントの登録がある委員ごとに、いま行う作業を 1通で知らせる(作業の対象の追加)。作業がない委員には、送らない
+    r = H.handler({"task": "notify"}); assert r["status"] == "完了" and r["failed"] == 0 and r["sent"] == 2 and sorted(m[0][0] for m in sent) == ["kikuchi@example.org", "motoo@example.org"]
+    to, subject, text = next(m for m in sent if m[0] == ["motoo@example.org"])
+    assert subject == "【CIPN GL2028 作成ポータル】ご対応の依頼(新しい作業 1件)" and text.startswith("元雄良治 先生\n") and "■ 新しい作業(ホームの「いま行う作業」)\n・牛車腎気丸による予防 ① 一次スクリーニング: 判定する文献 3件" in text
+    assert "ポータル: https://portal.example.org" in text and "1時間ごとにまとめて自動で送っています" in text and "■ 協議の依頼" not in text and "@" not in text   # ほかの委員のメールアドレスは、載せない
+    sent.clear(); assert H.notify_round()["sent"] == 0 and not sent   # 加わった項目がない回は、送らない
+    # 3. スクリーニングの不一致: 判定した 2名に、協議の依頼を送る。SR委員長と、判定していない委員には、送らない
+    put = lambda who, pm, dec, st="s1": call("PUT", f"/screening/P1/{pm}", {"stage": st, "decision": dec, **({"reason": "がん患者でない"} if dec == "除外" else {})}, who)[0]
+    assert put(R1, "51000001", "採用") == 200 and put(R2, "51000001", "除外") == 200 and put(R1, "51000002", "採用") == 200
+    n1 = call("GET", "/notices", who=R1)[1]["notices"]; assert [(n["key"], n["kind"], n["cnt"], n["with"], n["page"], n["q"]) for n in n1] == [("scr|P1|s1", "スクリーニングの協議の依頼", 1, ["菊池健"], "screening", {"cq": "P1", "show": "conflict"})]
+    assert n1[0]["text"] == "牛車腎気丸による予防 一次スクリーニング: 菊池健 と、判定が分かれた文献が 1件あります。2名で協議し、SR委員長の意見を聞いて、「不一致」の一覧で「協議の結論を記録する」を押してください。"
+    assert call("GET", "/notices", who=LEAD)[1]["notices"] == [] and call("GET", "/dashboard", who=R2)[1]["notices"][0]["with"] == ["元雄良治"] and call("GET", "/dashboard", who=R1)[1]["mail_on"] is True
+    r = H.notify_round(); assert r["sent"] == 2 and all("協議の依頼 1件" in m[1] for m in sent) and all("■ 協議の依頼(2名の内容・判定が違うもの)\n・スクリーニングの協議の依頼: 牛車腎気丸による予防 一次スクリーニング" in m[2] for m in sent)
+    assert not any("新しい作業" in m[1] for m in sent)   # 件数が減った作業(判定する文献 3件 → 2件、1件)は、知らせない
+    sent.clear(); assert H.notify_round()["sent"] == 0
+    # 4. 協議の結論を記録すると、協議の依頼は消える。検索の結果が加わると(作業の対象の追加)、その項目の担当に送る
+    assert call("PUT", "/screening/P1/51000001/final", {"stage": "s1", "decision": "採用", "why": "協議の内容", "opinion": "第三者の意見", "opinion_by": "中川夏樹"}, R1)[0] == 200 and call("GET", "/notices", who=R1)[1]["notices"] == []
+    for pm in ("51000004", "51000005", "51000006"): cand(pm)
+    H.bump("P1"); r = H.notify_round(); assert r["sent"] == 2 and all("新しい作業 1件" in m[1] for m in sent) and any("判定する文献 4件" in m[2] for m in sent) and any("判定する文献 5件" in m[2] for m in sent); sent.clear()
+    # 5. SR-5 で 2名の内容が違う: 2名に、協議の依頼を送る(決定 6)。照合を確定すると、消える
+    items = {k: {"v": 0, "evidence": [], "quote": "記載あり"} for k in H.ITEM_KEYS}; register_paper("33333333"); path = f"/f45/P1/33333333/{o}"
+    assert call("PUT", path, {"items": items, "submitted": True}, R1)[0] == 200 and call("PUT", path, {"items": {**items, "itt": {"v": -1, "evidence": [], "quote": "記載なし"}}, "submitted": True}, R2)[1]["reconcile"] is True
+    r = H.notify_round(); m1 = next(m for m in sent if m[0] == ["motoo@example.org"])
+    assert "SR-5 の協議の依頼: 牛車腎気丸による予防 PMID 33333333 / CIPN: 菊池健 と、内容が違う欄が 1件あります。2名で協議し、「照合の結果を確定する」を押してください。" in m1[2] and "協議の依頼 1件" in m1[1]
+    assert any(a["action"] == "メールの通知" and a["actor"] == "ポータル(自動)" and a["target"] == "元雄良治" for a in call("GET", "/audit")[1]) and any("ホームに表示し、メールで通知する" in a["detail"] for a in call("GET", "/audit")[1])
+    # 6. 送信に失敗した回は、記録を変えずに、次の回に、もう一度送る。統括委員会は、委員ごとの直近の送信と、失敗の理由を読める
+    sent.clear(); H.table().delete_item(Key={"pk": "MAILSTATE", "sk": mid("元雄良治")})
+    def boom(cfg, to, subject, text): raise RuntimeError("MessageRejected: Email address is not verified")
+    monkeypatch.setattr(H, "send_mail", boom); r = H.notify_round(); assert r["failed"] == 1 and r["sent"] == 0 and "元雄良治: RuntimeError: MessageRejected" in r["errors"][0]
+    c, a = call("GET", "/admin/mail"); row = next(x for x in a["rows"] if x["name"] == "元雄良治"); assert c == 200 and a["from"] == "chair@example.org" and a["enabled"] and a["last"]["failed"] == 1 and "MessageRejected" in row["last_error"] and a["with_account"] == 4
+    assert call("GET", "/admin/mail", who=R1)[0] == 403
+    monkeypatch.setattr(H, "send_mail", lambda cfg, to, subject, text: sent.append((list(to), subject, text))); r = H.notify_round(); assert r["sent"] == 1 and sent[-1][0] == ["motoo@example.org"] and "協議の依頼 1件" in sent[-1][1]
+    # 7. 設定を止めると、送らない。1人の委員の 2つのアカウントには、同じ 1通を、両方のアドレスに送る
+    assert call("POST", "/users", {"id": mid("元雄良治"), "email": "motoo2@example.org"})[0] == 200 and H.table().delete_item(Key={"pk": "MAILSTATE", "sk": mid("元雄良治")}) is not None
+    sent.clear(); H.notify_round(); assert sent[-1][0] == ["motoo@example.org", "motoo2@example.org"]
+    assert call("POST", "/admin/mail", {"enabled": False})[1]["enabled"] is False and H.notify_round()["status"] == "送信元の設定の前"
+    # 投票の開始は、投票者に知らせる(項目の作り方)
+    its = H.mail_items({"notices": [], "now": [{"cq": "", "title": "全ての CQ", "period": "6", "items": [{"label": "第1回の投票(締切 2027-05-31)", "n": 10, "unit": "項目", "page": "vote", "q": {}}]}], "my_votes": [{"round": 1, "deadline": "2027-05-31", "items": 10}]})
+    assert its == [("vote|1", 1, "投票", "第1回の推奨の投票が始まりました(対象 10項目、締切 2027-05-31)。メニューの「推奨の投票」で、全ての項目を選び、「投票する」を押してください。")]
+    s, t = H.mail_text("古川孝広", its, "https://portal.example.org"); assert s == "【CIPN GL2028 作成ポータル】ご対応の依頼(投票 1件)" and "■ 推奨の投票\n・第1回の推奨の投票が始まりました" in t
+    assert not re.search(r"ません|(?<![少危])ない|(?<![少])なく|(?<![必まいは])ず(?![つれ])", t + n1[0]["text"])   # メールの文も、肯定文で書く
+    # 画面: 協議の依頼は、赤い枠。メニューの「ホーム」の横に、件数を赤で出す。AWS の構成: 送信の権限と、1時間ごとの実行
+    web = os.path.join(HERE, "..", "web"); js = open(os.path.join(web, "app.js"), encoding="utf-8").read(); html = open(os.path.join(web, "index.html"), encoding="utf-8").read(); css = open(os.path.join(web, "style.css"), encoding="utf-8").read()
+    assert '<div class="card alert" id="notices">' in js and 'api("/notices")' in js and '<span id="navNotice"></span>' in html and ".card.alert { border:2px solid var(--bad); }" in css and ".navn {" in css
+    stack = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read()
+    assert '"ses:SendEmail"' in stack and 'events.Schedule.rate(Duration.hours(1))' in stack and '{"task": "notify"}' in stack and 'fn.add_environment("SITE_URL", site)' in stack
+    # 文献が多い項目(例: NSAIDs 3,155件): 1回の集計の中では、同じ項目の文献を 1回だけ読む(ホームの集計、メールの通知の 1回分)。集計の外では、毎回、記録を読む
+    reads = []; q0 = H.query; monkeypatch.setattr(H, "query", lambda pk, prefix=None: (reads.append((pk, prefix)), q0(pk, prefix))[1])
+    H.screen_data("P1"); H.screen_data("P1"); assert reads.count(("CAND", "P1#")) == 2 and H._SCREEN_MEMO is None
+    reads.clear()
+    with H.screen_memo():
+        a1 = H.screen_data("P1"); a2 = H.screen_data("P1"); assert a1[0] is a2[0] and a1[1] is a2[1] and reads.count(("CAND", "P1#")) == 1 and reads.count(("SCR", "P1#")) == 1
+    assert H._SCREEN_MEMO is None
+    assert call("POST", "/admin/mail", {"enabled": True})[1]["enabled"] is True
+    # 2つの実行が重なったときは、後の実行を止める(同じメールを 2通送らない)。印は、実行の終わりに消え、15分で無効になる
+    import time; H.table().put_item(Item={"pk": "CONFIG", "sk": "mail_lock", "until": int(time.time()) + 900}); assert H.notify_round()["status"] == "実行中"
+    H.table().put_item(Item={"pk": "CONFIG", "sk": "mail_lock", "until": int(time.time()) - 1}); assert H.notify_round()["status"] == "完了" and H.get("CONFIG", "mail_lock") is None
+    reads.clear(); r = H.notify_round(); assert r["status"] == "完了" and r["members"] >= 2 and max(reads.count(("CAND", f"{c}#")) for c in ("P1", "N1", "F2")) <= 1 and H._SCREEN_MEMO is None, (r, [x for x in reads if x[0] == "CAND"])
+    reads.clear(); assert call("GET", "/dashboard", who=R1)[0] == 200 and reads.count(("CAND", "P1#")) == 1 and H._SCREEN_MEMO is None
+
+
+def test_send_mail_and_mail_setup_script(env, monkeypatch, capsys, tmp_path):
+    """メールの送信(Amazon SES)と、設定のスクリプト(mail_setup.py): 送信元のアドレスを AWS に登録し、確認の後に、ポータルに記録し、AWS に申請し、確認のメールを送る。何度実行してもよい。"""
+    import importlib; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-1")
+    outs = tmp_path / "outputs.json"; outs.write_text(json.dumps({"jascc-gl-portal": {"UserPoolId": "x", "ClientId": "y", "ApiUrl": "https://example.invalid", "SiteUrl": "https://portal.example.org"}}), encoding="utf-8"); monkeypatch.setenv("JASCC_OUTPUTS", str(outs))
+    ses = boto3.client("sesv2", region_name="ap-northeast-1"); cfg = {"from": "chair@example.org"}
+    with pytest.raises(Exception): H.send_mail(cfg, ["motoo@example.org"], "件名", "本文")   # AWS の確認の前の送信元からは、送れない
+    boto3.client("ses", region_name="ap-northeast-1").verify_email_identity(EmailAddress="chair@example.org")
+    H.send_mail(cfg, ["motoo@example.org", "motoo2@example.org"], "【CIPN GL2028 作成ポータル】ご対応の依頼(協議の依頼 1件)", "元雄良治 先生\n本文")
+    from moto.core import DEFAULT_ACCOUNT_ID; from moto.ses import ses_backends
+    msg = ses_backends[DEFAULT_ACCOUNT_ID]["ap-northeast-1"].sent_messages[-1]
+    assert "chair@example.org" in msg.source and msg.destinations["ToAddresses"] == ["motoo@example.org", "motoo2@example.org"] and msg.subject.startswith("【CIPN GL2028 作成ポータル】") and "元雄良治 先生" in msg.body
+    MS = importlib.import_module("mail_setup")
+    class Tok:
+        email = "chair@example.org"
+        def call(self, method, path, data=None): return call(method, path, data)[1]
+    class FakeSes:   # AWS の応答(送信元の登録、確認、審査)を、順に変える
+        class exceptions:
+            class NotFoundException(Exception): pass
+        def __init__(self): self.ident = None; self.acct = {"ProductionAccessEnabled": False, "Details": {}}; self.calls = []
+        def get_email_identity(self, EmailIdentity):
+            if self.ident is None: raise self.exceptions.NotFoundException()
+            return {"VerifiedForSendingStatus": self.ident}
+        def create_email_identity(self, EmailIdentity): self.calls.append(("create", EmailIdentity)); self.ident = False
+        def get_account(self): return self.acct
+        def put_account_details(self, **kw): self.calls.append(("apply", kw)); self.acct = {"ProductionAccessEnabled": False, "Details": {"ReviewDetails": {"Status": "PENDING"}}}
+    import admin_user; monkeypatch.setattr(admin_user, "OUT", {**admin_user.OUT, "SiteUrl": "https://portal.example.org"}); monkeypatch.setattr(admin_user, "reach", lambda fn: fn())
+    fs = FakeSes(); lines = []
+    # 1回目: 送信元を AWS に登録する。確認のメールのリンクを押すまでは、[確認] の行
+    res = MS.main(tok=Tok(), ses=fs, out=lines.append, show=False); assert fs.calls == [("create", "chair@example.org")] and [ok for ok, _ in res] == ["確認"] and "リンクを押し、もう一度 ./setup_portal.sh を実行してください" in res[0][1] and "英語の確認のメール" in lines[0]
+    assert (H.get("CONFIG", "mail") or {}).get("from") is None
+    # 2回目(リンクを押した後): ポータルに送信元を記録し、AWS に申請し、確認のメールを送る
+    fs.ident = True; lines.clear(); res = MS.main(tok=Tok(), ses=fs, out=lines.append, show=False)
+    assert H.get("CONFIG", "mail")["from"] == "chair@example.org" and H.get("CONFIG", "mail")["enabled"] is True and H.get("CONFIG", "mail")["site"] == "https://portal.example.org"
+    kw = fs.calls[-1][1]; assert fs.calls[-1][0] == "apply" and kw["MailType"] == "TRANSACTIONAL" and kw["ProductionAccessEnabled"] is True and kw["ContactLanguage"] == "JA" and kw["WebsiteURL"] == "https://portal.example.org" and "委員本人" in kw["UseCaseDescription"]
+    assert any("AWS に、委員へのメールの送信を申請しました" in x for x in lines) and any("確認のメールを、chair@example.org に 1通送りました" in x for x in lines) and any("メールの通知を 1回実行しました" in x for x in lines)
+    assert [ok for ok, _ in res][:2] == [True, None] and "AWS の審査の途中です(申請済み)" in res[1][1] and "アカウントの登録がある委員 4 / " in res[-1][1]
+    # 3回目(AWS の承認の後): 申請は繰り返さない。全て [OK]
+    n = len(fs.calls); fs.acct = {"ProductionAccessEnabled": True, "Details": {"ReviewDetails": {"Status": "GRANTED"}}}; res = MS.main(tok=Tok(), ses=fs, out=lines.append, show=False)
+    assert len(fs.calls) == n and all(ok is True for ok, _ in res) and "委員のアドレスに送れます" in res[1][1]
+    src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert "mail_setup.main(email, show=False)" in src and 'verify(tok) + list(mail.get("res") or [])' in src
+    # 本番(ポータルが、裏で実行する): 「開始」の応答の後、直近の実行の記録が変わるまで確かめて、結果を表示する。2分の内に変わらないときは、実行中と表示する
+    class Bg(Tok):
+        done = True
+        def call(self, method, path, data=None):
+            if (method, path) == ("POST", "/admin/mail/run"):
+                if self.done: H.notify_round()
+                return {"status": "開始"}
+            return super().call(method, path, data)
+    waits = []; lines.clear(); MS.main(tok=Bg(), ses=fs, out=lines.append, show=False, wait=waits.append); assert waits == [5] and any("メールの通知を 1回実行しました: 対象の委員 " in x for x in lines), lines
+    Bg.done = False; waits.clear(); lines.clear(); MS.main(tok=Bg(), ses=fs, out=lines.append, show=False, wait=waits.append); assert waits == [5] * 24 and any("メールの通知を 1回、開始しました(実行中)" in x for x in lines), lines
+    monkeypatch.setattr(H, "FUNCTION", "fn"); started = []; monkeypatch.setattr(boto3, "client", (lambda c0: lambda name, **kw: type("L", (), {"invoke": lambda self, **k: started.append(k)})() if name == "lambda" else c0(name, **kw))(boto3.client))
+    c, r = call("POST", "/admin/mail/run", {}); assert c == 202 and r == {"status": "開始"} and started[0]["InvocationType"] == "Event" and json.loads(started[0]["Payload"]) == {"task": "notify"}
+
+
+def test_pdfs_are_supplied_centrally_and_the_rest_is_listed(env, monkeypatch, tmp_path):
+    """論文 PDF の用意(統括委員長の指示 2026-12-10:「不足してる論文はDLしてきてUPするからタイトルスクリーニング後に残る論文で自動でPDFとってこれない論文はリストして教えてください」)。
+    対象は、タイトルスクリーニングの後に残る文献(AI の除外でも、委員の結果の除外でもない文献)と、「論文」に登録した文献。PMC のオープンアクセスの論文は、自動で取得する。残りを、一覧(Excel)にする。
+    PDF を付けても、スクリーニングの途中の文献は、時期③の対象(SR-5 の対象)に数えない。"""
+    import importlib, io, tarfile, openpyxl; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SPDF = importlib.import_module("sync_pdfs"); import pubmed
+    o = "CIPN"; H.put("CQ", "P1", {**H.get("CQ", "P1"), "outcomes": [o]})
+    def cand(cq, pm, ai, **k): H.put("CAND", f"{cq}#{pm}", {"cq": cq, "pmid": pm, "title": "Goshajinkigan trial " + pm, "authors": "Kono T", "journal": "J Oncol", "year": "2024", "doi": "10.1/x" + pm, "source": "検索(PubMed)", "ai_s1": {"decision": ai}, "has_abstract": False, "meta_fetched": "x", **k})
+    cand("P1", "61000001", "採用候補", pmcid="PMC1"); cand("P1", "61000002", "採用候補"); cand("P1", "61000003", "除外"); cand("P1", "61000004", "判定なし", pmcid="PMC4")
+    cand("P1", "61000005", "除外", pmcid="PMC5"); cand("P1", "61000006", "採用候補"); cand("N1", "61000001", "採用候補", pmcid="PMC1")
+    put = lambda who, pm, dec: call("PUT", f"/screening/P1/{pm}", {"stage": "s1", "decision": dec, **({"reason": "がん患者でない"} if dec == "除外" else {})}, who)[0]
+    assert put(R1, "61000005", "採用") == 200 and put(R1, "61000006", "除外") == 200 and put(R2, "61000006", "除外") == 200   # 5: AI の除外を、委員が採用と判定。6: 委員 2名の結果が除外
+    # 1. 対象の一覧: AI の除外(3)と、委員の結果が除外(6)は、入らない。同じ文献(1)が 2つの項目にあるときは、1行
+    assert call("GET", "/admin/pdf-targets", who=R1)[0] == 403
+    c, d = call("GET", "/admin/pdf-targets"); t = {r["pmid"]: r for r in d["targets"]}
+    assert c == 200 and sorted(t) == ["61000001", "61000002", "61000004", "61000005"] and d["remain"] == 4 and d["with_pdf"] == 0 and t["61000001"]["cqs"] == ["P1", "N1"] and t["61000001"]["pmcid"] == "PMC1" and t["61000004"]["ai"] == "判定なし"
+    assert next(x for x in d["by_cq"] if x["cq"] == "P1") == {"cq": "P1", "title": "牛車腎気丸による予防", "remain": 4, "with_pdf": 0, "need": 4}
+    # 2. PDF の添付は、統括委員会。スクリーニングの途中の文献は、PDF を付けても、時期③の対象(SR-5 の対象)に数えない
+    assert call("POST", "/papers/P1/61000001/upload-url", {"attach": True}, R1)[0] == 403 and call("POST", "/papers/P1/69999999/upload-url", {"attach": True})[0] == 404
+    c, r = call("POST", "/papers/P1/61000001/upload-url", {"attach": True, "source": "PubMed Central(オープンアクセス)"}); assert c == 200 and r["attached"] is True and r["key"] == "papers/P1/61000001.pdf"
+    boto3.client("s3").put_object(Bucket=H.BUCKET, Key=r["key"], Body=make_pdf(), ContentType="application/pdf"); assert call("POST", "/papers/P1/61000001/extract", {})[0] == 200
+    p = H.get("PAPER", "P1#61000001"); n = H.cq_records(H.get("CQ", "P1"))[0]
+    assert p["prepared"] is True and p["s3_key"] and str(p["status"]).startswith("本文抽出済") and n["papers"] == 0 and n["f45_need"] == 0 and not any(x["label"] == "SR-5 を提出する文献" for row in call("GET", "/dashboard", who=R1)[1]["now"] for x in row["items"])
+    assert any(a["action"] == "PDF の添付" and a["target"] == "牛車腎気丸による予防 / PMID 61000001" for a in call("GET", "/audit")[1])
+    assert "61000001" in call("GET", "/screening/P1", who=R1)[1]["pdf"] and call("GET", "/papers/P1/61000001/pdf-url", who=R1)[0] == 200   # 担当の委員は、二次スクリーニングの画面で、PDF を開ける
+    # 3. 同じ文献の PDF は、ほかの項目にも付ける(置き場の中で写す)
+    c, d = call("POST", "/admin/pdf-targets", {"fill": 200}); assert c == 200 and d["shared"] == 1 and d["with_pdf"] == 1 and "61000001" not in {r["pmid"] for r in d["targets"]}
+    q = H.get("PAPER", "N1#61000001"); assert q["prepared"] is True and q["s3_key"] == "papers/N1/61000001.pdf" and q["text_key"] == "text/N1/61000001.json" and boto3.client("s3").get_object(Bucket=H.BUCKET, Key=q["s3_key"])["Body"].read()[:5] == b"%PDF-"
+    # 4. fetch.sh(sync_pdfs.run): フォルダの PDF を付ける、PMC のオープンアクセスの論文を自動で取得する、残りを一覧にする
+    class Tok:
+        email = "chair@example.org"
+        def call(self, method, path, data=None): return call(method, path, data)[1]
+    folder = tmp_path / "論文PDF"; folder.mkdir(); (folder / "61000002.pdf").write_bytes(make_pdf()); (folder / "memo.pdf").write_bytes(make_pdf()); (folder / "61000009.pdf").write_bytes(make_pdf()); (folder / "61000005.pdf").write_bytes(b"<html>login</html>")
+    s3c = boto3.client("s3"); s3put = lambda url, data, ct: s3c.put_object(Bucket=H.BUCKET, Key=url.split("/" + H.BUCKET + "/")[-1].split("?")[0] if H.BUCKET in url.split("?")[0].split("/", 3)[-1] else url.split("?")[0].split("/", 3)[-1], Body=data, ContentType=ct)
+    s3get = lambda url: s3c.get_object(Bucket=H.BUCKET, Key=__import__("urllib.parse", fromlist=["x"]).unquote(url.split("?")[0].split("/", 3)[-1].split(H.BUCKET + "/")[-1]))["Body"].read()
+    seen = []
+    def web(url, timeout=60):
+        seen.append(url)
+        if "oa.fcgi?id=PMC4" in url: return b'<OA><records><record id="PMC4" license="CC BY"><link format="tgz" href="ftp://ftp.ncbi.nlm.nih.gov/pub/pmc/oa_package/aa/bb/PMC4.tar.gz"/></record></records></OA>'
+        if url == "https://ftp.ncbi.nlm.nih.gov/pub/pmc/oa_package/aa/bb/PMC4.tar.gz":
+            buf = io.BytesIO(); pdf = make_pdf()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                for name, data in (("PMC4/fig1.jpg", b"x" * 30), ("PMC4/main.pdf", pdf)): ti = tarfile.TarInfo(name); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+            return buf.getvalue()
+        if "oa.fcgi?id=PMC5" in url: return b'<OA><error code="idIsNotOpenAccess">identifier \'PMC5\' is not Open Access</error></OA>'
+        raise OSError("接続できない")
+    lines = []; res = SPDF.run(Tok(), str(folder), get=web, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    assert res["placed"] == 1 and res["auto"] == 1 and res["need"] == 1 and res["with_pdf"] == 3 and res["remain"] == 4 and res["later"] == 0, (res, lines)
+    assert sorted(os.listdir(folder)) == ["61000005.pdf", "61000009.pdf", "PDFを入手する論文の一覧.xlsx", "memo.pdf", "登録済み"] and os.listdir(folder / "登録済み") == ["61000002.pdf"]
+    assert any("memo.pdf: ファイル名を「PMID.pdf」" in x for x in res["odd"]) and any("61000009.pdf: 一覧の外の PMID" in x for x in res["odd"]) and any("61000005.pdf: PDF として読めるファイル" in x for x in res["odd"])
+    assert any(x == "対象の文献(PMID の重複を除く): 4件" for x in lines) and any("PDF がある文献: 3件(今回: フォルダの PDF 1件、自動取得 1件" in x for x in lines) and any(x.startswith("PDF を入手する論文: 1件 → 一覧: ") for x in lines)
+    p2, p4 = H.get("PAPER", "P1#61000002"), H.get("PAPER", "P1#61000004"); assert p2["prepared"] and p2["pdf_source"] == "統括委員長が用意" and p4["prepared"] and p4["pdf_source"] == "PubMed Central(オープンアクセス)" and str(p4["status"]).startswith("本文抽出済")
+    assert H.get("PDFAUTO", "61000005")["status"] == "自動取得の対象外" and H.get("PDFAUTO", "61000004")["status"] == "取得済み" and not any("europepmc" in u for u in seen)   # オープンアクセスの対象外の論文は、ほかの場所からも取得しない
+    assert not H.query("F45", "P1#61000004")   # 書類を先に用意する対象の外(AI の結果が、判定なし)の文献は、PDF を付けても、AI下書きを作らない
+    wb = openpyxl.load_workbook(folder / "PDFを入手する論文の一覧.xlsx"); ws = wb["PDFを入手する論文"]; rows = [[c.value for c in r] for r in ws.iter_rows(min_row=3)]
+    assert rows[0][:4] == ["番号", "PMID", "保存するファイル名", "CQ・FRQ"] and len(rows) == 2 and rows[1][1:4] == ["61000005", "61000005.pdf", "牛車腎気丸による予防"] and rows[1][8] == "https://doi.org/10.1/x61000005" and rows[1][9] == "https://pubmed.ncbi.nlm.nih.gov/61000005/"
+    assert rows[1][10] == "https://pmc.ncbi.nlm.nih.gov/articles/PMC5/" and rows[1][11] == "除外" and "自動取得の対象外(オープンアクセスの対象外" in rows[1][12] and "PDF を入手する論文の一覧" in ws["A1"].value and "1件" in ws["A1"].value
+    by = {r[0].value: [c.value for c in r] for r in wb["項目ごとの件数"].iter_rows(min_row=2)}; assert by["牛車腎気丸による予防"] == ["牛車腎気丸による予防", 4, 3, 1] and by["冷却・圧迫療法による予防"][1:] == [1, 1, 0]
+    # 5. もう一度実行しても、対象外と確かめた論文には、問い合わせない。一覧の論文の PDF を置くと、次の回に付く
+    seen.clear(); (folder / "61000005.pdf").write_bytes(make_pdf()); res = SPDF.run(Tok(), str(folder), get=web, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    assert not seen and res["placed"] == 1 and res["need"] == 0 and res["with_pdf"] == 4 and [r[1] for r in ([c.value for c in x] for x in openpyxl.load_workbook(folder / "PDFを入手する論文の一覧.xlsx")["PDFを入手する論文"].iter_rows(min_row=4))] == []
+    # 6. PMC からの取得: PDF の場所を返す論文は、その PDF。配布ファイルを取得できないときは、Europe PMC。窓口に接続できないときは、理由を返す
+    ok = lambda u, timeout=60: b'<OA><records><record id="PMC9"><link format="pdf" href="ftp://ftp.ncbi.nlm.nih.gov/pub/pmc/oa_pdf/a/b/x.pdf"/></record></records></OA>' if "oa.fcgi" in u else make_pdf() if u == "https://ftp.ncbi.nlm.nih.gov/pub/pmc/oa_pdf/a/b/x.pdf" else b""
+    assert SPDF.pmc_pdf("PMC9", ok, lambda s: None)[1] == "PubMed Central(オープンアクセス)"
+    fb = lambda u, timeout=60: b'<OA><records><record id="PMC9"><link format="pdf" href="ftp://ftp.ncbi.nlm.nih.gov/x.pdf"/></record></records></OA>' if "oa.fcgi" in u else make_pdf() if "europepmc.org" in u and "accid=PMC9" in u else b"<html>"
+    assert SPDF.pmc_pdf("PMC9", fb, lambda s: None)[1] == "Europe PMC(オープンアクセス)" and SPDF.pmc_pdf("PMC9", web, lambda s: None) == (None, "PMC のオープンアクセスの窓口への接続に失敗(OSError)")
+    assert "@" not in (SPDF.OA + SPDF.EPMC + str(SPDF.UA)) and "email=" not in open(os.path.join(HERE, "..", "scripts", "sync_pdfs.py"), encoding="utf-8").read() and not any("@" in u for u in seen)   # 外部への問い合わせに、メールアドレスを含めない
+    # 7. PubMed の書誌から、PMC の番号を読む。検索で登録する文献に、記録する
+    xml = b'<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123456</PMID><Article><Journal><ISOAbbreviation>J</ISOAbbreviation><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue></Journal><ArticleTitle>T</ArticleTitle></Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="doi">10.1/z</ArticleId><ArticleId IdType="pmc">PMC777</ArticleId></ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>'
+    assert pubmed.parse(xml)["123456"]["pmcid"] == "PMC777" and pubmed.parse(xml)["123456"]["doi"] == "10.1/z"
+    assert H.import_candidates(H.SYSTEM_USER, "P2", "検索(PubMed)", [{"pmid": "123456", **pubmed.parse(xml)["123456"]}])["added"] == 1 and H.get("CAND", "P2#123456")["pmcid"] == "PMC777"
+    # 8. 二次スクリーニングの結果が採用になった文献は、用意済みの PDF で、「論文」に登録される(担当の委員が、同じ PDF を登録し直す作業をなくす)
+    for st in ("s1", "s2"):
+        for who in (R1, R2): assert call("PUT", "/screening/P1/61000002", {"stage": st, "decision": "採用"}, who)[0] == 200
+    p2 = H.get("PAPER", "P1#61000002"); n = H.cq_records(H.get("CQ", "P1"))[0]
+    assert not p2.get("prepared") and p2["registered_by"] == "二次スクリーニングの採用(用意済みの PDF)" and H.flow("P1")["registered"] == 1 and H.flow("P1")["s2_include"] == 1 and n["papers"] == 1 and n["f45_need"] == 1
+    assert any(a["action"] == "論文の登録" and "統括委員長が用意した PDF で登録" in a["detail"] for a in call("GET", "/audit")[1]) and H.get("PAPER", "P1#61000004")["prepared"] is True
+    assert "PDF の用意の前" in open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert 'data-pdf="${esc(p.pmid)}">PDF を開く</button>' in js and "sync_pdfs.run(tok, Layout(drive).top(sync_pdfs.FOLDER)" in open(os.path.join(HERE, "..", "scripts", "sync_drive.py"), encoding="utf-8").read()

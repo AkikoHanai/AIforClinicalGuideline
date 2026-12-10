@@ -24,7 +24,7 @@ DynamoDB 1テーブル(pk, sk):
   PHASE/current               現在の段階
   AIMODEL/current             AI の下書きに使う Bedrock のモデル(実際に呼んで確かめたもの。ai_model_select が記録する)と、呼び出しの形
 """
-import base64, datetime, functools, json, os, re, time, unicodedata, uuid
+import base64, contextlib, datetime, functools, json, os, re, time, unicodedata, uuid
 import boto3
 import meta   # 定量的統合(メタアナリシス)の自動計算
 from boto3.dynamodb.conditions import Key
@@ -34,6 +34,7 @@ TABLE = os.environ.get("TABLE_NAME", "jascc-gl-portal")
 BUCKET = os.environ.get("PAPERS_BUCKET", "")
 USER_POOL = os.environ.get("USER_POOL_ID", "")
 FUNCTION = os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "")
+SITE_URL = os.environ.get("SITE_URL", "")   # ポータルの画面のアドレス(メールの通知に載せる)
 HERE = os.path.dirname(os.path.abspath(__file__))
 _ddb = None
 
@@ -406,10 +407,8 @@ def dashboard(user):
         if s.get("status") == "提出済み" and (g & ROLE_ADMIN or is_author(user, s)):
             approvals.append({"kind": "総論の査読・完了", "target": f"総論{s['label']} {s['title']}", "record": "状態 提出済み。" + (f"原稿 {s['file']}" if s.get("file") else "原稿の記録なし"),
                               "approver": "統括委員会", "can": bool(g & ROLE_ADMIN), "page": "soron", "q": {}})
-    titles = {c["id"]: c["title"] for c in out_cq}
-    notices = [{"kind": n_["kind"], "cq": n_["cq"], "title": titles.get(n_["cq"], cq_name(n_["cq"])), "pmid": n_["pmid"], "outcome": n_["outcome"], "with": n_.get("with") or [], "n": int(n_.get("n") or 0), "at": n_.get("at", ""),
-                "page": "f45", "q": {"cq": n_["cq"], "pmid": n_["pmid"], "outcome": n_["outcome"]}} for n_ in sorted(query("NOTICE", f"{me}#"), key=lambda x: x.get("at", ""), reverse=True)] if sr_view else []   # 協議の依頼(SR-5 で、2名の内容が違う)
-    return {"user": user, "notices": notices, "now": now_, "periods": [{"no": k, "mark": PERIOD_MARK[k], "name": v} for k, v in PERIODS], "my_work": my_work, "cq": out_cq, "my_cq": [{"id": c["id"], "title": c["title"], "progress": c["progress"]} for c in out_cq if c["mine"]],
+    notices = consult_notices(user) if sr_view else []   # 協議の依頼(スクリーニング、研究特性、SR-5、SR-8 で、2名の内容・判定が違う。統括委員長の決定 2026-12-10)
+    return {"user": user, "notices": notices, "mail_on": bool((get("CONFIG", "mail") or {}).get("enabled")), "now": now_, "periods": [{"no": k, "mark": PERIOD_MARK[k], "name": v} for k, v in PERIODS], "my_work": my_work, "cq": out_cq, "my_cq": [{"id": c["id"], "title": c["title"], "progress": c["progress"]} for c in out_cq if c["mine"]],
             "my_votes": my_votes, "my_f45_todo": todo[:50], "my_f45_todo_count": len(todo), "approvals": approvals[:200], "approvals_count": len(approvals),
             "my_soron": [{"key": s["key"], "label": s["label"], "title": s["title"], "status": s["status"]} for s in my_soron],
             "soron_summary": {st: sum(1 for s in soron if s.get("status") == st) for st in SORON_STATES}}
@@ -429,6 +428,8 @@ def handler(event, context=None):
         return run_draft_sr8(event)
     if event.get("task") == "extract_info":   # 論文情報(研究特性)の抽出(委員が「抽出し直す」を押したとき)
         return run_extract_info(event)
+    if event.get("task") == "notify":   # メールの通知(1時間ごとに、AWS が呼ぶ)
+        return notify_round()
     if event.get("task") == "prepare":   # 委員の操作の後の、書類の用意(AI下書き)。この呼び出しの中で、1回分ずつ繰り返す(自分自身を呼ばない)
         return run_prepare(event, context)
     method = (event.get("requestContext") or {}).get("http", {}).get("method") or event.get("httpMethod", "GET")
@@ -458,9 +459,168 @@ def handler(event, context=None):
         return resp(500, {"error": "処理が途中で止まりました。入力した内容を確認してください。続くときは、行った操作を、統括委員長に連絡してください"})
 
 
+# ---------- 協議の依頼と、メールの通知 ----------
+# 統括委員長の決定(2026-12-10): ポータルが、委員にメールを送る(Amazon SES)。送る場面は、協議が要る全ての場面(スクリーニングの不一致、研究特性、SR-5、SR-8 で、2名の内容・判定が違うとき、その 2名)、
+# 投票の開始(投票者)、作業の対象の追加(その委員の「いま行う作業」に、新しい作業が出たとき)。1時間ごとに、新しい依頼がある委員にだけ、まとめて 1通を送る。画面には、赤い枠で同じ内容を出す。
+# 送信元は、統括委員長がポータルで使うアカウントのメールアドレス(setup_portal.sh が、ポータルに記録する)。宛先は、委員の記録に登録されたアカウントのメールアドレス(登録の前の委員には、送れない)。
+CONSULT_LABELS = ("判定が分かれた文献", "研究特性の不一致", "SR-5 の照合・確定", "SR-8 の不一致")   # 「いま行う作業」の行のうち、協議の依頼として別に知らせるもの
+SYSTEM_USER = {"name": "ポータル(自動)", "email": "", "uid": "", "pid": "system", "groups": [], "cqs": [], "soron": []}
+
+
+def consult_notices(user):
+    """協議の依頼: この委員が判定・承認した文献・アウトカムのうち、相手の委員と、判定・内容が違うもの。記録から数える。
+    戻り値: [{key, kind, cq, title, cnt(件数), with(相手の氏名), text(画面とメールに出す文), page, q, at}]"""
+    me = user["pid"]; out = []; ms = query("MEMBER"); pp = {**people(ms), **{m["sk"]: m for m in ms}}
+    names = lambda ids: sorted(labels(ids, pp=pp).values()); ja = lambda ns: "・".join(ns) or "相手の委員"
+    f45n = {}
+    for n_ in query("NOTICE", f"{me}#"): f45n.setdefault(n_.get("cq", ""), []).append(n_)
+    for cid in list(dict.fromkeys(list(user.get("cqs") or []) + sorted(f45n))):
+        c = get("CQ", cid)
+        if not c: continue
+        title = c["title"]
+        if cid in (user.get("cqs") or []):
+            cands, recs = screen_data(cid); cf = {"s1": [0, set()], "s2": [0, set()]}
+            for cd in cands:
+                rs = recs.get(cd["pmid"])
+                if not rs: continue
+                for st in ("s1", "s2"):
+                    judges = {r["reviewer"] for r in rs if (r.get(st) or {}).get("decision")}
+                    if me in judges and stage_result(cd, rs, st).get("state") == "不一致": cf[st][0] += 1; cf[st][1] |= judges - {me}
+            for st, sja in (("s1", "一次スクリーニング"), ("s2", "二次スクリーニング")):
+                k, others = cf[st]
+                if k: out.append({"key": f"scr|{cid}|{st}", "kind": "スクリーニングの協議の依頼", "cq": cid, "title": title, "cnt": k, "n": k, "with": names(others), "page": "screening", "q": {"cq": cid, "show": "conflict"},
+                                  "text": f"{title} {sja}: {ja(names(others))} と、判定が分かれた文献が {k}件あります。2名で協議し、SR委員長の意見を聞いて、「不一致」の一覧で「協議の結論を記録する」を押してください。"})
+            ps = [p for p in query("PAPER", f"{cid}#") if me in (p.get("chars_ok") or {}) and len(p.get("chars_ok") or {}) >= 2 and not p.get("chars_agreed_by")]
+            if ps:
+                others = {k for p in ps for k in p["chars_ok"]} - {me}
+                out.append({"key": f"info|{cid}", "kind": "研究特性の協議の依頼", "cq": cid, "title": title, "cnt": len(ps), "n": len(ps), "with": names(others), "page": "papers", "q": {"cq": cid},
+                            "text": f"{title} 研究特性: {ja(names(others))} と、内容が違う文献が {len(ps)}件あります。2名で協議し、「論文」の行の「研究特性を編集」で、同じ内容で承認し直してください。"})
+            oks = {}
+            for r in query("SR8OK", f"{cid}#"): oks.setdefault(r["outcome"], set()).add(r["by"])
+            os_ = [o for o, by in oks.items() if me in by and len(by) >= 2 and not get("SR8", f"{cid}#{o}")]
+            if os_:
+                others = {k for o in os_ for k in oks[o]} - {me}
+                out.append({"key": f"sr8|{cid}", "kind": "SR-8 の協議の依頼", "cq": cid, "title": title, "cnt": len(os_), "n": len(os_), "with": names(others), "page": "sr8", "q": {"cq": cid},
+                            "text": f"{title} SR-8: {ja(names(others))} と、内容が違うアウトカムが {len(os_)}件あります。2名で協議し、「SR-8 エビデンス総体」で、同じ内容で承認し直してください。"})
+        for n_ in sorted(f45n.get(cid, []), key=lambda x: x.get("at", "")):
+            w = list(n_.get("with") or [])
+            out.append({"key": f"f45|{cid}|{n_['pmid']}|{n_['outcome']}", "kind": "SR-5 の協議の依頼", "cq": cid, "title": title, "cnt": 1, "n": int(n_.get("n") or 0), "with": w, "pmid": n_["pmid"], "outcome": n_["outcome"], "at": n_.get("at", ""),
+                        "page": "f45", "q": {"cq": cid, "pmid": n_["pmid"], "outcome": n_["outcome"]},
+                        "text": f"{title} PMID {n_['pmid']} / {n_['outcome']}: {ja(w)} と、内容が違う欄が {int(n_.get('n') or 0)}件あります。2名で協議し、「照合の結果を確定する」を押してください。"})
+    return out
+
+
+def member_user(m):
+    """委員の記録から、その委員の利用者の情報(画面からの要求と同じ形)を作る。メールの通知の、委員ごとの集計に使う。"""
+    return {"email": "", "email_raw": "", "groups": list(m.get("roles") or []), "name": roster_name(m.get("name", "")), "uid": "", "pid": m["sk"], "cqs": list(m.get("cqs") or []), "soron": list(m.get("soron") or [])}
+
+
+def mail_items(d):
+    """ホームの内容(dashboard の戻り値)から、メールで知らせる項目を作る。戻り値: [(キー, 件数, 節, 文)]。節: 協議 / 投票 / 作業"""
+    out = [(n_["key"], int(n_["cnt"]), "協議", f"{n_['kind']}: {n_['text']}") for n_ in d.get("notices") or []]
+    for v in d.get("my_votes") or []:
+        out.append((f"vote|{v['round']}", 1, "投票", f"第{v['round']}回の推奨の投票が始まりました(対象 {v['items']}項目" + (f"、締切 {v['deadline']}" if v.get("deadline") else "") + ")。メニューの「推奨の投票」で、全ての項目を選び、「投票する」を押してください。"))
+    for row in d.get("now") or []:
+        for it in row.get("items") or []:
+            lab = it["label"]
+            if lab in CONSULT_LABELS or re.match(r"第\d+回の投票", lab): continue   # 協議の依頼と投票は、上の節で知らせる。投票の終了と集計(統括委員会)は、投票のたびに件数が変わるため、知らせない
+            cnt = int(it.get("n") or 1); unit = it.get("unit", "件")
+            out.append((f"task|{row['cq']}|{row['period']}|{lab}", cnt, "作業", f"{row['title']} {PERIOD_MARK.get(row['period'], '')} {dict(PERIODS).get(row['period'], '')}: {lab}" + (f" {cnt}{unit}" if "n" in it else "")))
+    return out
+
+
+def mail_text(name, new, site):
+    """メールの件名と本文。new: mail_items のうち、前回のメールの後に加わった項目。"""
+    sec = {k: [line for _, _, s, line in new if s == k] for k in ("協議", "投票", "作業")}
+    subject = "【CIPN GL2028 作成ポータル】ご対応の依頼(" + "、".join(f"{ja} {len(sec[k])}件" for k, ja in (("協議", "協議の依頼"), ("投票", "投票"), ("作業", "新しい作業")) if sec[k]) + ")"
+    L = [f"{name} 先生", "", "がん薬物療法に伴う末梢神経障害診療ガイドライン2028年版 GL作成ポータルからのお知らせです。", "前回のお知らせの後に加わった、ご対応の依頼は、次のとおりです。", ""]
+    for k, head in (("協議", "■ 協議の依頼(2名の内容・判定が違うもの)"), ("投票", "■ 推奨の投票"), ("作業", "■ 新しい作業(ホームの「いま行う作業」)")):
+        if sec[k]: L += [head] + [f"・{x}" for x in sec[k]] + [""]
+    L += ([f"ポータル: {site}"] if site else []) + ["ログインすると、ホームの上部に、同じ内容が出ます(協議の依頼は、赤い枠)。「開く」を押すと、その作業の画面に移ります。", "",
+          "このメールは、新しい依頼があるときに、ポータルが、1時間ごとにまとめて自動で送っています。", "ご質問は、統括委員長に連絡してください(このメールへの返信で届きます)。"]
+    return subject, "\n".join(L)
+
+
+def send_mail(cfg, to, subject, text):
+    """メールを 1通送る(Amazon SES)。送信元は、設定の記録のアドレス。返信先も同じ。誤りは、呼び出し側が記録する。"""
+    from email.header import Header
+    from email.utils import formataddr
+    src = formataddr((str(Header("CIPNガイドライン2028 作成ポータル", "utf-8")), cfg["from"]))
+    boto3.client("sesv2").send_email(FromEmailAddress=src, Destination={"ToAddresses": list(to)}, ReplyToAddresses=[cfg["from"]],
+                                     Content={"Simple": {"Subject": {"Data": subject, "Charset": "UTF-8"}, "Body": {"Text": {"Data": text, "Charset": "UTF-8"}}}})
+
+
+def notify_round(only=None):
+    """メールの通知を、1回分行う(1時間ごとに、AWS が呼ぶ。setup_portal.sh からも呼べる)。委員ごとに、ホームの内容を集計し、前回のメールの後に加わった項目があるときだけ、1通を送る。
+    前回との比較は、委員ごとの記録(MAILSTATE。項目のキー → 件数)で行う。キーが新しい、または件数が増えた項目を、加わった項目とする。送信に失敗したときは、記録を変えずに、次の回にもう一度送る。
+    戻り値: {status, members(対象の委員), sent(送った通数), failed, errors}"""
+    cfg = get("CONFIG", "mail") or {}
+    if not cfg.get("from") or not cfg.get("enabled"): return {"status": "送信元の設定の前", "members": 0, "sent": 0, "failed": 0, "errors": []}
+    try:   # 2つの実行(1時間ごとの実行と、setup_portal.sh からの実行)が重なったときは、後の実行を止める(同じメールを 2通送らないため)。印は、15分で無効になる
+        table().put_item(Item={"pk": "CONFIG", "sk": "mail_lock", "until": int(time.time()) + 900}, ConditionExpression="attribute_not_exists(pk) OR #u < :now", ExpressionAttributeNames={"#u": "until"}, ExpressionAttributeValues={":now": int(time.time())})
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "ConditionalCheckFailedException": raise
+        return {"status": "実行中", "members": 0, "sent": 0, "failed": 0, "errors": []}
+    try:
+        with screen_memo(): return notify_members(cfg, only)   # 1回分の中では、同じ項目の文献を 1回だけ読む
+    finally: table().delete_item(Key={"pk": "CONFIG", "sk": "mail_lock"})
+
+
+def notify_members(cfg, only=None):
+    sent, failed, errors, n = 0, 0, [], 0
+    for m in sorted(query("MEMBER"), key=lambda m: m["sk"]):
+        to = [a.get("account") or a.get("email", "") for a in accounts(m) if a.get("account") or a.get("email")]
+        if not to or not m.get("roles") or (only and m["sk"] not in only): continue
+        n += 1
+        try: items = mail_items(dashboard(member_user(m)))
+        except Exception as e: failed += 1; errors.append(f"{m.get('name', '')}: 集計に失敗 {type(e).__name__}"); continue
+        st = get("MAILSTATE", m["sk"]) or {}; old = st.get("items") or {}; cur = {k: c for k, c, _, _ in items}
+        new = [it for it in items if it[1] > int(old.get(it[0], 0))]
+        if not new:
+            if cur != {k: int(v) for k, v in old.items()}: put("MAILSTATE", m["sk"], {**{k: v for k, v in st.items() if k not in ("pk", "sk", "updated_at")}, "items": cur})   # 減った件数を、次の比較の基準にする
+            continue
+        subject, text = mail_text(roster_name(m.get("name", "")), new, cfg.get("site") or SITE_URL)
+        try: send_mail(cfg, to, subject, text)
+        except Exception as e:
+            failed += 1; err = f"{type(e).__name__}: {str(e)[:200]}"; errors.append(f"{m.get('name', '')}: {err}")
+            put("MAILSTATE", m["sk"], {**{k: v for k, v in st.items() if k not in ("pk", "sk", "updated_at")}, "items": old, "last_error": err, "last_error_at": now()}); continue
+        sent += 1
+        put("MAILSTATE", m["sk"], {"items": cur, "last_mail_at": now(), "last_subject": subject, "last_n": len(new), "mails": int(st.get("mails") or 0) + 1})
+        audit(SYSTEM_USER, "メールの通知", roster_name(m.get("name", "")), f"{subject}。宛先 {len(to)}件")
+    out = {"status": "完了", "members": n, "sent": sent, "failed": failed, "errors": errors[:20], "at": now()}
+    put("CONFIG", "mail_last", out); return out
+
+
+def mail_admin(method, parts, body, user):
+    # GET  /admin/mail        メールの通知の設定と、直近の実行の結果、委員ごとの直近の送信(統括委員会)
+    # POST /admin/mail        {"from": 送信元のメールアドレス, "enabled": true|false, "site": ポータルの URL}  設定を記録する(setup_portal.sh が呼ぶ)
+    # POST /admin/mail/test   確認のメールを、この操作をした統括委員会のアカウントのアドレスに 1通送る
+    # POST /admin/mail/run    メールの通知を、1回分行う(1時間ごとの実行と同じ。本番では、裏で実行し、{"status": "開始"} を返す)
+    require(user, ROLE_ADMIN); sub = parts[2] if len(parts) > 2 else ""; cfg = get("CONFIG", "mail") or {}
+    if method == "POST" and not sub:
+        addr = str(body.get("from", cfg.get("from", ""))).strip()
+        if addr and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", addr): return resp(400, {"error": "送信元は、メールアドレスの形式で指定してください"})
+        cfg = put("CONFIG", "mail", {"from": addr, "enabled": bool(body.get("enabled", cfg.get("enabled", False))), "site": str(body.get("site", cfg.get("site", ""))), "set_by": user["name"]})
+        audit(user, "メールの通知の設定", "送信元", f"{addr}。{'有効' if cfg['enabled'] else '停止'}"); return resp(200, {k: cfg.get(k) for k in ("from", "enabled", "site")})
+    if method == "POST" and sub == "test":
+        if not cfg.get("from"): return resp(409, {"error": "送信元の設定の後に、確認のメールを送れます"})
+        to = user.get("email_raw") or user.get("email")
+        try: send_mail(cfg, [to], "【CIPN GL2028 作成ポータル】メールの通知の確認", "GL作成ポータルの、メールの通知の確認です。\nこのメールが届いていれば、ポータルから、送信元のアドレスでメールを送れます。\n" + (f"\nポータル: {cfg.get('site') or SITE_URL}\n" if (cfg.get("site") or SITE_URL) else ""))
+        except Exception as e: return resp(502, {"error": f"メールの送信に失敗しました({type(e).__name__}: {str(e)[:200]})"})
+        audit(user, "メールの通知の確認", to, "確認のメールを 1通送信"); return resp(200, {"sent": to})
+    if method == "POST" and sub == "run":   # 本番では、裏で実行する(委員の人数分の集計が、画面からの要求の時間の上限 29秒を超えるため)。結果は、GET /admin/mail の last に出る
+        if FUNCTION: boto3.client("lambda").invoke(FunctionName=FUNCTION, InvocationType="Event", Payload=json.dumps({"task": "notify"}).encode()); return resp(202, {"status": "開始"})
+        return resp(200, notify_round())
+    ms = [m for m in sorted(query("MEMBER"), key=lambda m: m["sk"]) if m.get("roles")]; sts = {s["sk"]: s for s in query("MAILSTATE")}
+    return resp(200, {"from": cfg.get("from", ""), "enabled": bool(cfg.get("enabled")), "site": cfg.get("site", ""), "last": {k: v for k, v in (get("CONFIG", "mail_last") or {}).items() if k not in ("pk", "sk")},
+                      "with_account": sum(1 for m in ms if accounts(m)), "members": len(ms),
+                      "rows": [{"name": roster_name(m.get("name", "")), "accounts": len(accounts(m)), "last_mail_at": (sts.get(m["sk"]) or {}).get("last_mail_at", ""), "mails": int((sts.get(m["sk"]) or {}).get("mails") or 0),
+                                "last_error": (sts.get(m["sk"]) or {}).get("last_error", ""), "last_error_at": (sts.get(m["sk"]) or {}).get("last_error_at", "")} for m in ms]})
+
+
 AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "委員の記録の作成", "委員の記録の変更", "委員の記録の変更と招待", "アカウントの登録", "アカウントの登録(統括委員会の操作)", "アカウントの登録と招待", "アカウントの登録を除いた", "アカウントの登録の移行", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録", "COI の確認の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
-SORON_ONLY = {"me", "meta", "dashboard", "soron", "audit", "docs", "access", "update"}  # 総説執筆者だけの利用者が使える範囲(SRの流れとは分離)
-SR_ONLY = {"me", "meta", "dashboard", "cq", "papers", "f45", "sr8", "etd", "gl2023", "screening", "search", "audit", "export", "docs", "access", "update", "import"}
+SORON_ONLY = {"me", "meta", "dashboard", "notices", "soron", "audit", "docs", "access", "update"}  # 総説執筆者だけの利用者が使える範囲(SRの流れとは分離)
+SR_ONLY = {"me", "meta", "dashboard", "notices", "cq", "papers", "f45", "sr8", "etd", "gl2023", "screening", "search", "audit", "export", "docs", "access", "update", "import"}
 
 
 def route(method, parts, body, user):
@@ -478,7 +638,13 @@ def route(method, parts, body, user):
         return resp(200, {"stages": CQ_STAGES, "soron_states": SORON_STATES, "phases": PHASES, "groups": GROUPS, "item_keys": ITEM_KEYS, "item_ja": ITEM_JA,
                           "chemo_classes": CHEMO_CLASSES, "names": plan_names(), "sr8_keys": SR8_KEYS, "sr8_ja": SR8_JA, "etd_considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT, "periods": [{"no": k, "mark": PERIOD_MARK[k], "name": v} for k, v in PERIODS]})
     if head == "dashboard":
-        return resp(200, dashboard(user))
+        with screen_memo(): return resp(200, dashboard(user))
+    if head == "notices":   # GET /notices  協議の依頼(この委員の分)。メニューの赤い件数の表示に使う
+        return resp(200, {"notices": consult_notices(user)})
+    if head == "admin" and parts[1:2] == ["mail"]:
+        return mail_admin(method, parts, body, user)
+    if head == "admin" and parts[1:2] in (["pdf-targets"], ["pdf-results"], ["pdf-list"]):
+        return pdf_admin(method, parts, body, user)
     if head == "admin" and parts[1:2] == ["seed"] and method == "POST":
         require(user, ROLE_ADMIN); return resp(200, seed(user))
     if head == "admin" and parts[1:2] == ["migrate-users"] and method == "POST":
@@ -1074,7 +1240,7 @@ def auto_drafts(cqid, pmid):
         if not a or a.get("basis") == "抄録": request_draft({"name": "自動(本文の抽出後)", "email": ""}, cqid, pmid, o)   # 抄録から作った下書きは、本文から作り直す
 
 
-def save_text(user, cqid, pmid, p, pages, source):
+def save_text(user, cqid, pmid, p, pages, source, drafts=True):
     from extract_text import paragraphs, quality
     paras = paragraphs(pmid, pages); status = quality(pages, paras)
     if source != "pypdf": status = status.replace("本文抽出済", f"本文抽出済({source})")
@@ -1083,7 +1249,7 @@ def save_text(user, cqid, pmid, p, pages, source):
     secs = {s: sum(1 for x in paras if x["section"] == s) for s in ("abstract", "methods", "results", "discussion", "other")}
     p.update({"text_key": text_key, "status": status, "pages": len(pages), "n_paragraphs": len(paras), "sections": secs, "text_source": source}); put("PAPER", p["sk"], p)
     audit(user, "本文の抽出", f"{cqid} / PMID {pmid}", f"{source}: {len(pages)}ページ、{len(paras)}段落(Method {secs['methods']}、Result {secs['results']})。{status}")
-    if status.startswith("本文抽出済"): auto_drafts(cqid, pmid)
+    if status.startswith("本文抽出済") and drafts: auto_drafts(cqid, pmid)
     return resp(200, {"pages": len(pages), "paragraphs": len(paras), "sections": secs, "status": status})
 
 
@@ -1151,6 +1317,16 @@ def papers(method, parts, body, user):
         for p_ in query("PAPER", f"{cqid}#"):   # 論文情報を読み取れなかった記録も、もう一度試みる
             if (p_.get("info") or {}).get("status") == "失敗" and int(p_["info"].get("tries") or 0): p_["info"] = {**p_["info"], "tries": 0}; put("PAPER", p_["sk"], p_)
         st = kick_prepare(cqid, user, "「論文」の画面から"); audit(user, "書類の用意(AI下書き)を依頼", cqid); return resp(202, {"prep": st})
+    if method == "POST" and sub == "upload-url" and body.get("attach"):
+        # PDF の添付(統括委員長が、まとめて用意する PDF。fetch.sh が呼ぶ): 文献に PDF を付ける。「論文」への登録の状態は、変えない(スクリーニングの途中の文献は、時期③の対象に数えないまま)
+        require(user, ROLE_ADMIN); key = f"papers/{cqid}/{pmid}.pdf"; cd = get("CAND", f"{cqid}#{pmid}")
+        if not p:
+            if not cd: return resp(404, {"error": "PDF は、この項目のスクリーニングの対象、または「論文」に登録した文献に付けられます"})
+            p = put("PAPER", paper_key(cqid, pmid), {"cq": cqid, "pmid": pmid, "title": cd.get("title", ""), "s3_key": key, "status": "先に用意(PDF の添付)", "prepared": True, "registered_by": "", "chars": {}, "pdf_by": disp(user), "pdf_at": now(), "pdf_source": str(body.get("source", ""))[:60]})
+        else: p.update({"s3_key": key, "pdf_by": disp(user), "pdf_at": now(), "pdf_source": str(body.get("source", ""))[:60]}); put("PAPER", p["sk"], p)
+        bump(cqid); audit(user, "PDF の添付", f"{cqid} / PMID {pmid}", str(body.get("source", ""))[:60])
+        register_adopted(cqid, pmid, user)   # 二次スクリーニングの結果が採用の文献は、この PDF で「論文」に登録する
+        return resp(200, {"url": s3().generate_presigned_url("put_object", Params={"Bucket": BUCKET, "Key": key, "ContentType": "application/pdf"}, ExpiresIn=900), "key": key, "attached": True})
     if method == "POST" and sub == "upload-url":
         key = f"papers/{cqid}/{pmid}.pdf"
         if not p:
@@ -1168,7 +1344,8 @@ def papers(method, parts, body, user):
         if not p: return resp(404, {"error": "この文献は、「論文」への登録の後に開けます"})
         from extract_text import pdf_pages
         data = s3().get_object(Bucket=BUCKET, Key=p["s3_key"])["Body"].read()
-        return save_text(user, cqid, pmid, p, pdf_pages(data), "pypdf")
+        cd_ = get("CAND", f"{cqid}#{pmid}")   # PDF を付けただけの文献(スクリーニングの途中で、書類を先に用意する対象の外)は、本文を保存し、AI下書きは作らない(対象になったときに、本文から作る)
+        return save_text(user, cqid, pmid, p, pdf_pages(data), "pypdf", drafts=not p.get("prepared") or not cd_ or is_target(cd_, query("SCR", f"{cqid}#{pmid}#")))
     if method == "PUT" and sub == "text":
         # PUT /papers/<cq>/<pmid>/text  画像PDFを Mac で OCR した本文(pages: [{page, text}])を保存する
         if not p: return resp(404, {"error": "この文献は、「論文」への登録の後に開けます"})
@@ -1420,7 +1597,7 @@ def f45(method, parts, body, user):
                 nd = sum(1 for k in fs_[0] if len({str(f.get(k)) for f in fs_}) > 1); nm2 = labels(list(subs), {k: subs[k].get("reviewer_name", "") for k in subs})
                 for k in subs:
                     put("NOTICE", f"{k}#f45#{cqid}#{pmid}#{outcome}", {"to": k, "kind": "SR-5 の協議の依頼", "cq": cqid, "pmid": pmid, "outcome": outcome, "with": [nm2[x] for x in subs if x != k], "n": nd, "at": now()})
-                audit(user, "SR-5の協議の依頼(2名の内容が違う)", f"{cqid} / PMID {pmid} / {outcome}", f"{'・'.join(sorted(nm2.values()))} のホームに通知。違う欄 {nd}件"); rec = {**rec, "reconcile": True, "diff": nd}
+                audit(user, "SR-5の協議の依頼(2名の内容が違う)", f"{cqid} / PMID {pmid} / {outcome}", f"{'・'.join(sorted(nm2.values()))} のホームに表示し、メールで通知する。違う欄 {nd}件"); rec = {**rec, "reconcile": True, "diff": nd}
         return resp(200, rec)
     if method == "PUT" and sub == "final":
         if not (lead or (me in submitted and len(submitted) >= 2)): raise Forbidden("照合の確定は、2名独立の評価を提出した評価者、またはSR委員長以上に限ります")
@@ -2587,6 +2764,132 @@ def pdf_keys(cqid):
         print("pdf_keys:", type(ex).__name__, str(ex)[:200]); return None
 
 
+# ---------- 論文 PDF の用意(統括委員長) ----------
+# 統括委員長の指示(2026-12-10):「不足してる論文はDLしてきてUPするからタイトルスクリーニング後に残る論文で自動でPDFとってこれない論文はリストして教えてください」
+# 対象: タイトルスクリーニングの後に残る文献(AI の除外でも、委員の結果の除外でもない文献)と、「論文」に登録した文献。PMID ごとに数える(同じ文献が 2つの項目にあるときは、1件)。
+# fetch.sh が、PubMed Central のオープンアクセスの論文の PDF を自動で取得して付け、残りを一覧(Excel)にして、共有ドライブに置く。統括委員長は、一覧の論文の PDF を、ファイル名「PMID.pdf」で、同じフォルダに置く。次の fetch.sh が、ポータルに付ける。
+# PDF を付けても、「論文」への登録の状態は変わらない(スクリーニングの途中の文献は、時期③の対象・SR-5 の対象に数えない)。
+PDF_SHARE_MAX = 100   # 1回の呼び出しで、ほかの項目にある PDF を写す件数の上限(続きは、次の呼び出し。1回の呼び出しを、API の時間の上限 29秒の内に収める)
+
+
+def register_adopted(cqid, pmid, user, rs=None, cd=None):
+    """二次スクリーニングの結果が採用で、統括委員長が用意した PDF が付いている文献を、「論文」に登録する(担当の委員が、同じ PDF を登録し直す作業をなくす)。戻り値: 登録したか"""
+    cd = cd or get("CAND", f"{cqid}#{pmid}"); p = get("PAPER", paper_key(cqid, pmid))
+    if not cd or not p or not p.get("prepared") or not p.get("s3_key"): return False
+    if stage_result(cd, query("SCR", f"{cqid}#{pmid}#") if rs is None else rs, "s2")["decision"] != "採用": return False
+    p.pop("prepared", None); p["registered_by"] = "二次スクリーニングの採用(用意済みの PDF)"; put("PAPER", p["sk"], p); bump(cqid)
+    audit(user, "論文の登録", f"{cqid} / PMID {pmid}", "二次スクリーニングの結果が採用。統括委員長が用意した PDF で登録"); return True
+
+
+def pdf_attach_copy(src_cq, dst_cq, pmid, user):
+    """同じ文献の PDF が、ほかの項目にあるとき、この項目にも付ける(置き場の中で写す。本文の抽出の結果も写す)。"""
+    sp = get("PAPER", paper_key(src_cq, pmid)); dp = get("PAPER", paper_key(dst_cq, pmid)); cd = get("CAND", f"{dst_cq}#{pmid}") or {}
+    key = f"papers/{dst_cq}/{pmid}.pdf"; s3().copy_object(Bucket=BUCKET, Key=key, CopySource={"Bucket": BUCKET, "Key": sp["s3_key"]}, ContentType="application/pdf", MetadataDirective="REPLACE")
+    if not dp: dp = {"cq": dst_cq, "pmid": pmid, "title": cd.get("title", "") or sp.get("title", ""), "status": "先に用意(PDF の添付)", "prepared": True, "registered_by": "", "chars": {}, "sk": paper_key(dst_cq, pmid)}
+    dp.update({"s3_key": key, "pdf_by": disp(user), "pdf_at": now(), "pdf_source": f"項目 {src_cq} の PDF"})
+    if sp.get("text_key") and not dp.get("text_source"):   # 抽出済みの本文も写す(段落の番号は、PMID で決まるため、同じ)
+        tk = f"text/{dst_cq}/{pmid}.json"; s3().copy_object(Bucket=BUCKET, Key=tk, CopySource={"Bucket": BUCKET, "Key": sp["text_key"]})
+        dp.update({k: sp[k] for k in ("status", "pages", "n_paragraphs", "sections", "text_source") if k in sp and (k != "status" or str(sp[k]).startswith("本文抽出済"))}); dp["text_key"] = tk
+    put("PAPER", dp["sk"] if "sk" in dp else paper_key(dst_cq, pmid), {k: v for k, v in dp.items() if k not in ("pk", "sk", "updated_at")})
+
+
+def pdf_targets(user=None, share=False, fill=0):
+    """PDF を用意する文献の一覧。戻り値: {"targets": [PDF を入手する論文(PMID ごと)], "remain": 対象の文献の数, "with_pdf": PDF がある文献の数, "shared": 今回、ほかの項目から写した数, "by_cq": 項目ごとの件数, "pmcid_left": PMC の番号を確かめる前の文献の数, "share_left": ほかの項目から写す PDF の残り}
+    share: 同じ文献の PDF が、ほかの項目にあるとき、置き場の中で写す。fill: PMC の番号の記録がない文献を、PubMed に問い合わせる件数の上限。"""
+    rows = {}; by_cq = []; pmc = {x["sk"]: x for x in query("PMCID")}; auto = {x["sk"]: x for x in query("PDFAUTO")}; titles = {}
+    for c in in_plan_order(query("CQ")):
+        cid = c["id"]; titles[cid] = c["title"]; cands, recs = screen_data(cid); papers = {p["pmid"]: p for p in query("PAPER", f"{cid}#")}; keys = pdf_keys(cid); keep = {}
+        has = lambda p: bool(p and p.get("s3_key")) and (keys is None or p["s3_key"] in keys)
+        for cd in cands:
+            rs = recs.get(cd["pmid"], []); ai = (cd.get("ai_s1") or {}).get("decision", ""); r1 = stage_result(cd, rs, "s1")["decision"]; r2 = stage_result(cd, rs, "s2")["decision"]
+            if "除外" in (r1, r2): continue   # 委員の結果が除外
+            if ai == "除外" and not cd.get("direct") and not any((r.get(st) or {}).get("decision") in ("採用", "保留") for r in rs for st in ("s1", "s2")): continue   # AI の除外(委員が採用・保留と判定した文献は、残す)
+            keep[cd["pmid"]] = (cd, ai or "AI の結果の記録前")
+        for pm, p_ in papers.items():
+            if not p_.get("prepared") and pm not in keep: keep[pm] = (p_, "「論文」に登録")
+        n_have = 0
+        for pm, (cd, ai) in keep.items():
+            r = rows.setdefault(pm, {"pmid": pm, "title": "", "authors": "", "journal": "", "year": "", "doi": "", "pmcid": "", "need": [], "have": [], "ai": []})
+            for k in ("title", "authors", "journal", "year", "doi", "pmcid"): r[k] = r[k] or str(cd.get(k) or "")
+            ok = has(papers.get(pm)); n_have += ok; (r["have"] if ok else r["need"]).append(cid)
+            if ai not in r["ai"]: r["ai"].append(ai)
+        by_cq.append({"cq": cid, "title": c["title"], "remain": len(keep), "with_pdf": n_have, "need": len(keep) - n_have})
+    shared = 0
+    if share and user:
+        for r in rows.values():
+            if r["have"] and r["need"] and shared < PDF_SHARE_MAX:
+                for dst in list(r["need"]):
+                    try: pdf_attach_copy(r["have"][0], dst, r["pmid"], user); r["need"].remove(dst); r["have"].append(dst); shared += 1; bump(dst)
+                    except Exception as e: print("PDF を写せません", dst, r["pmid"], type(e).__name__, e)
+        if shared: audit(user, "PDF の添付", f"{shared}件", "同じ文献の PDF を、ほかの項目から写した")
+    todo = [r["pmid"] for r in rows.values() if r["need"] and not r["pmcid"] and r["pmid"] not in pmc]
+    if fill and todo:   # PMC の番号(全文が PubMed Central にある論文)を、PubMed に問い合わせる。問い合わせた結果は、番号がない場合も記録する
+        try: meta_ = pubmed_meta(todo[:fill], timeout=12, tries=1)
+        except Exception: meta_ = None
+        if meta_ is not None:
+            for pm in todo[:fill]: pmc[pm] = put("PMCID", pm, {"pmcid": (meta_.get(pm) or {}).get("pmcid", ""), "at": now()})
+            todo = todo[fill:]
+    out = []
+    for r in rows.values():
+        if not r["need"]: continue
+        r["pmcid"] = r["pmcid"] or (pmc.get(r["pmid"]) or {}).get("pmcid", ""); a = auto.get(r["pmid"]) or {}
+        out.append({**{k: r[k] for k in ("pmid", "title", "authors", "journal", "year", "doi", "pmcid")}, "cqs": r["need"], "cq_titles": [titles[x] for x in r["need"]], "ai": "、".join(r["ai"]),
+                    "auto": {"status": a.get("status", ""), "reason": a.get("reason", ""), "at": a.get("at", "")}})
+    order = {c: i for i, c in enumerate(titles)}; out.sort(key=lambda r: (order.get(r["cqs"][0], 99), int(r["pmid"])))
+    return {"targets": out, "remain": len(rows), "with_pdf": sum(1 for r in rows.values() if not r["need"]), "shared": shared, "by_cq": by_cq, "pmcid_left": len(todo),
+            "share_left": sum(len(r["need"]) for r in rows.values() if r["have"] and r["need"])}
+
+
+def pdf_list_xlsx(d):
+    """PDF を入手する論文の一覧(Excel)。統括委員長が、この一覧の論文の PDF をダウンロードし、ファイル名「PMID.pdf」で、共有ドライブのフォルダに置く。"""
+    import io, openpyxl
+    from openpyxl.styles import Alignment, Font
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "PDFを入手する論文"
+    ws.append([f"PDF を入手する論文の一覧({now()[:16].replace('T', ' ')} 現在): {len(d['targets'])}件。対象の文献(タイトルスクリーニングの後に残る文献と、「論文」に登録した文献。PMID の重複を除く) {d['remain']}件のうち、PDF がある文献 {d['with_pdf']}件"])
+    ws.append(["PDF を、「保存するファイル名」の名前で、このフォルダに置いてください。次の ./fetch.sh が、ポータルに付けます。付けた PDF は、「登録済み」のフォルダに移ります。"])
+    head = ["番号", "PMID", "保存するファイル名", "CQ・FRQ", "著者", "発行年", "雑誌", "タイトル", "DOI", "PubMed", "PubMed Central(無料で読める全文)", "AI の一次スクリーニング", "自動取得の結果"]; ws.append(head)
+    for c in ws[3]: c.font = Font(bold=True)
+    for i, r in enumerate(d["targets"], 1):
+        a = r.get("auto") or {}; res = (a.get("status", "") + (f"({a['reason']})" if a.get("reason") else "")) or ("PubMed Central の番号なし(自動取得の対象外)" if not r["pmcid"] else "自動取得の前")
+        ws.append([i, r["pmid"], f"{r['pmid']}.pdf", "、".join(r["cq_titles"]), r["authors"], r["year"], r["journal"], r["title"], (f"https://doi.org/{r['doi']}" if r["doi"] else ""), f"https://pubmed.ncbi.nlm.nih.gov/{r['pmid']}/",
+                   (f"https://pmc.ncbi.nlm.nih.gov/articles/{r['pmcid']}/" if r["pmcid"] else ""), r["ai"], res])
+        for col in (9, 10, 11):
+            c = ws.cell(row=ws.max_row, column=col)
+            if c.value: c.hyperlink = c.value; c.font = Font(underline="single")
+    for col, w in zip("ABCDEFGHIJKLM", (6, 11, 16, 30, 24, 8, 22, 60, 30, 34, 40, 18, 36)): ws.column_dimensions[col].width = w
+    for row in ws.iter_rows(min_row=4):
+        for c in row: c.alignment = Alignment(vertical="top", wrap_text=c.column in (4, 8, 13))
+    ws.freeze_panes = "A4"
+    w2 = wb.create_sheet("項目ごとの件数"); w2.append(["CQ・FRQ", "対象の文献", "PDF がある文献", "PDF を入手する論文"])
+    for c in w2[1]: c.font = Font(bold=True)
+    for x in d["by_cq"]: w2.append([x["title"], x["remain"], x["with_pdf"], x["need"]])
+    w2.append(["合計(同じ文献が 2つの項目にあるときは、項目ごとに数える)", sum(x["remain"] for x in d["by_cq"]), sum(x["with_pdf"] for x in d["by_cq"]), sum(x["need"] for x in d["by_cq"])])
+    w2.column_dimensions["A"].width = 60
+    for col in "BCD": w2.column_dimensions[col].width = 20
+    buf = io.BytesIO(); wb.save(buf); return buf.getvalue()
+
+
+def pdf_admin(method, parts, body, user):
+    # GET  /admin/pdf-targets                 PDF を用意する文献の一覧と件数(統括委員会。fetch.sh が呼ぶ)
+    # POST /admin/pdf-targets {"fill": n}     同じ文献の PDF を、ほかの項目から写し、PMC の番号を、PubMed に問い合わせる(n件まで)
+    # POST /admin/pdf-results {"items": [{"pmid", "status", "reason"}]}   自動取得の結果を記録する
+    # POST /admin/pdf-list                    一覧(Excel)を作り、受け取り用のアドレスを返す
+    require(user, ROLE_ADMIN); sub = parts[1]
+    if sub == "pdf-targets": return resp(200, pdf_targets(user, share=method == "POST", fill=min(int(body.get("fill") or 0), 200) if method == "POST" else 0))
+    if sub == "pdf-results" and method == "POST":
+        n = 0
+        for it in body.get("items") or []:
+            pm = re.sub(r"\D", "", str(it.get("pmid", "")))
+            if pm: put("PDFAUTO", pm, {"status": str(it.get("status", ""))[:40], "reason": str(it.get("reason", ""))[:200], "pmcid": str(it.get("pmcid", ""))[:20], "at": now()}); n += 1
+        return resp(200, {"saved": n})
+    if sub == "pdf-list" and method == "POST":
+        d = pdf_targets(user); key = "admin/PDFを入手する論文の一覧.xlsx"
+        s3().put_object(Bucket=BUCKET, Key=key, Body=pdf_list_xlsx(d), ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        audit(user, "PDF を入手する論文の一覧の作成", "統括委員長の作業用", f"対象 {d['remain']}件、PDF がある文献 {d['with_pdf']}件、PDF を入手する論文 {len(d['targets'])}件")
+        return resp(200, {"url": s3().generate_presigned_url("get_object", Params={"Bucket": BUCKET, "Key": key}, ExpiresIn=900), "remain": d["remain"], "with_pdf": d["with_pdf"], "need": len(d["targets"]), "by_cq": d["by_cq"]})
+    return resp(405, {"error": "方法が不正です"})
+
+
 def paper_view(p, user, ai=None):
     """論文の記録を、画面に返す形にする。研究特性は、AI下書き、自分の承認、相手の承認(自分が承認した後だけ)、一致の有無。"""
     ok = p.get("chars_ok") or {}; me = user["pid"]; show = bool(set(user["groups"]) & ROLE_LEAD) or me in ok
@@ -2849,7 +3152,7 @@ def import_candidates(user, cqid, src, items, search_id="", direct=False, why=""
         for pmid, it in new.items():
             ab = str(it.get("abstract", ""))[:6000]; added.append(pmid)
             bw.put_item(Item=_py({"pk": "CAND", "sk": f"{cqid}#{pmid}", "updated_at": now(), "cq": cqid, "pmid": pmid, "title": str(it.get("title", ""))[:500], "authors": str(it.get("authors", ""))[:300],
-                                  "authors_all": str(it.get("authors_all", ""))[:3000], "journal": str(it.get("journal", ""))[:200], "year": str(it.get("year", ""))[:10], "doi": str(it.get("doi", ""))[:100],
+                                  "authors_all": str(it.get("authors_all", ""))[:3000], "journal": str(it.get("journal", ""))[:200], "year": str(it.get("year", ""))[:10], "doi": str(it.get("doi", ""))[:100], "pmcid": str(it.get("pmcid", ""))[:20],
                                   "has_abstract": bool(ab), "meta_fetched": now() if it.get("title") and "abstract" in it else "", "source": src, "search_id": str(search_id), "direct": direct,
                                   "added_by": name, "added_why": why, "ai_s1": it.get("ai_s1") or {}}))
             if ab: bw.put_item(Item={"pk": "ABS", "sk": f"{cqid}#{pmid}", "abstract": ab})
@@ -2929,10 +3232,26 @@ def stage_result(c, recs, stage):
     return {"decision": "", "state": "不一致" if len(vals) > 1 else "", "n": len(ds)}
 
 
+_SCREEN_MEMO = None   # screen_data の控え。ホームの集計(dashboard)と、メールの通知(notify_round)の、1回の集計の中だけで使う(同じ項目の文献を、1回だけ読む)。記録を書く処理では使わない
+
+
+@contextlib.contextmanager
+def screen_memo():
+    """この中では、screen_data が、同じ項目の文献を 1回だけ読む。読むだけの集計(dashboard、consult_notices)を囲む。"""
+    global _SCREEN_MEMO
+    outer = _SCREEN_MEMO
+    if outer is None: _SCREEN_MEMO = {}
+    try: yield
+    finally:
+        if outer is None: _SCREEN_MEMO = None
+
+
 def screen_data(cqid):
+    if _SCREEN_MEMO is not None and cqid in _SCREEN_MEMO: return _SCREEN_MEMO[cqid]
     cands = sorted(query("CAND", f"{cqid}#"), key=lambda c: int(c["pmid"]))
     recs = {}
     for r in query("SCR", f"{cqid}#"): recs.setdefault(r["pmid"], []).append(r)
+    if _SCREEN_MEMO is not None: _SCREEN_MEMO[cqid] = (cands, recs)
     return cands, recs
 
 
@@ -3028,7 +3347,8 @@ def screening(method, parts, body, user):
     sub = parts[2] if len(parts) > 2 else ""
     if method == "GET" and not sub:
         cands, recs = screen_data(cqid); f = flow_cached(cqid, flow(cqid, cands, recs))
-        return resp(200, {"cq": cqid, "can_edit": mine or lead, "reviewer": mine, "pair": pair_status(c, cands, recs), "candidates": [cand_row(cd, recs.get(cd["pmid"], []), me, mine, lead) for cd in cands], "flow": f, "reasons": SCREEN_REASONS, "reasons_s2_only": S2_ONLY_REASONS, "sources": SCREEN_SOURCES})
+        return resp(200, {"cq": cqid, "can_edit": mine or lead, "reviewer": mine, "pair": pair_status(c, cands, recs), "candidates": [cand_row(cd, recs.get(cd["pmid"], []), me, mine, lead) for cd in cands], "flow": f, "reasons": SCREEN_REASONS, "reasons_s2_only": S2_ONLY_REASONS, "sources": SCREEN_SOURCES,
+                          "pdf": sorted(p_["pmid"] for p_ in query("PAPER", f"{cqid}#") if p_.get("s3_key"))})   # PDF がある文献(二次スクリーニングで、全文を開ける)
     if method == "GET" and parts[3:4] == ["abstract"]:
         a = get("ABS", f"{cqid}#{re.sub(r'[^0-9]', '', sub)}"); return resp(200, {"abstract": (a or {}).get("abstract", "")})
     if not (mine or lead): raise Forbidden("この CQ の担当の委員、SR委員長、統括委員会に限ります")
@@ -3082,7 +3402,7 @@ def screening(method, parts, body, user):
         if st == "s2" and not to_s2(cd, stage_result(cd, rs, "s1")): return resp(409, {"error": "一次の結果が 採用・保留 の文献だけが、二次の対象です"})
         before = stage_result(cd, rs, st); was = is_target(cd, rs)
         cd.setdefault("final", {})[st] = {"decision": dec, "reason": reason if dec == "除外" else "", "why": why, "opinion": opinion[:1000], "opinion_by": opinion_by[:40], "by": name or user["email"], "at": now()}
-        put("CAND", cd["sk"], cd); bump(cqid)
+        put("CAND", cd["sk"], cd); bump(cqid); register_adopted(cqid, pmid, user, rs, cd)
         prep = kick_prepare(cqid, user, f"協議の結論 PMID {pmid}") if was != is_target(cd, rs) or (before["decision"] == "除外") != (dec == "除外") else ""   # 採用・保留になった文献を用意する。除外になった文献を、下書きの根拠から除く
         audit(user, f"スクリーニングの協議の結論({STAGE_JA[st]})", f"{cqid} / PMID {pmid}", f"{before['decision'] or before.get('state') or '結果なし'} → {dec}" + (f"(除外理由: {reason})" if dec == "除外" else "") + f"。協議: {why}。第三者の意見({opinion_by}): {opinion[:300]}")
         return resp(200, {"ok": True, **stage_result(cd, rs, st), "row": cand_row(cd, rs, me, mine, lead), "prep": prep})
@@ -3117,6 +3437,7 @@ def screening(method, parts, body, user):
         put("SCR", f"{cqid}#{pmid}#{me}", r)
         if st: bump(cqid); audit(user, f"スクリーニングの判定({STAGE_JA[st]})", f"{cqid} / PMID {pmid}", "判定を記録")   # 2名独立のため、作成経過の記録に判定の値を出さない
         rs = [x for x in rs if x["reviewer"] != me] + [r]
+        if st == "s2": register_adopted(cqid, pmid, user, rs, cd)   # 二次の結果が採用になり、用意済みの PDF がある文献は、「論文」に登録する
         prep = kick_prepare(cqid, user, f"スクリーニングの結果 PMID {pmid}") if st and was != (is_target(cd, rs), excl(rs)) else ""   # 2名の判定が一致して、結果が変わったときだけ(1名だけの判定では、始めない)
         return resp(200, {"prep": prep, "mine": {k: r.get(k) for k in ("s1", "s2", "ft", "note", "history")}, "s1": stage_result(cd, rs, "s1"), "s2": stage_result(cd, rs, "s2"), "row": cand_row(cd, rs, me, mine, lead)})
     return resp(405, {"error": "方法が不正です"})

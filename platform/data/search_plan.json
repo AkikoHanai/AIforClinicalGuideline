@@ -173,7 +173,7 @@
  "decision": "統括委員長の指示(2026-11-30): 検索式は、共通＋介入成分名(なるべくMesh)のルールに従う。統括委員長の決定(2026-12-10): MeSH の見出し語だけでなく、成分名の語(タイトル・抄録などの全ての項目)も加える。併用療法の式は、現行のまま。検索期間は 2026年11月30日まで(2026-11-30 に、10月1日から延ばした)。開始日は、前回の検索の終了日の翌日(終了が月だけの記録は翌月の 1 日)",
  "counts_2026-12-10": {
   "period_end": "2026/11/30",
-  "by": "PubMed コネクタ(2026-12-10)で、式と期間をそのまま検索した件数(共通の部分の P 節は、同値の短い式((survivor OR cancer))に置き換えた)。F2-M1 は、演算子の数の上限のため、数えていない。P1-M1、P2-M2、T3-M2、F1-M2、F4-M1 は、式を変えていない(以前の件数)",
+  "by": "PubMed コネクタ(2026-12-10)で、全 19 検索の式と期間をそのまま検索した件数。共通の部分は、PubMed の解釈(query translation)が同じになる短い式((survivor OR cancer) と、neuropathy の語に含まれる句を除いた式)に置き換えた。F2-M1(NSAIDs)は、コネクタの演算子の数の上限(20)のため、介入語を分けて検索し、PMID を突き合わせて重複を除いた(3,046 + 109)。項目ごとの件数は、同じ項目の 2つの検索を OR で結んで数えた",
   "counts": {
    "P1-M1": 18,
    "P2-M1": 74,
@@ -190,24 +190,47 @@
    "N4-M1": 2237,
    "N5-M1": 749,
    "F1-M1": 55,
-   "F1-M2": 19,
-   "F2-M1": null,
+   "F1-M2": 20,
+   "F2-M1": 3155,
    "F3-M1": 1439,
    "F4-M1": 14
   },
-  "MeSH の見出し語だけの式の件数(2026-11-30 の記録)": {
-   "プレガバリン": 34,
-   "アセチルLカルニチン": 7,
-   "冷却": 128,
-   "圧迫": 30,
-   "運動": 1086,
-   "鍼灸": 327,
-   "デュロキセチン": 40,
-   "アミトリプチリン": 12,
-   "ビタミンB12": 45,
-   "NSAIDs": 355,
-   "オピオイド": 856
-  }
+  "項目ごとの件数(重複を除く)": {
+   "P1": 18,
+   "P2": 85,
+   "P3": 14,
+   "N1": 1862,
+   "N2": 2237,
+   "N3": 749,
+   "T1": 117,
+   "T2": 31,
+   "T3": 85,
+   "N4": 2237,
+   "N5": 749,
+   "F1": 70,
+   "F2": 3155,
+   "F3": 1439,
+   "F4": 14
+  },
+  "項目ごとの件数の合計": 12862,
+  "以前の式(MeSH の見出し語だけ)の項目ごとの件数(同じ日、同じ期間)": {
+   "P1": 18,
+   "P2": 50,
+   "P3": 7,
+   "N1": 162,
+   "N2": 1113,
+   "N3": 333,
+   "T1": 40,
+   "T2": 12,
+   "T3": 50,
+   "N4": 1113,
+   "N5": 333,
+   "F1": 61,
+   "F2": 357,
+   "F3": 868,
+   "F4": 14
+  },
+  "以前の式の項目ごとの件数の合計": 4531
  },
  "counts_2026-11-30": {
   "period_end": "2026/10/01(件数を数えた時の検索期間の終わり。2026/11/30 までの件数は、実行した時の検索の記録に出る)",
@@ -655,7 +678,7 @@
    "end": "2026/11/30",
    "notes": [
     "統括委員長の指定(2026-12-02): ビタミンB12 は mecobalamin。mecobalamin は MeSH の見出し語がない(補助概念)。成分名で検索する",
-    "件数 19 は、2026-12-02 に PubMed コネクタで、検索期間 2026/11/30 までで数えた(共通の部分を、同値の短い式((survivor OR cancer))に置き換えた)。19件のうち 14件は、F1-M1(\"Vitamin B 12\"[Mesh]。同じ期間で 45件)に含まれない。F1-M1 の 45件のうち、タイトル・抄録に mecobalamin がある文献は 2件、methylcobalamin がある文献は 5件"
+    "件数は、2026-12-10 に数え直して 20(2026-12-02 は 19)。F1-M1 と合わせた、重複を除く件数は 70。2026-12-02 の確認: 19件のうち 14件は、F1-M1(\"Vitamin B 12\"[Mesh]。同じ期間で 45件)に含まれない。F1-M1 の 45件のうち、タイトル・抄録に mecobalamin がある文献は 2件、methylcobalamin がある文献は 5件"
    ],
    "full_query": "(((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND mecobalamin) AND (\"2021/07/01\"[dp] : \"2026/11/30\"[dp])",
    "proposal": false
@@ -675,7 +698,7 @@
    "start_basis": "前回の検索の終了日(2021年6月30日)の翌日",
    "end": "2026/11/30",
    "notes": [
-    "成分名の語は、2023年版の検索式(手引き2017 の式)の NSAIDs の語。件数は、PubMed コネクタの演算子の数の上限(20)を超えるため、数えていない(実行したときの検索の記録に出る)"
+    "成分名の語は、2023年版の検索式(手引き2017 の式)の NSAIDs の語。件数 3,155 は、2026-12-10 に PubMed コネクタで数えた(コネクタの演算子の数の上限(20)のため、介入語を分けて検索し、PMID を突き合わせて重複を除いた)。MeSH の見出し語だけの式は 357件。語 NSAIDs は、PubMed が、薬理作用(Pharmacological Action)の索引にも広げる"
    ],
    "full_query": "(((survivor OR (survivor AND cancer) OR \"cancer survivor\" OR cancer)) AND ((neuropathy OR \"neuropathy\" OR \"neuropathies\" OR chemotherapy-induced OR \"chemotherapy-induced neuropathy\" OR \"chemotherapy-induced peripheral neuropathy\" OR CIPN OR peripheral nervous system/drug effects OR peripheral nerve diseases/chemically induced OR antineoplastic agents/adverse effects OR neoplasms/drug therapy OR neoplasms/complications)) AND (\"Anti-Inflammatory Agents, Non-Steroidal\"[Mesh] OR \"non steroidal anti inflammatory drugs\" OR NSAIDs OR aspirin OR acemetacin OR ampiroxicam OR ibuprofen OR indometacin OR ethenzamide OR etodolac OR oxaprozin OR zaltoprofen OR diclofenac OR sulindac OR celecoxib OR \"tiaprofenic acid\" OR nabumetone OR naproxen OR piroxicam OR pranoprofen OR \"flufenamic acid\" OR \"mefenamic acid\" OR meloxicam OR loxoprofen OR lornoxicam OR ketoprofen OR \"sodium salicylate\")) AND (\"2021/07/01\"[dp] : \"2026/11/30\"[dp])",
    "proposal": false
