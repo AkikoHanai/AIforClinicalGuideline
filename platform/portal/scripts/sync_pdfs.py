@@ -6,7 +6,8 @@ fetch.sh が、文書の転送の後に呼ぶ。単独でも実行できる(pyth
 対象: タイトルスクリーニングの後に残る文献(AI の除外でも、委員の結果の除外でもない文献)と、「論文」に登録した文献。同じ文献が 2つの項目にあるときは、1件。
 PDF を付けても、「論文」への登録の状態は変わらない(スクリーニングの途中の文献は、時期③の対象に数えない)。
 自動で取得するのは、オープンアクセスの論文だけ(PMC のオープンアクセスの窓口が、PDF の場所を返す論文。窓口の応答を読めないときは、Europe PMC の記録が、オープンアクセスと示す論文)。
-本番の出力(2026-12-11): PMC の窓口の応答は、毎回 HTTP 404。Europe PMC の記録の確認は、6件に応答した後、HTTP 503(一時的な停止)。このため、取得は、Europe PMC が主な経路になる。
+本番の出力(2026-12-11): PMC の窓口の応答は、毎回 HTTP 404。Europe PMC の記録の確認は、応答する(1回目は、6件の後に HTTP 503)。Europe PMC からの PDF の取得は、オープンアクセスの 2件とも HTTP 403。
+PMC に全文がある 42件のうち、35件はオープンアクセスの対象外。自動で取得できた PDF は、本番で 0件(12月10日〜11日の 3回の実行)。この処理は、いまは、オープンアクセスかどうかを一覧に記録する働きをしている。PDF は、統括委員長が入手する。
 外部への問い合わせには、PMC の番号だけを送る(メールアドレス、氏名、項目の名称は、送らない)。"""
 import io, json, os, re, shutil, sys, tarfile, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
@@ -168,7 +169,7 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
         n, b = attach(tok, r["pmid"], r["cqs"], data, "統括委員長が用意", put); bad += b
         if n: placed += 1; need.pop(r["pmid"]); shutil.move(path, os.path.join(done_dir, f))
     # 2. PubMed Central のオープンアクセスの論文の、自動取得
-    tried = 0; net = fail = 0; stopped = ""; st = {}; cur = lambda a: int((a or {}).get("ver") or 1) >= CHECK_VER   # この版の判定で記録した結果
+    tried = 0; net = fail = net_skip = 0; stopped = ""; st = {}; cur = lambda a: int((a or {}).get("ver") or 1) >= CHECK_VER   # この版の判定で記録した結果
     not_oa = lambda a: (a or {}).get("status") == "自動取得の対象外" and cur(a); tries = lambda a: int((a or {}).get("tries") or 0) if cur(a) and (a or {}).get("status") == "取得に失敗" else 0
     wait = [r for r in need.values() if r.get("pmcid") and not not_oa(r.get("auto")) and tries(r.get("auto")) < TRY_MAX]
     for r in ([] if dry else wait):
@@ -177,7 +178,7 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
         except Busy as e:   # 取得元が、応答を一時的に止めている: この論文の結果は記録しない(失敗の回数に数えない)。この回の自動取得を止める
             stopped = f"取得元(Europe PMC)が、応答を一時的に止めています({e}。{BUSY_WAITS[0]}秒と {BUSY_WAITS[1]}秒を待って、もう一度試した後)。自動取得を、ここで止めました。次の ./fetch.sh で、続きを行います。"; break
         except Net as e:   # ネットワークに接続できない: この論文の結果は記録しない。続けて失敗したら、止める
-            net += 1
+            net += 1; net_skip += 1
             if net >= NET_STOP: stopped = f"ネットワークへの接続に、続けて {NET_STOP}回、失敗しました({e})。自動取得を、ここで止めました。Wi-Fi・VPN を確かめて、もう一度 ./fetch.sh を実行してください。"; break
             continue
         net = 0; tried += 1
@@ -204,6 +205,7 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     out(f"対象の文献(PMID の重複を除く): {remain}件")
     out(f"PDF がある文献: {with_pdf}件(今回: フォルダの PDF {placed}件、自動取得 {got}件、ほかの項目の PDF を写した {shared}件)")
     if tried: out(f"自動取得(今回): 試した {tried}件 → 取得 {got}件、オープンアクセスの対象外 {sum(1 for x in results if x['status'] == '自動取得の対象外')}件、失敗 {sum(1 for x in results if x['status'] == '取得に失敗')}件")
+    if net_skip and not stopped: out(f"  通信の失敗(接続、時間切れ)で、この回に試せなかった論文: {net_skip}件(次の ./fetch.sh で試します)")
     if stopped: out("  [確認] " + stopped)
     out(f"PDF を入手する論文: {n_need}件" + (f" → 一覧: {lst}" if (r or {}).get("url") else "(表示だけ。一覧は、--dry-run を外した実行で作る)" if dry else ""))
     out(f"  内訳: PubMed Central に全文の登録がない論文 {n_nopmc}件、オープンアクセスの対象外 {n_notoa}件、自動取得に失敗 {sum(fails.values())}件、自動取得を試す前の論文 {later}件")
@@ -213,7 +215,7 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     for x in odd: out("  [確認] " + x)
     for x in bad[:20]: out("  [NG] " + x)
     return {"remain": remain, "with_pdf": with_pdf, "need": n_need, "placed": placed, "auto": got, "shared": shared, "later": later, "odd": odd, "bad": bad, "list": lst if (r or {}).get("url") else "",
-            "tried": tried, "no_pmc": n_nopmc, "not_oa": n_notoa, "fails": fails, "stopped": stopped}
+            "tried": tried, "no_pmc": n_nopmc, "not_oa": n_notoa, "fails": fails, "stopped": stopped, "net_skip": net_skip}
 
 
 if __name__ == "__main__":

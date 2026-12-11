@@ -1728,6 +1728,9 @@ def test_notation_is_the_same_in_documents_and_screens(env):
     names = sorted(n for n in docs if not n.startswith("総論")); nums = [n.split("_")[0] for n in names]
     assert [n for n in names if n[0] in "567"] == ["5_総論の執筆者の手順書.docx", "6_用語の定義.docx", "7_論文PDFの入手と登録の手順.docx"] and sorted(set(nums)) == ["1", "3", "4", "5", "6", "7"] and nums.count("4") == 6   # 2(統括委員会の検討事項)は、2026-12-10 に除いた
     assert "総論の執筆者の手順書\n" in docs["5_総論の執筆者の手順書.docx"] and "論文PDFの入手と登録の手順\n" in docs["7_論文PDFの入手と登録の手順.docx"]
+    # 本番の出力(2026-12-11): 自動で取得できた PDF は 0件。手順書と用語の定義に、「ポータルが自動で取得する」と書かない。PDF は、統括委員長が入手して、ポータルに付ける
+    assert "2. PDF は、統括委員長が入手して、ポータルに付けます。" in docs["7_論文PDFの入手と登録の手順.docx"] and "自動で取得" not in docs["7_論文PDFの入手と登録の手順.docx"] and "自動で取得" not in docs["6_用語の定義.docx"]
+    assert "統括委員長が、AI のタイトルスクリーニングの後に残る文献と、「論文」に登録した文献の PDF を入手して、ポータルに付けること" in docs["6_用語の定義.docx"]
     assert docs["1_操作マニュアル.docx"].count("「総論の執筆者の手順書」") == 2 and all("「総論の執筆者の手順書」" in t for n, t in docs.items() if n.startswith("総論")) and 'manual("3. 手順", "総論の執筆者の手順書")' in js
     # ポータルの一覧: 新しい名前のファイルだけを出す。共有ドライブのファイルの名前を変えるために、以前の名前を付ける
     sd = open(os.path.join(HERE, "..", "scripts", "sync_drive.py"), encoding="utf-8").read(); assert "名称の変更(項目の名称、総論のタイトル、手順書の名前)に合わせて、ファイルの名前を変え" in sd and "企画書で名称が変わった項目のファイルの名前を変え" not in sd   # 手順書の名前の変更を、企画書の項目の名称の変更と表示しない(2026-12-08 の fetch.sh の表示)
@@ -3532,8 +3535,16 @@ def test_pdfs_are_supplied_centrally_and_the_rest_is_listed(env, monkeypatch, tm
         return make_pdf()
     seen.clear(); lines.clear(); res = SPDF.run(Tok(), str(folder), get=lambda u, timeout=60: (seen.append(u), good(u))[1], put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
     assert res["auto"] == 7 and res["tried"] == 7 and not res["stopped"] and sum(1 for u in seen if "oa.fcgi" in u) == 3 and H.get("PAPER", "P3#63000001")["pdf_source"] == "Europe PMC(オープンアクセス)" and H.get("PDFAUTO", "63000001")["status"] == "取得済み", (res, lines)
+    # 6-5. 通信の失敗(続けて 3回より少ない)で、この回に試せなかった論文の件数を、出力に出す(本番の出力 2026-12-11: 4件が、表示のないまま、次の回に回っていた)
+    for k in range(1, 3): cand("P3", f"6400{k:04d}", "採用候補", pmcid=f"PMC64{k:02d}")
+    def flaky2(u, timeout=60):
+        if "PMC6401" in u: raise urllib.error.URLError(TimeoutError("timed out"))
+        return good(u)
+    lines.clear(); res = SPDF.run(Tok(), str(folder), get=flaky2, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    assert res["net_skip"] == 1 and res["auto"] == 1 and res["later"] == 1 and not res["stopped"] and any(x == "  通信の失敗(接続、時間切れ)で、この回に試せなかった論文: 1件(次の ./fetch.sh で試します)" for x in lines), (res, lines)
     for k in range(1, 15): H.table().delete_item(Key={"pk": "CAND", "sk": f"P3#6200{k:04d}"}); H.table().delete_item(Key={"pk": "PDFAUTO", "sk": f"6200{k:04d}"})
     for k in range(1, 4): H.table().delete_item(Key={"pk": "CAND", "sk": f"P3#6300{k:04d}"}); H.table().delete_item(Key={"pk": "PDFAUTO", "sk": f"6300{k:04d}"})
+    for k in range(1, 3): H.table().delete_item(Key={"pk": "CAND", "sk": f"P3#6400{k:04d}"}); H.table().delete_item(Key={"pk": "PDFAUTO", "sk": f"6400{k:04d}"})
     assert "@" not in (SPDF.OA + SPDF.EPMC + str(SPDF.UA)) and "email=" not in open(os.path.join(HERE, "..", "scripts", "sync_pdfs.py"), encoding="utf-8").read() and not any("@" in u for u in seen)   # 外部への問い合わせに、メールアドレスを含めない
     # 7. PubMed の書誌から、PMC の番号を読む。検索で登録する文献に、記録する
     xml = b'<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123456</PMID><Article><Journal><ISOAbbreviation>J</ISOAbbreviation><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue></Journal><ArticleTitle>T</ArticleTitle></Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="doi">10.1/z</ArticleId><ArticleId IdType="pmc">PMC777</ArticleId></ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>'
