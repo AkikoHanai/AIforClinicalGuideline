@@ -503,7 +503,7 @@ def test_member_records_are_made_first_and_accounts_are_registered(env, monkeypa
     """統括委員長の指示(2026-12-04): 委員の記録(表示用の氏名、役割、変更できる CQ・FRQ、変更できる総論)を、先に作っておく。アカウントの UID は、後から、その記録に登録する。
     委員の記録は、企画書の名簿の委員ごとに 1件。内容は、企画書の体制・担当表・総論の執筆者から作り、統括委員会が「利用者」の画面で変える。
     以前の版の利用者の記録(キーは、メールアドレス、または UID)は、setup_portal.sh が、委員の記録へのアカウントの登録に移す。"""
-    ms = call("GET", "/users")[1]; assert len(ms) == len(H.roster()) and len({m["id"] for m in ms}) == len(ms) and all(set(m) == {"id", "name", "roles", "cqs", "soron", "accounts"} for m in ms)
+    ms = call("GET", "/users")[1]; assert len(ms) == len(H.roster()) and len({m["id"] for m in ms}) == len(ms) and all(set(m) == {"id", "name", "roles", "cqs", "soron", "accounts", "pre"} for m in ms)
     w = next(m for m in ms if m["name"] == "渡辺大地"); assert (w["roles"], w["cqs"], w["soron"], w["accounts"]) == (["SR委員"], ["T3"], [], [])       # アカウントの登録の前に、権限の内容がある
     h = next(m for m in ms if m["name"] == "華井明子"); assert [(a["uid"], a["email"], a["registered_by"]) for a in h["accounts"]] == [(uid_of(CHAIR["email"]), CHAIR["email"], CHAIR["email"])] and h["accounts"][0]["registered_at"] and "統括委員会" in H.member_plan("華井明子")["roles"] and H.member_plan("華井明子")["soron"]
     assert call("POST", "/admin/seed")[1]["members"] == [] and len(call("GET", "/users")[1]) == len(ms)                                     # 何度実行しても、同じ委員の記録を 2件作らない
@@ -1244,7 +1244,7 @@ def test_docs_missing_list_and_setup_verify(env):
         def call(self, method, path, body=None): return call(method, path, body, dict(email="unregistered-chair@example.org", groups=("統括委員会",)))[1]
     o2, m2 = next((o, m) for o, m in SP.verify(Tok2()) if m.startswith("この設定を実行したアカウント")); assert o2 == "確認" and "委員の記録への登録は 0件です" in m2 and "「アカウントを登録する」に、ログインのメールアドレスを入力して、「保存」を押してください" in m2
     src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[確認] " if ok == "確認"' in src and "上の [確認] の行は、ポータルの画面での操作をお願いします。" in src
-    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert "<th>アカウントを登録する</th>" in js and "作成済みのアカウントのメールアドレス" in js   # 設定の表示が示す操作の欄が、「利用者」の画面にある
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert "<th>アカウントを登録する</th>" in js and "委員のメールアドレス(アカウントの作成の前でもよい)" in js   # 設定の表示が示す操作の欄が、「利用者」の画面にある
 
 
 def test_scope_is_shared_with_all_members(env):
@@ -1872,7 +1872,8 @@ def test_account_is_registered_when_a_name_is_selected_at_first_login(env, monke
         X = dict(email="x@example.org", groups=()); assert call("POST", "/users", {"id": mid("大岩彩乃"), "roles": []})[0] == 200
         c, e = call("POST", "/access/register", {"member": mid("大岩彩乃")}, X); assert c == 409 and "役割" in e["error"] and uid_of("x@example.org") not in H.people()
         # 統括委員会の操作による登録(作成済みのアカウントのメールアドレスを指定する)。経緯は、操作した人の氏名
-        assert call("POST", "/users", {"id": mid("神田清子"), "email": "nobody@example.org"})[0] == 400 and call("POST", "/users", {"id": mid("神田清子"), "email": "z@example.org"}, R1)[0] == 403
+        c, u = call("POST", "/users", {"id": mid("神田清子"), "email": "nobody@example.org"}); assert c == 200 and u["pre_added"] is True and u["accounts"] == []   # アカウントの作成の前のメールアドレスは、あらかじめ登録する(統括委員長の指示 2026-12-11)
+        assert call("DELETE", f"/users/{mid('神田清子')}/pre/nobody%40example.org")[0] == 200 and call("POST", "/users", {"id": mid("神田清子"), "email": "z@example.org"}, R1)[0] == 403
         have.add("z@example.org"); c, u = call("POST", "/users", {"id": mid("神田清子"), "email": " Z@example.org "}); assert c == 200 and accs(mid("神田清子")) == [(uid_of("z@example.org"), "z@example.org", "華井明子")] and u["synced"] is True
         assert call("POST", "/access/register", {}, dict(email="z@example.org", groups=()))[1] == {"registered": True, "name": "神田清子", "granted": True}
         assert any(x["action"] == "アカウントの登録(統括委員会の操作)" and "z@example.org を登録" in x["detail"] for x in call("GET", "/audit")[1])
@@ -3346,6 +3347,71 @@ def test_saved_pdfs_are_matched_by_doi_and_title_and_pages_open_ten_at_a_time(en
     assert "途中で止めました。AWS に接続できません" in str(ex.value)
     src = open(os.path.join(HERE, "..", "scripts", "pdf_open.py"), encoding="utf-8").read(); sh = open(os.path.join(HERE, "..", "..", "..", "pdf_open.sh"), encoding="utf-8").read()
     assert "urlopen" not in src and "requests" not in src and "exec python3 platform/portal/scripts/pdf_open.py" in sh and os.access(os.path.join(HERE, "..", "..", "..", "pdf_open.sh"), os.X_OK)   # ページを開くだけで、PDF を取得しない
+
+
+def test_chair_registers_a_members_mail_address_in_advance(env, monkeypatch, tmp_path):
+    """統括委員長の指示(2026-12-11):「失礼すぎる！！！！！謝罪した上で、吉田先生はあらかじめ登録してください。失礼極まりない。」「華井と全く同じ挙動にして」。
+    統括委員会が、委員のメールアドレスを、その委員の記録に、あらかじめ登録する(アカウントの作成の前でよい)。本人が、そのメールアドレスで Sign up を済ませると、初回のログインで、その場で、その委員の記録の役割で使える。
+    氏名の選択、メールアドレスの連絡、登録の待機は、ない。統括委員会の委員(吉田陽一郎)も同じで、華井明子と同じ画面を開ける。"""
+    cog = boto3.client("cognito-idp"); pool = cog.create_user_pool(PoolName="t")["UserPool"]["Id"]; H.USER_POOL = pool
+    have = set(); monkeypatch.setattr(H, "account_uid", lambda email: uid_of(email) if email in have else "")   # アカウントがあるメールアドレス(本番では、Cognito に問い合わせる)
+    grp = lambda em: sorted(g["GroupName"] for g in cog.admin_list_groups_for_user(Username=em, UserPoolId=pool)["Groups"])
+    view = lambda name: next(u for u in call("GET", "/users")[1] if u["name"] == name)
+    def signup(em): cog.admin_create_user(UserPoolId=pool, Username=em); have.add(em)   # 本人が、Sign up を済ませた(メールアドレスは、確認コードで確認済み)
+    try:
+        for g in H.GROUPS: cog.create_group(GroupName=g, UserPoolId=pool)
+        Y = mid("吉田陽一郎"); YE = "yoshida@example.org"; YW = dict(email=YE, groups=())
+        # 1. 統括委員会が、吉田陽一郎の記録に、メールアドレスをあらかじめ登録する(アカウントの作成の前)。操作は、統括委員会だけ
+        assert call("POST", "/users", {"id": Y, "email": YE}, R1)[0] == 403 and call("POST", "/users", {"id": Y, "email": "アドレス"})[0] == 400
+        c, r = call("POST", "/users", {"id": Y, "email": " Yoshida@Example.org "}); assert c == 200 and r["pre_added"] is True and [(a["email"], a["by"]) for a in r["pre"]] == [(YE, "華井明子")] and r["accounts"] == [] and "統括委員会" in r["roles"]
+        c, r = call("POST", "/users", {"id": Y, "email": YE}); assert c == 200 and r["pre_added"] is False and len(r["pre"]) == 1   # 同じ操作を繰り返しても、1件
+        c, e = call("POST", "/users", {"id": mid("古川孝広"), "email": YE}); assert c == 409 and "吉田陽一郎 の記録に、あらかじめ登録されています" in e["error"]   # 同じメールアドレスを、2件の委員の記録に登録しない
+        au = call("GET", "/audit")[1]; assert any(a["action"] == "メールアドレスをあらかじめ登録" and a["target"] == "吉田陽一郎" for a in au) and not any(a["action"] == "メールアドレスをあらかじめ登録" for a in call("GET", "/audit", who=R1)[1])   # メールアドレスを含む記録は、統括委員会だけ
+        # 2. 別のメールアドレスのアカウント: これまでどおり、氏名の一覧(統括委員会の 2名は、一覧にない)。確認の前のメールアドレスのログインは、登録しない
+        signup("other@example.org"); c, r = call("POST", "/access/register", {}, dict(email="other@example.org", groups=())); names = [x["name"] for x in r["members"]]
+        assert r["registered"] is False and "吉田陽一郎" not in names and "華井明子" not in names and "古川孝広" in names
+        assert call("POST", "/access/register", {}, dict(email=YE, groups=(), email_verified="false"))[0] == 401 and view("吉田陽一郎")["accounts"] == []
+        # 3. 吉田陽一郎が、そのメールアドレスで Sign up を済ませて、初回にログインする: その場で、吉田陽一郎の記録に登録され、統括委員会の役割が付く(氏名の選択は、ない)
+        signup(YE); assert call("GET", "/users", who=YW)[0] == 403
+        c, r = call("POST", "/access/register", {}, YW); assert c == 200 and r == {"registered": True, "name": "吉田陽一郎", "granted": True} and grp(YE) == sorted(["統括委員会", "総説執筆者"])
+        v = view("吉田陽一郎"); assert [(a["uid"], a["email"]) for a in v["accounts"]] == [(uid_of(YE), YE)] and v["pre"] == [] and v["accounts"][0]["registered_by"] == "華井明子 が、あらかじめ登録したメールアドレス"
+        assert call("POST", "/access/register", {}, YW)[1] == {"registered": True, "name": "吉田陽一郎", "granted": True} and len(view("吉田陽一郎")["accounts"]) == 1   # 何度呼んでも、同じ
+        assert any(a["action"] == "アカウントの登録" and a["target"] == "吉田陽一郎" and "あらかじめ登録したメールアドレスとして登録" in a["detail"] for a in call("GET", "/audit")[1])
+        # 役割の付いたログイン(登録の直後に、画面がログインを取り直す): 華井明子と同じ画面を開ける
+        YA = dict(email=YE, groups=("統括委員会", "総説執筆者")); assert call("GET", "/me", who=YA)[1]["name"] == "吉田陽一郎"
+        for path in ("/users", "/admin/mail", "/dashboard", "/cq", "/audit", "/soron", "/vote", "/docs", "/papers/P1", "/screening/P1"): assert call("GET", path, who=YA)[0] == call("GET", path)[0] == 200, path
+        assert call("POST", "/users", {"id": mid("古川孝広"), "email": "furukawa@example.org"}, YA)[1]["pre_added"] is True   # 吉田陽一郎も、委員のメールアドレスを、あらかじめ登録できる
+        # 4. 古川孝広(作成グループ): Sign up の後の初回のログインで、その場で、作成グループの役割で使える
+        signup("furukawa@example.org"); assert call("POST", "/access/register", {}, dict(email="furukawa@example.org", groups=()))[1] == {"registered": True, "name": "古川孝広", "granted": True} and grp("furukawa@example.org") == sorted(["作成グループ", "総説執筆者"])
+        # 5. アカウントが作成済みのメールアドレス: その場で登録する(あらかじめ登録した記録は、残らない)
+        N = mid("中川夏樹"); assert call("POST", "/users", {"id": N, "email": "nakagawa@example.org"})[1]["pre_added"] is True; signup("nakagawa@example.org")
+        c, r = call("POST", "/users", {"id": N, "email": "nakagawa@example.org"}); assert c == 200 and r["pre_added"] is False and r["pre"] == [] and [a["email"] for a in r["accounts"]] == ["lead@example.org", "nakagawa@example.org"] and "SR委員長" in grp("nakagawa@example.org")   # 中川夏樹の記録には、検査の用意のアカウント(lead)が、先に登録済み
+        # 6. あらかじめ登録したメールアドレスを除く(統括委員会だけ)。除いた後のアカウントは、氏名の一覧を受け取る。役割の設定の前の委員の記録には、登録しない
+        K = mid("神田清子"); assert call("POST", "/users", {"id": K, "email": "kanda@example.org"})[1]["pre_added"] is True
+        assert call("DELETE", f"/users/{K}/pre/kanda%40example.org", who=R1)[0] == 403 and call("DELETE", f"/users/{K}/pre/none%40example.org")[0] == 404 and call("DELETE", f"/users/{K}/pre/kanda%40example.org")[0] == 200 and view("神田清子")["pre"] == []
+        signup("kanda@example.org"); assert call("POST", "/access/register", {}, dict(email="kanda@example.org", groups=()))[1]["registered"] is False
+        H.put("MEMBER", "T900", {"id": "T900", "origin": "", "name": "役割なしの記録", "roles": [], "cqs": [], "soron": [], "accounts": []}); assert call("POST", "/users", {"id": "T900", "email": "norole@example.org"})[0] == 409; H.table().delete_item(Key={"pk": "MEMBER", "sk": "T900"})
+        # 7. 統括委員長の Mac のコマンド(admin_user.py --pre <氏名> <メールアドレス>)
+        import importlib; sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
+        outs = tmp_path / "outputs.json"; outs.write_text(json.dumps({"jascc-gl-portal": {"UserPoolId": pool, "ClientId": "y", "ApiUrl": "https://example.invalid", "SiteUrl": "https://portal.example.org"}}), encoding="utf-8"); monkeypatch.setenv("JASCC_OUTPUTS", str(outs)); monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-1")
+        AU = importlib.import_module("admin_user")
+        class Tok:
+            def call(self, method, path, data=None):
+                c, r = call(method, path, data); return r if c < 400 else {"error": f"{c} {json.dumps(r, ensure_ascii=False)}"}
+        lines = []; AU.pre_register("松岡 宏", "matsuoka@example.org", tok=Tok(), out=lines.append)
+        assert view("松岡宏")["pre"][0]["email"] == "matsuoka@example.org" and "松岡宏 先生の記録に、matsuoka@example.org を、あらかじめ登録しました" in lines[0] and "氏名の選択は、ありません" in lines[0]
+        signup("made@example.org"); lines.clear(); AU.pre_register("松坂和正", "made@example.org", tok=Tok(), out=lines.append); assert "のアカウントを登録しました" in lines[0] and "本人が「ログイン」を押すと、画面が開きます" in lines[0]
+        with pytest.raises(SystemExit) as e: AU.pre_register("名簿にない氏名", "x@example.org", tok=Tok(), out=lines.append)
+        assert "0件です" in str(e.value)
+        with pytest.raises(SystemExit) as e: AU.pre_register("古川孝広", "matsuoka@example.org", tok=Tok(), out=lines.append)
+        assert "登録できません" in str(e.value) and "松岡宏" in str(e.value)
+        # 8. 画面: 「利用者」の「変更」で、メールアドレスを入れて保存する。あらかじめ登録したメールアドレスを表示し、除ける。ログインの画面と、氏名を選ぶ画面は、統括委員会の委員に、連絡を求めない
+        web = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); html = open(os.path.join(HERE, "..", "web", "index.html"), encoding="utf-8").read()
+        assert all(t in web for t in ("あらかじめ登録(アカウントの作成の前)", "data-delpre", "r.pre_added", "/pre/${encodeURIComponent(d.dataset.pre)}", "統括委員会が「変更」でメールアドレスをあらかじめ登録した委員は、Sign up の後の初回のログインで、その場で登録される。"))
+        assert "統括委員長に、このメールアドレスを連絡してください" not in web and "そのメールアドレスを連絡してください" not in html and "パスワードは、12文字以上で、英大文字・英小文字・数字を、それぞれ 1字以上入れてください。" in html
+        src = open(os.path.join(HERE, "..", "scripts", "admin_user.py"), encoding="utf-8").read() + open(os.path.join(HERE, "..", "api", "handler.py"), encoding="utf-8").read(); assert "fukuoka" not in src and "fukuoka" not in web + html   # 委員のメールアドレスは、プログラムに書かない
+    finally:
+        H.USER_POOL = ""
 
 
 def test_chair_sends_notices_and_the_portal_only_lists_them(env, monkeypatch):

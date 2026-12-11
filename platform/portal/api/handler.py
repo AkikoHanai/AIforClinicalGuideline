@@ -659,7 +659,7 @@ def mail_admin(method, parts, body, user):
                       "with_account": sum(1 for m in ms if mail_to(m)), "members": len(ms), "waiting": sum(1 for r in rows if r["pending"]), "rows": rows})
 
 
-AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "委員の記録の作成", "委員の記録の変更", "委員の記録の変更と招待", "アカウントの登録", "アカウントの登録(統括委員会の操作)", "アカウントの登録と招待", "アカウントの登録を除いた", "アカウントの登録の移行", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録", "COI の確認の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
+AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "委員の記録の作成", "委員の記録の変更", "委員の記録の変更と招待", "アカウントの登録", "アカウントの登録(統括委員会の操作)", "メールアドレスをあらかじめ登録", "あらかじめ登録したメールアドレスを除いた", "アカウントの登録と招待", "アカウントの登録を除いた", "アカウントの登録の移行", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録", "COI の確認の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
 SORON_ONLY = {"me", "meta", "dashboard", "notices", "soron", "audit", "docs", "access", "update"}  # 総説執筆者だけの利用者が使える範囲(SRの流れとは分離)
 SR_ONLY = {"me", "meta", "dashboard", "notices", "cq", "papers", "f45", "sr8", "etd", "gl2023", "screening", "search", "audit", "export", "docs", "access", "update", "import"}
 
@@ -810,7 +810,8 @@ def member(mid):
 
 def member_view(m):
     return {"id": m["sk"], "name": m.get("name", ""), "roles": list(m.get("roles") or []), "cqs": list(m.get("cqs") or []), "soron": list(m.get("soron") or []),
-            "accounts": [{k: a.get(k, "") for k in ("uid", "email", "registered_at", "registered_by")} for a in accounts(m)]}
+            "accounts": [{k: a.get(k, "") for k in ("uid", "email", "registered_at", "registered_by")} for a in accounts(m)],
+            "pre": [{k: a.get(k, "") for k in ("email", "at", "by")} for a in (m.get("pre") or [])]}   # pre: 統括委員会が、あらかじめ登録したメールアドレス(アカウントの作成の前)
 
 
 def save_member(m, acc):
@@ -841,7 +842,9 @@ def sync_roles(m, roles=None):
 def users(method, parts, body, user):
     # GET    /users              委員の記録の一覧(統括委員会)。登録されたアカウント(メールアドレス、登録の日時、経緯)を含む(後から確認する)
     # POST   /users              委員の記録を変える {id, name, roles, cqs, soron}。権限は、ここに設定した内容だけで決まる
-    #                            email を付けたときは、そのメールアドレスのアカウント(作成済みのもの)を、この委員の記録に登録する(統括委員会の操作による登録。誤った登録を直すとき など)
+    #                            email を付けたときは、そのメールアドレスのアカウントを、この委員の記録に登録する(統括委員会の操作による登録)。アカウントが作成済みのときは、その場で登録する。
+    #                            作成の前のときは、メールアドレスを、あらかじめ登録する(pre)。本人が、そのメールアドレスで Sign up を済ませると、初回のログインで、この委員の記録に登録される(氏名の選択は、ない。統括委員長の指示 2026-12-11)
+    # DELETE /users/<id>/pre/<メールアドレス>   あらかじめ登録したメールアドレスを除く
     # DELETE /users/<id>/<uid>   この委員の記録から、そのアカウントの登録を除き、役割を止める(委員の記録は残る)。除いたアカウントは、本人の選択では、登録し直せない
     require(user, ROLE_ADMIN)   # 委員の記録の一覧(氏名・メールアドレス・役割)は、統括委員会だけが見る
     if method == "GET":
@@ -854,16 +857,30 @@ def users(method, parts, body, user):
             m["name"] = roster_name(body["name"])
         roles, cqs, soron, bad = grants(body, m)
         if bad: return resp(400, {"error": "CQ・FRQ・総論の一覧にある番号を指定してください。一覧の外の番号: " + "、".join(bad)})
-        m.update({"roles": roles, "cqs": cqs, "soron": soron}); email = str(body.get("email") or "").strip().lower(); added = False
+        m.update({"roles": roles, "cqs": cqs, "soron": soron}); email = str(body.get("email") or "").strip().lower(); added = pre = False
         if email:   # 統括委員会の操作による登録: そのメールアドレスのアカウントの UID を、Cognito から得る
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email): return resp(400, {"error": "メールアドレスの形式で入力してください"})
             uid = account_uid(email)
-            if not uid: return resp(400, {"error": "このメールアドレスのアカウントは、作成の前です。本人が、ポータルの Sign up でアカウントを作った後に、登録できます"})
-            added = not any(a["uid"] == uid for a in accounts(m)); err = register(m, uid, email, user["name"] or user["email"])
-            if err: return resp(409, {"error": err})
+            if not uid:   # アカウントの作成の前: メールアドレスを、あらかじめ登録する(統括委員長の指示 2026-12-11)。本人が、このメールアドレスで Sign up を済ませると、初回のログインで、この委員の記録に登録される
+                if not roles: return resp(409, {"error": f"{m.get('name', '')} の記録は、役割の設定の前です。役割を選んでから、保存してください"})
+                other = next((x for x in query("MEMBER") if x["sk"] != m["sk"] and any(a.get("email") == email for a in (x.get("pre") or []))), None)
+                if other: return resp(409, {"error": f"このメールアドレスは、{other.get('name', '')} の記録に、あらかじめ登録されています。先に、その登録を除いてください"})
+                pre = added = not any(a.get("email") == email for a in (m.get("pre") or []))
+                if pre: m["pre"] = list(m.get("pre") or []) + [{"email": email, "at": now(), "by": user["name"] or user["email"]}]
+                m.update(save_member(m, accounts(m)))
+            else:   # アカウントは、作成済み: その場で、この委員の記録に登録する(あらかじめ登録した記録があれば、除く)
+                if m.get("pre"): m["pre"] = [a for a in m["pre"] if a.get("email") != email]
+                added = not any(a["uid"] == uid for a in accounts(m)); err = register(m, uid, email, user["name"] or user["email"])
+                if err: return resp(409, {"error": err})
         else: m.update(save_member(m, accounts(m)))
         synced = sync_roles(m)                                                                      # Cognito のグループ(役割)を、記録に合わせる
-        audit(user, "アカウントの登録(統括委員会の操作)" if added else "委員の記録の変更", m["name"], (f"{email} を登録。" if added else "") + grant_text(roles, cqs, soron))
-        return resp(200, {**member_view(m), "synced": synced})
+        audit(user, "メールアドレスをあらかじめ登録" if pre else "アカウントの登録(統括委員会の操作)" if added else "委員の記録の変更", m["name"], (f"{email} を登録。" if added else "") + grant_text(roles, cqs, soron))
+        return resp(200, {**member_view(m), "synced": synced, "pre_added": pre})
+    if method == "DELETE" and len(parts) > 3 and parts[2] == "pre":   # DELETE /users/<id>/pre/<メールアドレス>  あらかじめ登録したメールアドレスを除く
+        m = member(parts[1]); email = __import__("urllib.parse", fromlist=["x"]).unquote(str(parts[3])).strip().lower()
+        if not m or not any(a.get("email") == email for a in (m.get("pre") or [])): return resp(404, {"error": "該当する記録は 0件です"})
+        m["pre"] = [a for a in m["pre"] if a.get("email") != email]; m.update(save_member(m, accounts(m)))
+        audit(user, "あらかじめ登録したメールアドレスを除いた", m.get("name", ""), email); return resp(200, {"ok": True})
     if method == "DELETE" and len(parts) > 2:
         m = member(parts[1]); a = next((x for x in accounts(m) if x["uid"] == parts[2]), None) if m else None
         if not a: return resp(404, {"error": "そのアカウントは、この委員の記録に登録したアカウントの外です"})
@@ -992,6 +1009,15 @@ def access(method, parts, body, user):
     me = user["uid"]; ms = query("MEMBER"); m = people(ms).get(me)
     if not m:
         if get("REVOKED", me): return resp(200, {"registered": False, "revoked": True, "email": user["email"]})
+        # 統括委員会が、あらかじめ登録したメールアドレスのアカウント: その委員の記録に、その場で登録する(氏名の選択は、ない。統括委員会の委員も同じ。統括委員長の指示 2026-12-11)。
+        # このログインのメールアドレスは、本人のものと確認済み(caller が、確認の前のログインを認めない)。登録の後、あらかじめ登録した記録を除く
+        m = next((x for x in ms if user["email"] and any(a.get("email") == user["email"] for a in (x.get("pre") or []))), None)
+        if m:
+            p = next(a for a in m["pre"] if a.get("email") == user["email"]); err = register(m, me, user["email"], f"{p.get('by', '')} が、あらかじめ登録したメールアドレス", user.get("email_raw") or "")
+            if err: return resp(409, {"error": err})
+            m["pre"] = [a for a in (m.get("pre") or []) if a.get("email") != user["email"]]; m.update(save_member(m, accounts(m)))
+            audit({"name": m.get("name", ""), "email": user["email"], "uid": me, "pid": m["sk"]}, "アカウントの登録", m.get("name", ""), f"{user['email']} を、{p.get('by', '')} があらかじめ登録したメールアドレスとして登録。" + grant_text(m["roles"], m.get("cqs") or [], m.get("soron") or []))
+    if not m:
         open_ = [x for x in ms if "統括委員会" not in (x.get("roles") or [])]   # 統括委員会の役割がある委員の記録は、本人の選択では登録できない
         mid = str(body.get("member") or "")
         if not mid: return resp(200, {"registered": False, "email": user["email"], "members": [{"id": x["sk"], "name": x.get("name", "")} for x in sorted(open_, key=lambda x: x["sk"])]})

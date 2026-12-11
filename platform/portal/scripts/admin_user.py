@@ -1,6 +1,8 @@
 """統括委員長の利用者を Cognito に作り、統括委員会のグループに入れる。必要なら初期データ(企画書)を入れる。
   python3 platform/portal/scripts/admin_user.py <メールアドレス> <氏名>           招待メールを送る
   python3 platform/portal/scripts/admin_user.py --users                          利用者プールの利用者の一覧(メールアドレス・氏名・グループ)
+  python3 platform/portal/scripts/admin_user.py --pre <氏名> <メールアドレス>     委員のメールアドレスを、その委員の記録に、あらかじめ登録する(統括委員長の指示 2026-12-11)。
+      アカウントが作成済みのときは、その場で登録する。作成の前のときは、本人が、そのメールアドレスで Sign up を済ませると、初回のログインで、その委員の記録の役割で使える(氏名の選択は、ない)
   python3 platform/portal/scripts/admin_user.py --diagnose [<メールアドレス>]    ログインできない原因を調べる(ログイン画面の設定との一致、利用者の状態、大文字・小文字の違い、ログイン試験)
   python3 platform/portal/scripts/admin_user.py --password [<メールアドレス>]     既存の利用者のパスワードを直接設定し、直後にログイン試験をする(確認コード不要)
   python3 platform/portal/scripts/admin_user.py --chair <メールアドレス> <氏名>   統括委員長の利用者を作り(なければ)、パスワードを設定し、統括委員会に入れる(招待メールは送らない)
@@ -226,6 +228,20 @@ def user_state(u):
     return "登録済み(ログインすると、画面が開く)"
 
 
+def pre_register(name, addr, email=None, tok=None, out=print):
+    """委員の記録(氏名で探す。空白の有無は、区別しない)に、メールアドレスをあらかじめ登録する。戻り値: ポータルの応答。"""
+    tok = tok or token(email); key = lambda x: re.sub(r"[\s　]+", "", str(x or "")); ms = tok.call("GET", "/users")
+    if isinstance(ms, dict): sys.exit(f"委員の記録の一覧を、ポータルから読めません: {ms.get('error') or ms}")
+    hit = [m for m in ms if key(m.get("name")) == key(name)]
+    if len(hit) != 1: sys.exit(f"委員の記録に、氏名「{name}」が {len(hit)}件です。「利用者」の画面の氏名のとおりに、指定してください。")
+    r = tok.call("POST", "/users", {"id": hit[0]["id"], "email": addr}) or {}
+    if r.get("error"): sys.exit(f"登録できません: {r['error']}")
+    roles = "・".join(r.get("roles") or [])
+    if any(a.get("email") == addr.strip().lower() for a in r.get("accounts") or []): out(f"{hit[0]['name']} 先生の記録に、{addr} のアカウントを登録しました(役割: {roles})。本人が「ログイン」を押すと、画面が開きます。")
+    else: out(f"{hit[0]['name']} 先生の記録に、{addr} を、あらかじめ登録しました(役割: {roles})。本人が、このメールアドレスで Sign up を済ませると、その場で、この役割で使えます(氏名の選択は、ありません)。")
+    return r
+
+
 def users_help():
     us = pool_users()
     return f"利用者プール {OUT['UserPoolId']} の利用者({len(us)}人):\n" + "\n".join(f"  {u['email']}  {u['name']}  {'・'.join(u['groups']) or '(グループなし)'}\n      状態: {user_state(u)}" for u in us) + \
@@ -368,6 +384,8 @@ if __name__ == "__main__":
         outcomes(a[1], *(a[2:3]))
     elif a[:1] == ["--users"]:
         print(users_help())
+    elif a[:1] == ["--pre"] and len(a) in (3, 4):
+        pre_register(a[1], a[2], *(a[3:4]))
     elif a[:1] == ["--diagnose"]:
         diagnose(a[1] if len(a) > 1 else None)
     elif a[:1] == ["--password"] and len(a) <= 2:
