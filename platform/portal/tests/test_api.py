@@ -790,6 +790,23 @@ def test_sync_drive_finds_folder_runs_from_any_directory(env, tmp_path, monkeypa
     with contextlib.redirect_stdout(buf): SD.main(["--tree=4", "Chap4_SR", "--files"], home=home)                     # 深さ・フォルダ名・ファイル名
     assert "SR_１/" in buf.getvalue() and "a.xlsx" in buf.getvalue() and "ポータル出力" not in buf.getvalue() and SD.Layout(drive).find(["SR_1"]).endswith("SR_１")   # 全角の違いを同じとみなす
     with pytest.raises(SystemExit) as e: SD.main([], session=lambda email: Tok(), fetch=fetch, home=str(tmp_path / "empty"))
+    # ファイルの受け取りの途中で、ネットワークに接続できないとき(統括委員長の出力 2026-12-11「socket.gaierror: nodename nor servname provided」): 待って、もう一度試す。それでも失敗したら、短い説明で止める(長いエラーの表示を出さない)
+    import urllib.error; waits = []; n_try = []
+    def flaky():
+        n_try.append(1)
+        if len(n_try) < 3: raise urllib.error.URLError(OSError(8, "nodename nor servname provided, or not known"))
+        return b"ok"
+    assert SD.net_retry(flaky, sleep=waits.append) == b"ok" and waits == [5, 15]
+    def dead(): raise urllib.error.URLError(OSError(8, "nodename nor servname provided, or not known"))
+    waits.clear()
+    with pytest.raises(SD.Offline) as off: SD.net_retry(dead, sleep=waits.append)
+    assert waits == [5, 15, 30] and "ネットワークに接続できません" in str(off.value)
+    def refused(): raise urllib.error.HTTPError("https://x", 403, "Forbidden", {}, None)
+    with pytest.raises(urllib.error.HTTPError): SD.net_retry(refused, sleep=waits.append)   # サーバーが返した誤りは、繰り返さない
+    def offline_fetch(url): raise SD.Offline(SD.OFFLINE)
+    with pytest.raises(SystemExit) as e3: SD.main([], session=lambda email: Tok(), fetch=offline_fetch, home=home)
+    assert str(e3.value).startswith("\n転送を、途中で止めました。ネットワークに接続できません") and "Traceback" not in str(e3.value)
+    src = open(os.path.join(HERE, "..", "scripts", "sync_drive.py"), encoding="utf-8").read(); assert "return net_retry(lambda: urllib.request.urlopen(url, timeout=120).read())" in src and "net_retry(lambda: urllib.request.urlopen(urllib.request.Request(url, method=\"PUT\"" in src
     assert "見つかりません" in str(e.value)
     # fetch.sh: どのフォルダから起動しても、リポジトリの platform/portal/scripts/sync_drive.py を呼ぶ(python3 と aws は、記録するだけの代用品)
     shim = tmp_path / "shim"; shim.mkdir(); log = tmp_path / "args.txt"
@@ -1222,7 +1239,7 @@ def test_docs_missing_list_and_setup_verify(env):
     assert (True, "この設定を実行したアカウント: 委員の記録「華井明子」に登録済み") in res
     class Tok2:
         def call(self, method, path, body=None): return call(method, path, body, dict(email="unregistered-chair@example.org", groups=("統括委員会",)))[1]
-    o2, m2 = next((o, m) for o, m in SP.verify(Tok2()) if m.startswith("この設定を実行したアカウント")); assert o2 == "確認" and "委員の記録への登録が、まだです" in m2 and "「アカウントを登録する」に、ログインのメールアドレスを入力して、「保存」を押してください" in m2
+    o2, m2 = next((o, m) for o, m in SP.verify(Tok2()) if m.startswith("この設定を実行したアカウント")); assert o2 == "確認" and "委員の記録への登録は 0件です" in m2 and "「アカウントを登録する」に、ログインのメールアドレスを入力して、「保存」を押してください" in m2
     src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[確認] " if ok == "確認"' in src and "上の [確認] の行は、ポータルの画面での操作をお願いします。" in src
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert "<th>アカウントを登録する</th>" in js and "作成済みのアカウントのメールアドレス" in js   # 設定の表示が示す操作の欄が、「利用者」の画面にある
 
@@ -2816,7 +2833,15 @@ def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_ca
     import importlib; sys.path.insert(0, os.path.join(HERE, '..', 'scripts')); SP = importlib.import_module('setup_portal')
     class Tok:
         def call(self, method, path, data=None): return call(method, path, data)[1]
-    line = next((ok_, m) for ok_, m in SP.verify(Tok()) if m.startswith("「論文」の表の研究特性")); assert line[0] is False and "3行のうち 2行にあり。ない行 1行: 牛車腎気丸による予防 PMID 41000003(論文情報の抽出に失敗" in line[1]   # 設定の最後の確認に、文献と理由を出す
+    line = next((ok_, m) for ok_, m in SP.verify(Tok()) if m.startswith("「論文」の表の研究特性")); assert line[0] is False and "3行のうち 2行にあり。読み取りに失敗した行 1行: 牛車腎気丸による予防 PMID 41000003(論文情報の抽出に失敗" in line[1]   # 設定の最後の確認に、文献と理由を出す
+    # PubMed に抄録がない文献(レターなど)は、読み取る本文がない。PDF を付けた後に、本文から読み取る。NG にしない(統括委員長の出力 2026-12-11: 抄録がない 6行が [NG])
+    class NoAbs:
+        def call(self, method, path, data=None):
+            r = call(method, path, data)[1]
+            if path == "/admin/sr-status": r = {**r, "P1": {**r["P1"], "paper_rows": 3, "paper_rows_ai": 2, "paper_rows_no_info": [{"pmid": "41000009", "why": "本文と抄録の登録 0件"}]}}
+            return r
+    line = next((ok_, m) for ok_, m in SP.verify(NoAbs()) if m.startswith("「論文」の表の研究特性"))
+    assert line[0] is True and "3行のうち 2行にあり。PubMed に抄録がない文献 1行は、PDF を付けた後に、本文から読み取ります(./fetch.sh の「PDFを入手する論文の一覧」に載ります): 牛車腎気丸による予防 PMID 41000009" in line[1] and "失敗" not in line[1]
     rows = lambda who=R1: {p["pmid"]: p for p in call("GET", "/papers/P1", None, who)[1]}
     v = rows(); assert (v["41000001"]["ai_state"], v["41000002"]["ai_state"], v["41000003"]["ai_state"]) == ("あり", "あり", "作成できず") and "読み取れませんでした" in v["41000003"]["ai_error"] and v["41000003"]["chars_ai"] is None
     assert v["41000002"]["chars_ai"]["n_total"] == "65" and v["41000002"]["chars_src"]["n_total"]["quote"] == "Sixty-five patients" and v["41000002"]["info_from"] == "論文情報の抽出" and v["41000001"]["info_from"] == "SR-5 の下書き" and v["41000001"]["has_text"] is True
@@ -3381,7 +3406,49 @@ def test_pdfs_are_supplied_centrally_and_the_rest_is_listed(env, monkeypatch, tm
     ok = lambda u, timeout=60: b'<OA><records><record id="PMC9"><link format="pdf" href="ftp://ftp.ncbi.nlm.nih.gov/pub/pmc/oa_pdf/a/b/x.pdf"/></record></records></OA>' if "oa.fcgi" in u else make_pdf() if u == "https://ftp.ncbi.nlm.nih.gov/pub/pmc/oa_pdf/a/b/x.pdf" else b""
     assert SPDF.pmc_pdf("PMC9", ok, lambda s: None)[1] == "PubMed Central(オープンアクセス)"
     fb = lambda u, timeout=60: b'<OA><records><record id="PMC9"><link format="pdf" href="ftp://ftp.ncbi.nlm.nih.gov/x.pdf"/></record></records></OA>' if "oa.fcgi" in u else make_pdf() if "europepmc.org" in u and "accid=PMC9" in u else b"<html>"
-    assert SPDF.pmc_pdf("PMC9", fb, lambda s: None)[1] == "Europe PMC(オープンアクセス)" and SPDF.pmc_pdf("PMC9", web, lambda s: None) == (None, "PMC のオープンアクセスの窓口への接続に失敗(OSError)")
+    assert SPDF.pmc_pdf("PMC9", fb, lambda s: None)[1] == "Europe PMC(オープンアクセス)"
+    with pytest.raises(SPDF.Net): SPDF.pmc_pdf("PMC9", web, lambda s: None)   # ネットワークに接続できないときは、論文ごとの結果にしない(呼び出し側が、止める)
+    # 6-2. PMC の窓口の応答を読めないとき(窓口の側の変更・停止): Europe PMC の記録で、オープンアクセスの論文と確かめてから、Europe PMC から取得する。対象外の論文は、取得しない
+    import urllib.error
+    def gone(flag, pdf=True, rec=True):
+        def g(u, timeout=60):
+            if "oa.fcgi" in u: raise urllib.error.HTTPError(u, 404, "Not Found", {}, None)
+            if "europepmc/webservices/rest/search?query=PMCID:PMC9&" in u: return json.dumps({"resultList": {"result": [{"pmcid": "PMC9", "isOpenAccess": flag}] if rec else []}}).encode()
+            if "ptpmcrender.fcgi?accid=PMC9&blobtype=pdf" in u: return make_pdf() if pdf else b"<html><title>Not available</title></html>"
+            raise AssertionError(u)
+        return g
+    assert SPDF.pmc_pdf("PMC9", gone("Y"), lambda s: None)[1] == "Europe PMC(オープンアクセス)" and SPDF.pmc_pdf("PMC9", gone("N"), lambda s: None) == (None, SPDF.NOT_OA)
+    assert SPDF.pmc_pdf("PMC9", gone("Y", rec=False), lambda s: None) == (None, "PMC の窓口の応答 HTTP 404。Europe PMC に、この論文の記録は 0件")
+    assert SPDF.pmc_pdf("PMC9", gone("Y", pdf=False), lambda s: None) == (None, "PMC の窓口の応答 HTTP 404。Europe PMC の応答は、PDF 以外の形式(<html><title>Not available</title></html>)")
+    html = lambda u, timeout=60: b"<!DOCTYPE html><html><body>This service has moved</body></html>" if "oa.fcgi" in u else (_ for _ in ()).throw(urllib.error.HTTPError(u, 503, "x", {}, None))
+    assert SPDF.pmc_pdf("PMC9", html, lambda s: None) == (None, "PMC の窓口の応答が、想定の形式(XML の OA)以外(<!DOCTYPE html><html><body>This service has moved</body></ht)。Europe PMC の記録の確認に失敗(HTTP 503)")
+    assert SPDF.pmc_pdf("PMC9", lambda u, timeout=60: b"<<<" if "oa.fcgi" in u else gone("N")(u), lambda s: None) == (None, SPDF.NOT_OA)   # 窓口の応答を読めないときも、Europe PMC の記録が「対象外」の論文は、取得しない
+    # 以前の版(版 1)が「対象外」と記録した論文は、もう一度確かめる(以前の版は、窓口が HTML のページを返したときも「対象外」と記録した)
+    assert H.get("PDFAUTO", "61000005")["ver"] == 2 and SPDF.CHECK_VER == 2
+    # 6-3. 繰り返しを止める条件と、理由の集計: 接続の失敗が 3回続いたら止める(結果は記録しない)。取得の失敗が 10件続いたら止めて、理由ごとの件数を出す
+    for k in range(1, 15): cand("P3", f"6200{k:04d}", "採用候補", pmcid=f"PMC62{k:02d}")
+    down = lambda u, timeout=60: (_ for _ in ()).throw(urllib.error.URLError("nodename nor servname provided"))
+    lines.clear(); calls = []; res = SPDF.run(Tok(), str(folder), get=lambda u, timeout=60: (calls.append(u), down(u))[1], put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    assert len(calls) == 3 and res["tried"] == 0 and res["auto"] == 0 and res["later"] == 14 and not H.query("PDFAUTO", "6200") and any("[確認] ネットワークへの接続に、続けて 3回、失敗しました(URLError)" in x for x in lines), (res, lines)
+    def broken(u, timeout=60):   # 窓口は HTTP 404。Europe PMC の記録は、オープンアクセス。Europe PMC の PDF の場所は、HTML のページを返す
+        if "oa.fcgi" in u: raise urllib.error.HTTPError(u, 404, "Not Found", {}, None)
+        if "webservices/rest/search?query=PMCID:" in u: return json.dumps({"resultList": {"result": [{"pmcid": re.search(r"PMCID:(PMC\d+)", u).group(1), "isOpenAccess": "Y"}]}}).encode()
+        return b"<html><title>Not available</title></html>"
+    lines.clear(); res = SPDF.run(Tok(), str(folder), get=broken, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    assert res["tried"] == 10 and res["auto"] == 0 and res["later"] == 4 and sum(res["fails"].values()) == 10 and len(res["fails"]) == 1 and "自動取得に、続けて 10件、失敗しました" in res["stopped"], (res, lines)
+    assert any(x == "自動取得(今回): 試した 10件 → 取得 0件、オープンアクセスの対象外 0件、失敗 10件" for x in lines) and any(x.startswith("    自動取得に失敗の理由 10件: PMC の窓口の応答 HTTP 404。Europe PMC の応答は、PDF 以外の形式(") for x in lines)
+    assert any("内訳: PubMed Central に全文の登録がない論文 0件、オープンアクセスの対象外 0件、自動取得に失敗 10件、自動取得を試す前の論文 4件" in x for x in lines) and H.get("PDFAUTO", "62000001")["status"] == "取得に失敗"
+    assert H.get("PDFAUTO", "62000001")["tries"] == 1 and any("もう一度 ./fetch.sh を実行すると、自動取得の続きを行います(試す前の論文 4件、失敗が 3回より少ない論文 10件)" in x for x in lines)
+    # 同じ論文の自動取得は、3回まで。3回失敗した論文は、次の回から自動では試さない(一覧に、回数と理由が載る)
+    for _ in range(2): SPDF.run(Tok(), str(folder), get=broken, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    seen.clear(); lines.clear(); res = SPDF.run(Tok(), str(folder), get=lambda u, timeout=60: (seen.append(u), broken(u))[1], put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    t3 = {r["pmid"]: r for r in call("GET", "/admin/pdf-targets")[1]["targets"]}; n3 = sum(1 for r in t3.values() if r["pmid"].startswith("6200") and r["auto"]["tries"] == 3)
+    assert n3 == 10 and res["tried"] == 4, (n3, res)   # 4回目の実行は、3回失敗した 10件を除き、残りの 4件だけを試す
+    done3 = [r["pmid"] for r in t3.values() if r["auto"].get("tries") == 3]; seen.clear(); SPDF.run(Tok(), str(folder), get=lambda u, timeout=60: (seen.append(u), broken(u))[1], put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    assert done3 and not any(t3[p]["pmcid"] + "&" in u or u.endswith(t3[p]["pmcid"]) for p in done3 for u in seen), seen[:5]
+    wb = openpyxl.load_workbook(folder / "PDFを入手する論文の一覧.xlsx"); col = [r[12].value for r in wb["PDFを入手する論文"].iter_rows(min_row=4) if str(r[1].value).startswith("6200")]
+    assert any(str(x).startswith("取得に失敗 3回(PMC の窓口の応答 HTTP 404。Europe PMC の応答は、PDF 以外の形式(") for x in col), col[:3]
+    for k in range(1, 15): H.table().delete_item(Key={"pk": "CAND", "sk": f"P3#6200{k:04d}"}); H.table().delete_item(Key={"pk": "PDFAUTO", "sk": f"6200{k:04d}"})
     assert "@" not in (SPDF.OA + SPDF.EPMC + str(SPDF.UA)) and "email=" not in open(os.path.join(HERE, "..", "scripts", "sync_pdfs.py"), encoding="utf-8").read() and not any("@" in u for u in seen)   # 外部への問い合わせに、メールアドレスを含めない
     # 7. PubMed の書誌から、PMC の番号を読む。検索で登録する文献に、記録する
     xml = b'<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123456</PMID><Article><Journal><ISOAbbreviation>J</ISOAbbreviation><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue></Journal><ArticleTitle>T</ArticleTitle></Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="doi">10.1/z</ArticleId><ArticleId IdType="pmc">PMC777</ArticleId></ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>'

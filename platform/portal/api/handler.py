@@ -2834,7 +2834,7 @@ def pdf_targets(user=None, share=False, fill=0):
         if not r["need"]: continue
         r["pmcid"] = r["pmcid"] or (pmc.get(r["pmid"]) or {}).get("pmcid", ""); a = auto.get(r["pmid"]) or {}
         out.append({**{k: r[k] for k in ("pmid", "title", "authors", "journal", "year", "doi", "pmcid")}, "cqs": r["need"], "cq_titles": [titles[x] for x in r["need"]], "ai": "、".join(r["ai"]),
-                    "auto": {"status": a.get("status", ""), "reason": a.get("reason", ""), "at": a.get("at", "")}})
+                    "auto": {"status": a.get("status", ""), "reason": a.get("reason", ""), "at": a.get("at", ""), "ver": int(a.get("ver") or 1), "tries": int(a.get("tries") or 0)}})
     order = {c: i for i, c in enumerate(titles)}; out.sort(key=lambda r: (order.get(r["cqs"][0], 99), int(r["pmid"])))
     return {"targets": out, "remain": len(rows), "with_pdf": sum(1 for r in rows.values() if not r["need"]), "shared": shared, "by_cq": by_cq, "pmcid_left": len(todo),
             "share_left": sum(len(r["need"]) for r in rows.values() if r["have"] and r["need"])}
@@ -2850,7 +2850,7 @@ def pdf_list_xlsx(d):
     head = ["番号", "PMID", "保存するファイル名", "CQ・FRQ", "著者", "発行年", "雑誌", "タイトル", "DOI", "PubMed", "PubMed Central(無料で読める全文)", "AI の一次スクリーニング", "自動取得の結果"]; ws.append(head)
     for c in ws[3]: c.font = Font(bold=True)
     for i, r in enumerate(d["targets"], 1):
-        a = r.get("auto") or {}; res = (a.get("status", "") + (f"({a['reason']})" if a.get("reason") else "")) or ("PubMed Central の番号なし(自動取得の対象外)" if not r["pmcid"] else "自動取得の前")
+        a = r.get("auto") or {}; res = (a.get("status", "") + (f" {a['tries']}回" if a.get("status") == "取得に失敗" and a.get("tries") else "") + (f"({a['reason']})" if a.get("reason") else "")) or ("PubMed Central に全文の登録なし(自動取得の対象外)" if not r["pmcid"] else "自動取得の前")
         ws.append([i, r["pmid"], f"{r['pmid']}.pdf", "、".join(r["cq_titles"]), r["authors"], r["year"], r["journal"], r["title"], (f"https://doi.org/{r['doi']}" if r["doi"] else ""), f"https://pubmed.ncbi.nlm.nih.gov/{r['pmid']}/",
                    (f"https://pmc.ncbi.nlm.nih.gov/articles/{r['pmcid']}/" if r["pmcid"] else ""), r["ai"], res])
         for col in (9, 10, 11):
@@ -2872,7 +2872,7 @@ def pdf_list_xlsx(d):
 def pdf_admin(method, parts, body, user):
     # GET  /admin/pdf-targets                 PDF を用意する文献の一覧と件数(統括委員会。fetch.sh が呼ぶ)
     # POST /admin/pdf-targets {"fill": n}     同じ文献の PDF を、ほかの項目から写し、PMC の番号を、PubMed に問い合わせる(n件まで)
-    # POST /admin/pdf-results {"items": [{"pmid", "status", "reason"}]}   自動取得の結果を記録する
+    # POST /admin/pdf-results {"items": [{"pmid", "status", "reason", "ver"}]}   自動取得の結果を記録する(ver: 判定の版)
     # POST /admin/pdf-list                    一覧(Excel)を作り、受け取り用のアドレスを返す
     require(user, ROLE_ADMIN); sub = parts[1]
     if sub == "pdf-targets": return resp(200, pdf_targets(user, share=method == "POST", fill=min(int(body.get("fill") or 0), 200) if method == "POST" else 0))
@@ -2880,7 +2880,7 @@ def pdf_admin(method, parts, body, user):
         n = 0
         for it in body.get("items") or []:
             pm = re.sub(r"\D", "", str(it.get("pmid", "")))
-            if pm: put("PDFAUTO", pm, {"status": str(it.get("status", ""))[:40], "reason": str(it.get("reason", ""))[:200], "pmcid": str(it.get("pmcid", ""))[:20], "at": now()}); n += 1
+            if pm: put("PDFAUTO", pm, {"status": str(it.get("status", ""))[:40], "reason": str(it.get("reason", ""))[:300], "pmcid": str(it.get("pmcid", ""))[:20], "ver": int(it.get("ver") or 1), "tries": int(it.get("tries") or 0), "at": now()}); n += 1
         return resp(200, {"saved": n})
     if sub == "pdf-list" and method == "POST":
         d = pdf_targets(user); key = "admin/PDFを入手する論文の一覧.xlsx"

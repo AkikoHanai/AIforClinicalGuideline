@@ -21,7 +21,7 @@ Scope(SC-1〜SC-4)は、共有ドライブの Excel を Google スプレッド�
 注意: 共有ドライブのメンバーは、委員に限る(学生を含めない。委員以外に資料を見せない)。
 ポータルでは役割ごとに見える範囲を分けているが、ドライブのフォルダは、ドライブの共有設定で分ける(例: マニュアル/統括委員会 は統括委員会だけ)。
 文献選択の別添と Minds書類は、各委員の判定を、その段階を 2名が判定した後だけ載せる(2名独立)。"""
-import datetime, json, os, re, sys, time, urllib.request
+import datetime, json, os, re, sys, time, urllib.error, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 DRIVE_NAME = "CIPNガイドライン作成"
@@ -50,8 +50,27 @@ def drive_help(home=None):
 safe = lambda s: re.sub(r'[\\/:*?"<>|\n\r]', "_", str(s)).strip()[:80]
 
 
+NET_WAITS = (5, 15, 30)   # ファイルの受け取り・送りで、接続に失敗したとき、もう一度試すまでの待ち時間(秒)
+OFFLINE = "ネットワークに接続できません(このコンピューターのネットワーク)。Wi-Fi・VPN を確かめて、同じコマンドを、もう一度実行してください。済んだ内容は、残っています。"
+
+
+class Offline(Exception):
+    """ファイルの受け取り・送りの途中で、ネットワークに接続できない(名前の解決、接続、時間切れ)。"""
+
+
+def net_retry(fn, sleep=None):
+    """ファイルの受け取り・送り。接続の失敗(名前の解決、接続、時間切れ)は、待って、もう一度試す。それでも失敗したときは、Offline(呼び出し側が、短い説明を出して止める)。
+    サーバーが返した誤り(HTTP 403 など)は、そのまま伝える。"""
+    for i, w in enumerate(NET_WAITS + (None,)):
+        try: return fn()
+        except urllib.error.HTTPError: raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if w is None: raise Offline(OFFLINE) from None
+            print(f"  接続できません({type(e).__name__})。{w}秒後に、もう一度試します({i + 1}/{len(NET_WAITS)})", flush=True); (sleep or time.sleep)(w)
+
+
 def get_bytes(url):
-    return urllib.request.urlopen(url, timeout=120).read()
+    return net_retry(lambda: urllib.request.urlopen(url, timeout=120).read())
 
 
 def same_xlsx(a, b):
@@ -68,7 +87,7 @@ def same_xlsx(a, b):
 
 
 def put_bytes(url, data, content_type):
-    urllib.request.urlopen(urllib.request.Request(url, method="PUT", data=data, headers={"Content-Type": content_type}), timeout=120)
+    net_retry(lambda: urllib.request.urlopen(urllib.request.Request(url, method="PUT", data=data, headers={"Content-Type": content_type}), timeout=120))
 
 
 def doc_digest(data):
@@ -488,10 +507,12 @@ def main(argv, session=None, fetch=get_bytes, home=None):
             tok = session(email); sync(tok, drive, dry=opts["dry"], fetch=fetch, reset=opts["reset"])
             try:   # 論文 PDF の用意(フォルダの PDF をポータルに付ける、PMC のオープンアクセスの論文を自動で取得する、PDF を入手する論文の一覧を置く)。ここでの誤りは、文書の転送の結果に影響させない
                 import sync_pdfs; sync_pdfs.run(tok, Layout(drive).top(sync_pdfs.FOLDER), dry=opts["dry"], fetch=fetch)
-            except Exception as e: print("論文 PDF の用意に失敗しました(次の回に、もう一度行います):", type(e).__name__, e)
+            except Exception as e: print("論文 PDF の用意を、途中で止めました(次の ./fetch.sh で、続きを行います):", e if type(e).__name__ == "Offline" else f"{type(e).__name__} {e}")
         except SystemExit: raise
         except Exception as e:
-            if not opts["watch"]: raise
+            if not opts["watch"]:
+                if type(e).__name__ == "Offline": raise SystemExit(f"\n転送を、途中で止めました。{e}") from None   # ネットワークに接続できない(ポータルの呼び出し、ファイルの受け取り・送り)。長いエラーの表示を出さない
+                raise
             print("転送に失敗しました(次の回に再び試します):", e)
         if not opts["watch"]: return
         print(f"{opts['watch']}分後に、もう一度転送します(止めるときは Ctrl+C)"); time.sleep(opts["watch"] * 60)
