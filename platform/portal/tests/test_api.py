@@ -3470,11 +3470,32 @@ def test_pdfs_are_supplied_centrally_and_the_rest_is_listed(env, monkeypatch, tm
     assert SPDF.pmc_pdf("PMC9", gone("Y"), lambda s: None)[1] == "Europe PMC(オープンアクセス)" and SPDF.pmc_pdf("PMC9", gone("N"), lambda s: None) == (None, SPDF.NOT_OA)
     assert SPDF.pmc_pdf("PMC9", gone("Y", rec=False), lambda s: None) == (None, "PMC の窓口の応答 HTTP 404。Europe PMC に、この論文の記録は 0件")
     assert SPDF.pmc_pdf("PMC9", gone("Y", pdf=False), lambda s: None) == (None, "PMC の窓口の応答 HTTP 404。Europe PMC の応答は、PDF 以外の形式(<html><title>Not available</title></html>)")
-    html = lambda u, timeout=60: b"<!DOCTYPE html><html><body>This service has moved</body></html>" if "oa.fcgi" in u else (_ for _ in ()).throw(urllib.error.HTTPError(u, 503, "x", {}, None))
-    assert SPDF.pmc_pdf("PMC9", html, lambda s: None) == (None, "PMC の窓口の応答が、想定の形式(XML の OA)以外(<!DOCTYPE html><html><body>This service has moved</body></ht)。Europe PMC の記録の確認に失敗(HTTP 503)")
+    html = lambda u, timeout=60: b"<!DOCTYPE html><html><body>This service has moved</body></html>" if "oa.fcgi" in u else (_ for _ in ()).throw(urllib.error.HTTPError(u, 404, "x", {}, None))
+    assert SPDF.pmc_pdf("PMC9", html, lambda s: None) == (None, "PMC の窓口の応答が、想定の形式(XML の OA)以外(<!DOCTYPE html><html><body>This service has moved</body></ht)。Europe PMC の記録の確認に失敗(HTTP 404)")
+    # 6-2b. 本番の出力(2026-12-11)「PMC の窓口の応答 HTTP 404。Europe PMC の記録の確認に失敗(HTTP 503)」への対応
+    #   (a) Europe PMC の一時的な停止(HTTP 429・5xx)は、20秒と 60秒を待って、もう一度試す。それでも続くときは Busy(論文の失敗に数えない)
+    waits = []; n503 = []
+    def busy(k):
+        def g(u, timeout=60):
+            if "oa.fcgi" in u: raise urllib.error.HTTPError(u, 404, "Not Found", {}, None)
+            if "webservices/rest/search" in u:
+                n503.append(1)
+                if len(n503) <= k: raise urllib.error.HTTPError(u, 503, "Service Unavailable", {}, None)
+                return json.dumps({"resultList": {"result": [{"pmcid": "PMC9", "isOpenAccess": "Y", "fullTextUrlList": {"fullTextUrl": [{"availabilityCode": "OA", "documentStyle": "pdf", "site": "Europe_PMC", "url": "https://europepmc.org/articles/PMC9?pdf=render"}, {"availabilityCode": "OA", "documentStyle": "pdf", "site": "PubMedCentral", "url": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC9/pdf/x.pdf"}, {"availabilityCode": "S", "documentStyle": "pdf", "site": "Europe_PMC", "url": "https://europepmc.org/closed.pdf"}]}}]}}).encode()
+            n503.append(u); return make_pdf() if u == "https://europepmc.org/articles/PMC9?pdf=render" else b"<html>"
+        return g
+    assert SPDF.pmc_pdf("PMC9", busy(2), waits.append)[1] == "Europe PMC(オープンアクセス)" and [w for w in waits if w >= 20] == [20, 60]
+    assert [u for u in n503 if isinstance(u, str)] == ["https://europepmc.org/articles/PMC9?pdf=render"]   # (b) PDF の場所は、Europe PMC の記録にある場所(Europe PMC のオープンアクセスの PDF)を、先に使う
+    waits.clear(); n503.clear()
+    with pytest.raises(SPDF.Busy) as bz: SPDF.pmc_pdf("PMC9", busy(9), waits.append)
+    assert str(bz.value) == "HTTP 503" and [w for w in waits if w >= 20] == [20, 60] and len(n503) == 3
+    #   (c) PMC の窓口の応答を、続けて 3回、読めなかったら、その回の残りは、窓口に問い合わせない(理由には、窓口の最後の応答を残す)
+    seen2 = []; st = {}; g404 = lambda u, timeout=60: (seen2.append(u), gone("Y", pdf=False)(u))[1]
+    r5 = [SPDF.pmc_pdf("PMC9", g404, lambda s: None, st) for _ in range(5)]
+    assert sum(1 for u in seen2 if "oa.fcgi" in u) == 3 and st["oa_bad"] == 3 and len({r[1] for r in r5}) == 1 and r5[0][1].startswith("PMC の窓口の応答 HTTP 404。Europe PMC の応答は、PDF 以外の形式(")
     assert SPDF.pmc_pdf("PMC9", lambda u, timeout=60: b"<<<" if "oa.fcgi" in u else gone("N")(u), lambda s: None) == (None, SPDF.NOT_OA)   # 窓口の応答を読めないときも、Europe PMC の記録が「対象外」の論文は、取得しない
     # 以前の版(版 1)が「対象外」と記録した論文は、もう一度確かめる(以前の版は、窓口が HTML のページを返したときも「対象外」と記録した)
-    assert H.get("PDFAUTO", "61000005")["ver"] == 2 and SPDF.CHECK_VER == 2
+    assert H.get("PDFAUTO", "61000005")["ver"] == 3 and SPDF.CHECK_VER == 3
     # 6-3. 繰り返しを止める条件と、理由の集計: 接続の失敗が 3回続いたら止める(結果は記録しない)。取得の失敗が 10件続いたら止めて、理由ごとの件数を出す
     for k in range(1, 15): cand("P3", f"6200{k:04d}", "採用候補", pmcid=f"PMC62{k:02d}")
     down = lambda u, timeout=60: (_ for _ in ()).throw(urllib.error.URLError("nodename nor servname provided"))
@@ -3498,7 +3519,21 @@ def test_pdfs_are_supplied_centrally_and_the_rest_is_listed(env, monkeypatch, tm
     assert done3 and not any(t3[p]["pmcid"] + "&" in u or u.endswith(t3[p]["pmcid"]) for p in done3 for u in seen), seen[:5]
     wb = openpyxl.load_workbook(folder / "PDFを入手する論文の一覧.xlsx"); col = [r[12].value for r in wb["PDFを入手する論文"].iter_rows(min_row=4) if str(r[1].value).startswith("6200")]
     assert any(str(x).startswith("取得に失敗 3回(PMC の窓口の応答 HTTP 404。Europe PMC の応答は、PDF 以外の形式(") for x in col), col[:3]
+    # 6-4. 取得元の一時的な停止(HTTP 503)が続くときは、その回の自動取得を止める。論文の結果は、記録しない(失敗の回数に数えない)。本番の出力(2026-12-11)の、版 2 の失敗の記録は、回数に数えずに、もう一度試す
+    for k in range(1, 4): cand("P3", f"6300{k:04d}", "採用候補", pmcid=f"PMC63{k:02d}")
+    H.put("PDFAUTO", "63000001", {"status": "取得に失敗", "reason": "PMC の窓口の応答 HTTP 404。Europe PMC の記録の確認に失敗(HTTP 503)", "pmcid": "PMC6301", "ver": 2, "tries": 3})
+    def epmc503(u, timeout=60): raise urllib.error.HTTPError(u, 404 if "oa.fcgi" in u else 503, "x", {}, None)
+    lines.clear(); res = SPDF.run(Tok(), str(folder), get=epmc503, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    assert res["tried"] == 0 and res["auto"] == 0 and res["stopped"].startswith("取得元(Europe PMC)が、応答を一時的に止めています(HTTP 503。20秒と 60秒を待って、もう一度試した後)。自動取得を、ここで止めました。次の ./fetch.sh で、続きを行います。"), res
+    assert any(x.startswith("  [確認] 取得元(Europe PMC)が、応答を一時的に止めています") for x in lines) and H.get("PDFAUTO", "63000001")["ver"] == 2 and not H.get("PDFAUTO", "63000002")
+    def good(u, timeout=60):
+        if "oa.fcgi" in u: raise urllib.error.HTTPError(u, 404, "Not Found", {}, None)
+        if "webservices/rest/search?query=PMCID:" in u: return json.dumps({"resultList": {"result": [{"pmcid": re.search(r"PMCID:(PMC\d+)", u).group(1), "isOpenAccess": "Y"}]}}).encode()
+        return make_pdf()
+    seen.clear(); lines.clear(); res = SPDF.run(Tok(), str(folder), get=lambda u, timeout=60: (seen.append(u), good(u))[1], put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    assert res["auto"] == 7 and res["tried"] == 7 and not res["stopped"] and sum(1 for u in seen if "oa.fcgi" in u) == 3 and H.get("PAPER", "P3#63000001")["pdf_source"] == "Europe PMC(オープンアクセス)" and H.get("PDFAUTO", "63000001")["status"] == "取得済み", (res, lines)
     for k in range(1, 15): H.table().delete_item(Key={"pk": "CAND", "sk": f"P3#6200{k:04d}"}); H.table().delete_item(Key={"pk": "PDFAUTO", "sk": f"6200{k:04d}"})
+    for k in range(1, 4): H.table().delete_item(Key={"pk": "CAND", "sk": f"P3#6300{k:04d}"}); H.table().delete_item(Key={"pk": "PDFAUTO", "sk": f"6300{k:04d}"})
     assert "@" not in (SPDF.OA + SPDF.EPMC + str(SPDF.UA)) and "email=" not in open(os.path.join(HERE, "..", "scripts", "sync_pdfs.py"), encoding="utf-8").read() and not any("@" in u for u in seen)   # 外部への問い合わせに、メールアドレスを含めない
     # 7. PubMed の書誌から、PMC の番号を読む。検索で登録する文献に、記録する
     xml = b'<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123456</PMID><Article><Journal><ISOAbbreviation>J</ISOAbbreviation><JournalIssue><PubDate><Year>2024</Year></PubDate></JournalIssue></Journal><ArticleTitle>T</ArticleTitle></Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="doi">10.1/z</ArticleId><ArticleId IdType="pmc">PMC777</ArticleId></ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>'

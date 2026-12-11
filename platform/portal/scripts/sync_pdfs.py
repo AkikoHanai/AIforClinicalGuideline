@@ -6,6 +6,7 @@ fetch.sh が、文書の転送の後に呼ぶ。単独でも実行できる(pyth
 対象: タイトルスクリーニングの後に残る文献(AI の除外でも、委員の結果の除外でもない文献)と、「論文」に登録した文献。同じ文献が 2つの項目にあるときは、1件。
 PDF を付けても、「論文」への登録の状態は変わらない(スクリーニングの途中の文献は、時期③の対象に数えない)。
 自動で取得するのは、オープンアクセスの論文だけ(PMC のオープンアクセスの窓口が、PDF の場所を返す論文。窓口の応答を読めないときは、Europe PMC の記録が、オープンアクセスと示す論文)。
+本番の出力(2026-12-11): PMC の窓口の応答は、毎回 HTTP 404。Europe PMC の記録の確認は、6件に応答した後、HTTP 503(一時的な停止)。このため、取得は、Europe PMC が主な経路になる。
 外部への問い合わせには、PMC の番号だけを送る(メールアドレス、氏名、項目の名称は、送らない)。"""
 import io, json, os, re, shutil, sys, tarfile, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
@@ -20,12 +21,19 @@ EPMC_REC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID:
 EPMC = "https://europepmc.org/backend/ptpmcrender.fcgi?accid={}&blobtype=pdf"        # Europe PMC(PMC のオープンアクセスの論文を、同じ番号で公開している)
 UA = {"User-Agent": "jascc-gl-portal/1.0"}
 NOT_OA = "オープンアクセスの対象外(PubMed Central のページから、手作業で保存できる)"
+OA_SKIP = 3     # PMC の窓口の応答を、続けてこの回数、読めなかったら、その回の残りは、窓口に問い合わせない(本番の出力 2026-12-11: 窓口の応答は、毎回 HTTP 404)
+BUSY_WAITS = (20, 60)   # 取得元が、応答を一時的に止めたとき(HTTP 429・5xx)、もう一度試すまでの待ち時間(秒)。それでも続くときは、その回の自動取得を止める(論文の失敗には、数えない)
+EPMC_PACE = 1.0   # Europe PMC への問い合わせの間隔(秒)
 TRY_MAX = 3     # 同じ論文の自動取得を試す回数の上限(この回数、失敗した論文は、次の回から自動では試さない。一覧に、理由と一緒に載る)
-CHECK_VER = 2   # 自動取得の判定の版。「対象外」の記録は、この版で確かめた論文だけ、次の回から除く(以前の版の記録は、もう一度確かめる。以前の版は、窓口が HTML のページを返したときも「対象外」と記録した)
+CHECK_VER = 3   # 自動取得の判定の版。「対象外」と「失敗の回数」の記録は、この版で確かめた論文だけ、次の回に使う(以前の版の記録は、もう一度確かめる。版 1 は、窓口が HTML のページを返したときも「対象外」と記録した。版 2 は、Europe PMC の一時的な停止(HTTP 503)を、論文の失敗に数えた)
 
 
 class Net(Exception):
     """ネットワークに接続できない(名前の解決、接続、時間切れ)。論文ごとの結果には、記録しない(次の実行で、もう一度試す)。"""
+
+
+class Busy(Exception):
+    """取得元のサーバーが、応答を一時的に止めている(HTTP 429・5xx)。論文ごとの結果には、記録しない(次の実行で、もう一度試す)。"""
 
 
 def http_get(url, timeout=60):
@@ -43,12 +51,17 @@ def pdf_in_tgz(data):
         return tf.extractfile(max(ms, key=lambda m: m.size)).read() if ms else None
 
 
-def fetch_url(get, url, **kw):
-    """取得する。接続の失敗は Net。サーバーが返した誤り(HTTP 404 など)は、番号を付けた ValueError。"""
-    try: return get(url, **kw)
-    except urllib.error.HTTPError as e: raise ValueError(f"HTTP {e.code}") from None
-    except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:   # 理由の表示には、誤りの種類の名前を使う(例: URLError gaierror = 名前の解決に失敗、URLError SSLCertVerificationError = 証明書の確認に失敗)
-        raise Net(type(e).__name__ + (" " + type(e.reason).__name__ if isinstance(getattr(e, "reason", None), Exception) else "")) from None
+def fetch_url(get, url, sleep=time.sleep, waits=BUSY_WAITS, **kw):
+    """取得する。接続の失敗は Net。サーバーが返した誤り(HTTP 404 など)は、番号を付けた ValueError。
+    一時的な停止(HTTP 429・5xx)は、waits の秒数を待って、もう一度試す。それでも続くときは、Busy。"""
+    for w in tuple(waits) + (None,):
+        try: return get(url, **kw)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 and e.code < 500: raise ValueError(f"HTTP {e.code}") from None
+            if w is None: raise Busy(f"HTTP {e.code}") from None
+            sleep(w)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:   # 理由の表示には、誤りの種類の名前を使う(例: URLError gaierror = 名前の解決に失敗、URLError SSLCertVerificationError = 証明書の確認に失敗)
+            raise Net(type(e).__name__ + (" " + type(e.reason).__name__ if isinstance(getattr(e, "reason", None), Exception) else "")) from None
 
 
 def head(body):
@@ -57,20 +70,23 @@ def head(body):
 
 
 def err_name(e):
-    return str(e) if isinstance(e, ValueError) and str(e).startswith("HTTP ") else type(e).__name__
+    return str(e) if isinstance(e, (ValueError, Busy)) and str(e).startswith("HTTP ") else type(e).__name__
 
 
-def pmc_pdf(pmcid, get=http_get, sleep=time.sleep):
-    """PubMed Central のオープンアクセスの論文の PDF を取得する。戻り値: (PDF のバイト列 または None, 取得元 または 取得に失敗した理由)。ネットワークに接続できないときは、Net。
-    1. PMC のオープンアクセスの窓口に問い合わせる。窓口が「対象外」と答えた論文は、取得しない
+def pmc_pdf(pmcid, get=http_get, sleep=time.sleep, st=None):
+    """オープンアクセスの論文の PDF を取得する。戻り値: (PDF のバイト列 または None, 取得元 または 取得に失敗した理由)。ネットワークに接続できないときは Net、取得元(Europe PMC)が応答を一時的に止めているときは Busy。
+    st: 1回の実行の中で引き継ぐ記録({"oa_bad": PMC の窓口の応答を、続けて読めなかった回数})。
+    1. PMC のオープンアクセスの窓口に問い合わせる(続けて OA_SKIP 回、読めなかったときは、その回の残りは、問い合わせない)。窓口が「対象外」と答えた論文は、取得しない
     2. 窓口が返した場所から、PDF(または PDF を含む圧縮ファイル)を取得する
-    3. 2 で PDF を得られなかったときは、Europe PMC から取得する
-    4. 窓口の応答を読めなかったとき(窓口の側の変更・停止)は、Europe PMC の記録で、オープンアクセスの論文と確かめてから、Europe PMC から取得する"""
-    oa = False; why = ""; root = None
-    try: sleep(0.4); body = fetch_url(get, OA.format(pmcid)); root = ET.fromstring(body)
-    except ET.ParseError: why = f"PMC の窓口の応答が、想定の形式(XML の OA)以外({head(body)})"
-    except ValueError as e: why = f"PMC の窓口の応答 {e}"
-    if root is not None and root.tag != "OA": why = f"PMC の窓口の応答が、想定の形式(XML の OA)以外({head(body)})"; root = None   # HTML のページ(案内、移転の知らせ)を、「対象外」と数えない
+    3. 2 で PDF を得られなかったとき、または、窓口の応答を読めなかったときは、Europe PMC の記録で、オープンアクセスの論文と確かめてから、Europe PMC から取得する(記録にある PDF の場所、次に、PMC の番号で決まる場所)"""
+    st = st if st is not None else {}; oa = False; why = ""; root = None
+    if st.get("oa_bad", 0) < OA_SKIP:
+        try: sleep(0.4); body = fetch_url(get, OA.format(pmcid), sleep, waits=()); root = ET.fromstring(body)
+        except ET.ParseError: why = f"PMC の窓口の応答が、想定の形式(XML の OA)以外({head(body)})"
+        except (ValueError, Busy) as e: why = f"PMC の窓口の応答 {e}"
+        if root is not None and root.tag != "OA": why = f"PMC の窓口の応答が、想定の形式(XML の OA)以外({head(body)})"; root = None   # HTML のページ(案内、移転の知らせ)を、「対象外」と数えない
+        st["oa_bad"] = 0 if root is not None else st.get("oa_bad", 0) + 1; st["oa_why"] = why
+    else: why = st.get("oa_why", "")   # 窓口への問い合わせを止めた後も、理由には、窓口の最後の応答を残す
     if root is not None:
         err = root.find(".//error"); links = {x.get("format"): x.get("href", "") for x in root.findall(".//record/link")}
         if err is not None and err.get("code") in ("idIsNotOpenAccess", "idDoesNotExist"): return None, NOT_OA
@@ -81,25 +97,33 @@ def pmc_pdf(pmcid, get=http_get, sleep=time.sleep):
             for fmt in ("pdf", "tgz"):
                 if not links.get(fmt): continue
                 try:
-                    sleep(0.4); data = fetch_url(get, links[fmt].replace("ftp://ftp.ncbi.nlm.nih.gov/", "https://ftp.ncbi.nlm.nih.gov/"), timeout=180)
+                    sleep(0.4); data = fetch_url(get, links[fmt].replace("ftp://ftp.ncbi.nlm.nih.gov/", "https://ftp.ncbi.nlm.nih.gov/"), sleep, waits=(), timeout=180)
                     if fmt == "tgz": data = pdf_in_tgz(data)
                     if is_pdf(data): return data, "PubMed Central(オープンアクセス)"
                     why = "PMC の配布ファイルは、PDF 以外の形式だけ"
                 except Net: raise
                 except Exception as e: why = f"PMC の配布ファイルの取得に失敗({err_name(e)})"
-    if not oa:
-        try: sleep(0.4); rec = ((json.loads(fetch_url(get, EPMC_REC.format(pmcid))).get("resultList") or {}).get("result") or [{}])[0]
-        except Net: raise
-        except Exception as e: return None, f"{why}。Europe PMC の記録の確認に失敗({err_name(e)})"
-        if str(rec.get("pmcid", "")).upper() != pmcid.upper(): return None, f"{why}。Europe PMC に、この論文の記録は 0件"
-        if rec.get("isOpenAccess") != "Y": return None, NOT_OA
-    try:
-        sleep(0.4); data = fetch_url(get, EPMC.format(pmcid), timeout=180)
-        if is_pdf(data): return data, "Europe PMC(オープンアクセス)"
-        why = (why + "。" if why else "") + f"Europe PMC の応答は、PDF 以外の形式({head(data)})"
-    except Net: raise
-    except Exception as e: why = (why + "。" if why else "") + f"Europe PMC からの取得に失敗({err_name(e)})"
-    return None, why or "PDF の取得に失敗"
+    # Europe PMC: 記録で、オープンアクセスの論文と確かめる(PMC の窓口が、オープンアクセスと答えた論文も、PDF の場所を得るために、記録を読む)
+    add = lambda x: (why + "。" if why else "") + x
+    try: sleep(EPMC_PACE); rec = ((json.loads(fetch_url(get, EPMC_REC.format(pmcid), sleep)).get("resultList") or {}).get("result") or [{}])[0]
+    except (Net, Busy): raise
+    except Exception as e:
+        if not oa: return None, add(f"Europe PMC の記録の確認に失敗({err_name(e)})")
+        rec = {"pmcid": pmcid}   # PMC の窓口が、オープンアクセスと答えた論文: 記録を読めなくても、PMC の番号で決まる場所から取得する
+    if str(rec.get("pmcid", "")).upper() != pmcid.upper():
+        if not oa: return None, add("Europe PMC に、この論文の記録は 0件")
+        rec = {}
+    elif not oa and rec.get("isOpenAccess") != "Y": return None, NOT_OA
+    urls = [u.get("url", "") for u in ((rec.get("fullTextUrlList") or {}).get("fullTextUrl") or []) if u.get("documentStyle") == "pdf" and u.get("availabilityCode") == "OA" and u.get("site") == "Europe_PMC" and str(u.get("url", "")).startswith("https://europepmc.org/")]
+    last = ""
+    for url in list(dict.fromkeys(urls + [EPMC.format(pmcid)])):
+        try:
+            sleep(EPMC_PACE); data = fetch_url(get, url, sleep, timeout=180)
+            if is_pdf(data): return data, "Europe PMC(オープンアクセス)"
+            last = f"Europe PMC の応答は、PDF 以外の形式({head(data)})"
+        except (Net, Busy): raise
+        except Exception as e: last = f"Europe PMC からの取得に失敗({err_name(e)})"
+    return None, add(last or "PDF の取得に失敗")
 
 
 def attach(tok, pmid, cqs, data, source, put):
@@ -144,12 +168,14 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
         n, b = attach(tok, r["pmid"], r["cqs"], data, "統括委員長が用意", put); bad += b
         if n: placed += 1; need.pop(r["pmid"]); shutil.move(path, os.path.join(done_dir, f))
     # 2. PubMed Central のオープンアクセスの論文の、自動取得
-    tried = 0; net = fail = 0; stopped = ""; cur = lambda a: int((a or {}).get("ver") or 1) >= CHECK_VER   # この版の判定で記録した結果
+    tried = 0; net = fail = 0; stopped = ""; st = {}; cur = lambda a: int((a or {}).get("ver") or 1) >= CHECK_VER   # この版の判定で記録した結果
     not_oa = lambda a: (a or {}).get("status") == "自動取得の対象外" and cur(a); tries = lambda a: int((a or {}).get("tries") or 0) if cur(a) and (a or {}).get("status") == "取得に失敗" else 0
     wait = [r for r in need.values() if r.get("pmcid") and not not_oa(r.get("auto")) and tries(r.get("auto")) < TRY_MAX]
     for r in ([] if dry else wait):
         if got >= limit or tried >= limit * 2: break
-        try: data, why = pmc_pdf(r["pmcid"], get, sleep)
+        try: data, why = pmc_pdf(r["pmcid"], get, sleep, st)
+        except Busy as e:   # 取得元が、応答を一時的に止めている: この論文の結果は記録しない(失敗の回数に数えない)。この回の自動取得を止める
+            stopped = f"取得元(Europe PMC)が、応答を一時的に止めています({e}。{BUSY_WAITS[0]}秒と {BUSY_WAITS[1]}秒を待って、もう一度試した後)。自動取得を、ここで止めました。次の ./fetch.sh で、続きを行います。"; break
         except Net as e:   # ネットワークに接続できない: この論文の結果は記録しない。続けて失敗したら、止める
             net += 1
             if net >= NET_STOP: stopped = f"ネットワークへの接続に、続けて {NET_STOP}回、失敗しました({e})。自動取得を、ここで止めました。Wi-Fi・VPN を確かめて、もう一度 ./fetch.sh を実行してください。"; break
