@@ -3409,7 +3409,8 @@ def test_chair_registers_a_members_mail_address_in_advance(env, monkeypatch, tmp
         web = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); html = open(os.path.join(HERE, "..", "web", "index.html"), encoding="utf-8").read()
         assert all(t in web for t in ("あらかじめ登録(アカウントの作成の前)", "data-delpre", "r.pre_added", "/pre/${encodeURIComponent(d.dataset.pre)}", "統括委員会が「変更」でメールアドレスをあらかじめ登録した委員は、Sign up の後の初回のログインで、その場で登録される。"))
         assert "統括委員長に、このメールアドレスを連絡してください" not in web and "そのメールアドレスを連絡してください" not in html and "パスワードは、12文字以上で、英大文字・英小文字・数字を、それぞれ 1字以上入れてください。" in html
-        src = open(os.path.join(HERE, "..", "scripts", "admin_user.py"), encoding="utf-8").read() + open(os.path.join(HERE, "..", "api", "handler.py"), encoding="utf-8").read(); assert "fukuoka" not in src and "fukuoka" not in web + html   # 委員のメールアドレスは、プログラムに書かない
+        src = open(os.path.join(HERE, "..", "scripts", "admin_user.py"), encoding="utf-8").read() + open(os.path.join(HERE, "..", "api", "handler.py"), encoding="utf-8").read()
+        assert set(re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", src + web + html)) <= {"no-reply@verificationemail.com"}   # 委員のメールアドレスは、プログラムに書かない(書いてよいのは、AWS の確認コードのメールの差出人だけ)
     finally:
         H.USER_POOL = ""
 
