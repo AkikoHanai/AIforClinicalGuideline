@@ -74,9 +74,8 @@ class PortalStack(Stack):
         fn.add_to_role_policy(iam.PolicyStatement(actions=["lambda:InvokeFunction"], resources=[f"arn:aws:lambda:{self.region}:{self.account}:function:*"]))
         fn.add_to_role_policy(iam.PolicyStatement(actions=["cognito-idp:AdminCreateUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminListGroupsForUser", "cognito-idp:AdminGetUser"],
                                                   resources=[pool.user_pool_arn]))
-        # メールの通知(統括委員長の決定 2026-12-10): ポータルが、委員に、協議の依頼・投票の開始・新しい作業を、メールで知らせる(Amazon SES)。1時間ごとに、新しい依頼がある委員にだけ、まとめて 1通
+        # お知らせの一覧(統括委員長の決定 2026-12-11): ポータルは、メールを送らない(送信の権限を、付けない)。1時間ごとに、委員ごとの知らせる内容を集計し、統括委員会の画面「お知らせの送信」に出す。統括委員長が、自分のメールソフトから送る
         fn.add_environment("SITE_URL", site)
-        fn.add_to_role_policy(iam.PolicyStatement(actions=["ses:SendEmail", "ses:SendRawEmail"], resources=["*"]))
         events.Rule(self, "NotifyHourly", schedule=events.Schedule.rate(Duration.hours(1)), targets=[targets.LambdaFunction(fn, event=events.RuleTargetInput.from_object({"task": "notify"}), retry_attempts=0)])
 
         api = apigw.HttpApi(self, "HttpApi", api_name=name,

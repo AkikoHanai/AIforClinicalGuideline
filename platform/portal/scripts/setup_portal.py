@@ -115,14 +115,14 @@ def prepare_step(email):
 
 def main(email=None):
     import admin_user, upload_docs, import_soron2023, import_search_reference, ai_model, mail_setup
-    mail = {}   # メールの通知の設定の確認の行(最後の確認に加える)
+    mail = {}   # お知らせの送信の確認の行(最後の確認に加える)
     steps = [("企画書の項目と担当", lambda: admin_user.seed(email)), ("委員の記録(企画書の名簿から作成)と、アカウントの登録", lambda: admin_user.migrate_users(email)), ("手順書", lambda: upload_docs.main(email)), ("2023年版の総論", lambda: import_soron2023.main(email)),
              ("2023年版の CQ の記述", lambda: admin_user.gl2023(os.path.join(ROOT, "data", "gl2023", "etd_2023.json"), email)),
              ("検索の参考資料", lambda: import_search_reference.main(email)), ("アウトカム CIPN", lambda: admin_user.outcomes(email)),
              ("AI のモデルの確認(AWS の一覧にあるモデルを、実際に呼んで確かめ、ポータルに記録する)", lambda: ai_model.main(email)),
              ("文献の検索と、AI の一次スクリーニング(タイトル・抄録の規則)", lambda: search_step(email)),
              ("書類の用意(採用候補の「論文」への登録、抄録からの研究特性と SR-5 の AI下書き、SR-8 の AI下書き、推奨文案の AI下書き)", lambda: prepare_step(email)),
-             ("メールの通知(送信元のアドレスの確認、AWS への申請、確認のメール)", lambda: mail.update(res=mail_setup.main(email, show=False)))]
+             ("お知らせの送信(ポータルは、メールを送らない。以前の版の送信元の登録を除き、統括委員長が送る相手と文面の一覧を作る)", lambda: mail.update(res=mail_setup.main(email, show=False)))]
     failed = []
     offline = lambda e: isinstance(e, (admin_user.Offline,) + admin_user.NET_ERRORS) or (isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError))   # AWS に接続できない(ネットワーク)
     stop = lambda name: (print(f"\n「{name}」で止めました。{admin_user.OFFLINE}\nもう一度 ./setup_portal.sh を実行すると、残りを行います。"), 1)[1]

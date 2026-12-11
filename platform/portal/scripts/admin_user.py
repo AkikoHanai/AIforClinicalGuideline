@@ -206,21 +206,30 @@ def email_arg(argv):
 
 
 def pool_users():
-    """利用者プールの全利用者: [{email, name, groups}]"""
+    """利用者プールの全利用者: [{email, name, groups, status}]。status は、Cognito のアカウントの状態(UNCONFIRMED: 確認コードの入力の前)"""
     out, kw = [], {}
     while True:
         r = idp.list_users(UserPoolId=OUT["UserPoolId"], **kw)
         for u in r["Users"]:
             at = {a["Name"]: a["Value"] for a in u.get("Attributes", [])}
             gs = [g["GroupName"] for g in idp.admin_list_groups_for_user(UserPoolId=OUT["UserPoolId"], Username=u["Username"])["Groups"]]
-            out.append({"email": at.get("email", u["Username"]), "name": at.get("name", ""), "groups": gs})
+            out.append({"email": at.get("email", u["Username"]), "name": at.get("name", ""), "groups": gs, "status": u.get("UserStatus", "")})
         if "PaginationToken" not in r: return out
         kw = {"PaginationToken": r["PaginationToken"]}
 
 
+def user_state(u):
+    """アカウントが、ログインのどこまで進んだか(Cognito の状態と、役割の有無から)と、次に誰が何をするか。"""
+    if u.get("status") == "UNCONFIRMED": return "確認コードの入力の前 → 本人が、メール(差出人 no-reply@verificationemail.com)の確認コードを、Sign up の画面に入力する"
+    if u.get("status") in ("FORCE_CHANGE_PASSWORD", "RESET_REQUIRED"): return "パスワードの設定の前 → 本人が、ログインの画面で、パスワードを設定する"
+    if not u["groups"]: return "氏名の登録の前 → 統括委員長が、ポータルの「利用者」で、その委員の行の「変更」を押し、「アカウントを登録する」に、このメールアドレスを入れて「保存」を押す(本人が、委員の一覧から氏名を選んでもよい)"
+    return "登録済み(ログインすると、画面が開く)"
+
+
 def users_help():
     us = pool_users()
-    return f"利用者プール {OUT['UserPoolId']} の利用者({len(us)}人):\n" + "\n".join(f"  {u['email']}  {u['name']}  {'・'.join(u['groups']) or '(グループなし)'}" for u in us) if us else \
+    return f"利用者プール {OUT['UserPoolId']} の利用者({len(us)}人):\n" + "\n".join(f"  {u['email']}  {u['name']}  {'・'.join(u['groups']) or '(グループなし)'}\n      状態: {user_state(u)}" for u in us) + \
+        "\n一覧にメールアドレスがない委員は、Sign up が済んでいません(パスワードは、12文字以上で、英大文字・英小文字・数字を、それぞれ 1字以上)。" if us else \
         f"利用者プール {OUT['UserPoolId']} に、利用者がいません。次で統括委員長の利用者を作ってください:\n  python3 platform/portal/scripts/admin_user.py <メールアドレス> 華井明子"
 
 

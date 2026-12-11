@@ -951,6 +951,9 @@ def test_admin_user_resolves_email_and_lists_pool_users(tmp_path, monkeypatch, c
         with pytest.raises(SystemExit) as e: AU.reset_password("nobody@example.org")
         assert "nobody@example.org" in str(e.value) and "akiko@example.ac.jp" in str(e.value)
         assert "akiko@example.ac.jp" in AU.users_help() and "統括委員会" in AU.users_help()
+        # --users は、アカウントごとに、ログインのどこまで進んだかと、次に誰が何をするかを出す(統括委員長の指示 2026-12-11「まず入れないとクレームきてるので至急対応を」)
+        h = AU.users_help(); assert "状態: 登録済み(ログインすると、画面が開く)" in h and AU.user_state({"status": "CONFIRMED", "groups": []}).startswith("氏名の登録の前 → 統括委員長が、ポータルの「利用者」で、その委員の行の「変更」を押し、「アカウントを登録する」に") and "パスワードは、12文字以上で、英大文字・英小文字・数字を、それぞれ 1字以上" in h
+        assert AU.user_state({"status": "UNCONFIRMED", "groups": []}).startswith("確認コードの入力の前 → 本人が、メール(差出人 no-reply@verificationemail.com)") and AU.user_state({"status": "FORCE_CHANGE_PASSWORD", "groups": ["SR委員"]}).startswith("パスワードの設定の前")
         # 設定した直後のログイン試験、大文字・小文字の違い、無効・未確認・メール未確認の利用者
         cl = cog.create_user_pool_client(UserPoolId=pool, ClientName="c", ExplicitAuthFlows=["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"])["UserPoolClient"]["ClientId"]; AU.OUT["ClientId"] = cl
         assert AU.login_test("akiko@example.ac.jp", "Abcdefghijkl1")[0] is True and AU.login_test("akiko@example.ac.jp", "Wrong-password1")[0] is False
@@ -1460,7 +1463,7 @@ def test_member_manuals_state_only_decided_facts():
     for i, ngs in {1: ("二次 判定する文献", "PMID を入力欄に入れる", "SR-5 個別研究評価", "SR-8 エビデンス総体", "投票する"), 2: ("AI 採用候補", "研究特性を編集", "SR-8 エビデンス総体", "投票する"), 3: ("AI 採用候補", "二次 判定する文献", "SR-5 の単純合計を入力", "投票する"),
                    4: ("AI 採用候補", "二次 判定する文献", "研究特性を編集", "投票する"), 5: ("AI 採用候補", "二次 判定する文献", "研究特性を編集", "投票する"), 6: ("AI 採用候補", "二次 判定する文献", "研究特性を編集", "入力欄に写す")}.items():
         for ng in ngs: assert ng not in PD[i], (i, ng)
-    op = docs["1_操作マニュアル.docx"]; assert "4. 作業の順番" in op and "3. ポータルからのお知らせ(メール)" in op and "1時間ごとにまとめて 1通" in op and "投票する" not in op and "AI 採用候補" not in op and all(f"時期{m}" in op for m in "①②③④⑤⑥") and "残りがある最初の時期の作業が出ます" in op
+    op = docs["1_操作マニュアル.docx"]; assert "4. 作業の順番" in op and "3. 統括委員長からのお知らせ(メール)" in op and "ポータルの一覧(1時間ごとに、記録から作成)を確かめて、自分のメールソフトから送ります" in op and "ポータルは、次のときに" not in op and "1時間ごとにまとめて 1通" not in op and "投票する" not in op and "AI 採用候補" not in op and all(f"時期{m}" in op for m in "①②③④⑤⑥") and "残りがある最初の時期の作業が出ます" in op
     assert "担当の先生 2名の判定が同じとき、その判定が結果になります" in PD[1] and "担当の先生 2名の判定が同じとき、その判定が結果になります" in PD[2] and "担当の先生 2名の承認の内容が同じとき、確定します" in PD[3] and "担当の先生 2名の承認の内容が同じとき、確定します" in PD[4] and "0 と -1 の 2段階で評価します" in PD[3]
     lens = {1: len(PD[1].split("\n4.2 AI の一次スクリーニングの規則\n")[0]), **{i: len(PD[i]) for i in range(2, 7)}}
     assert all(lens[i] < lim for i, lim in {1: 2900, 2: 2300, 3: 2500, 4: 1200, 5: 1200, 6: 1600}.items()), lens   # 長くしない(時期①は、規則の表(4.2。語の一覧)を除いて数える。時期⑤は、2026-12-10 に「3. 共同で作成するとき」を加えた)
@@ -1471,7 +1474,7 @@ def test_member_manuals_state_only_decided_facts():
         for ng in ("統括委員長が行い", "検索を実行", "推奨文案と解説の下書き", "タイトルの選別", "タイトルフィルタ", "COI 申告書", "メールでお知らせ", "状況を聞き", "アウトカムを理由に"): assert ng not in t, (n, ng)   # 根拠のない記載を書かない
     assert "SR-5" not in docs["3_SR委員長の業務手順.docx"] and "第三者としてのご意見" in docs["3_SR委員長の業務手順.docx"]
     for it in plan_["SR項目"] + plan_["FRQ項目"]: assert it["名称"] in sr and "・".join(H.full_names(it["担当"]) + (["公募"] if it.get("公募") else [])) in sr, it["名称"]     # 誰が担当かを、名簿の氏名(フルネーム)で示す
-    assert all(len(t) < (2100 if n.startswith("1_") else 1700) for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}   # 長くしない(操作マニュアルは、2026-12-10 に「3. ポータルからのお知らせ(メール)」を加えた)
+    assert all(len(t) < (2100 if n.startswith("1_") else 1700) for n, t in members.items() if not n.startswith("4_")), {n: len(t) for n, t in members.items()}   # 長くしない(操作マニュアルは、2026-12-10 に「3. お知らせ(メール)」の節を加えた)
     # 投票の手順書(時期⑥)は、誰が開始し、誰が投票し、誰が終了し、何が決まるかを書く(統括委員長の指摘 2026-12-07)。「会議は開きません」は誤り
     for must in ("統括委員会が、全ての CQ の EtD の提出(投票可能)と、委員の COI を確認して、投票を開始します", "参加した委員(1〜5 のどれかに投票した委員)が、投票者の 75% 以上。棄権は、参加の人数の外です", "投票者は、統括委員会が COI を確認した、統括委員会と作成グループの委員です", "統括委員会が、投票を終了します", "ポータルが、CQ ごとに票を集計し、推奨の強さの成立を判定します",
                  "最多の選択肢が、棄権を除いた票の 80% 以上", "不成立の CQ は、統括委員会が、次の回の投票を開始します", "FRQ の 5項目は、投票の対象外です"): assert must in PD[6], must
@@ -3224,7 +3227,7 @@ def test_creation_record_is_grouped_and_shown_100_rows_at_a_time(env, monkeypatc
     n0 = len(H.query("AUDIT"))
     # 1. 区分: 設定による登録、AI の下書きの作成、PDF の用意と閲覧、出力、メール、転送は、そのほかの記録。判定・承認・提出・投票・登録・協議の結論は、委員の作業と決定
     G = H.audit_group
-    for act in ("手順書の登録", "SR-5の下書きを作成", "AI のタイトルスクリーニング", "PDF の添付", "PDFの閲覧", "共有ドライブへの転送", "メールの通知", "検索の実行", "Minds書類の出力", "2023年版総論の取り込み"): assert G({"action": act}) == "other", act
+    for act in ("手順書の登録", "SR-5の下書きを作成", "AI のタイトルスクリーニング", "PDF の添付", "PDFの閲覧", "共有ドライブへの転送", "お知らせの送信の記録", "送信元の登録の削除", "メールの通知", "検索の実行", "Minds書類の出力", "2023年版総論の取り込み"): assert G({"action": act}) == "other", act
     for act in ("スクリーニングの判定(一次)", "スクリーニングの協議の結論(一次)", "論文の登録", "研究特性の承認", "SR-5の提出", "SR-5の確定(照合)", "SR-8の承認", "EtDの更新", "投票", "投票の開始", "総論の原稿の提出", "Word・Excel の取り込み", "CQの更新", "アカウントの登録"): assert G({"action": act}) == "work", act
     assert G({"action": "スクリーニング対象の取り込み", "detail": "出典 検索(PubMed)。追加 17件"}) == "other" and G({"action": "スクリーニング対象の取り込み", "detail": "出典 ハンドサーチ。追加 1件"}) == "work"
     assert G({"action": "論文の登録", "src": "設定"}) == "other" and G({"action": "SR のやり直し", "src": "設定"}) == "work" and G({"action": "総論の原稿の更新(共有ドライブでの編集を反映)", "src": "設定"}) == "work"
@@ -3345,120 +3348,126 @@ def test_saved_pdfs_are_matched_by_doi_and_title_and_pages_open_ten_at_a_time(en
     assert "urlopen" not in src and "requests" not in src and "exec python3 platform/portal/scripts/pdf_open.py" in sh and os.access(os.path.join(HERE, "..", "..", "..", "pdf_open.sh"), os.X_OK)   # ページを開くだけで、PDF を取得しない
 
 
-def test_mail_notification_reaches_members_hourly(env, monkeypatch):
-    """メールの通知(統括委員長の指摘 2026-12-10:「決定６は通知が意味をなしてなくない？？」「架空でなくて個々人がどういう動きになるか再度確認を」。決定: 自動でメールを送る、協議が要る全ての場面、投票の開始、作業の対象の追加、1時間ごとにまとめて 1通)。
-    委員がポータルを開いていない間も、メールで届く。前回のメールの後に加わった項目だけを、委員ごとに 1通にまとめる。画面には、協議の依頼を、赤い枠で出す。"""
-    o = "CIPN"; H.put("CQ", "P1", {**H.get("CQ", "P1"), "outcomes": [o]})
+def test_chair_sends_notices_and_the_portal_only_lists_them(env, monkeypatch):
+    """お知らせの送信(統括委員長の決定 2026-12-11:「メールをClaudeが送るのは信用ならない」。選択: 「先生が押して送る」)。ポータルは、メールを送らない(送信の処理と、AWS の送信の権限を、持たない)。
+    ポータルは、1時間ごとに、委員ごとの知らせる内容(前回の送信の記録の後に加わった項目)を集計し、統括委員会の画面「お知らせの送信」に、相手・宛先・件名・本文を出す。統括委員長が、自分のメールソフトから送り、「送信済みにする」を押す。
+    知らせる場面は、決定(2026-12-10)のとおり: 協議が要る全ての場面、投票の開始、作業の対象の追加。画面には、協議の依頼を、赤い枠で出す。"""
+    o = "CIPN"; H.put("CQ", "P1", {**H.get("CQ", "P1"), "outcomes": [o]}); monkeypatch.setattr(H, "SITE_URL", "https://portal.example.org")
     def cand(pm): H.put("CAND", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": "Goshajinkigan trial " + pm, "authors": "Kono T", "journal": "J", "year": "2024", "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}, "has_abstract": False, "meta_fetched": "x"})
     for pm in ("51000001", "51000002", "51000003"): cand(pm)
-    sent = []; monkeypatch.setattr(H, "send_mail", lambda cfg, to, subject, text: sent.append((list(to), subject, text)))
-    # 1. 送信元の設定の前は、送らない。設定は、統括委員会だけ
-    assert H.notify_round()["status"] == "送信元の設定の前" and call("POST", "/admin/mail", {"from": "chair@example.org", "enabled": True}, R1)[0] == 403
-    assert call("POST", "/admin/mail", {"from": "アドレス", "enabled": True})[0] == 400 and call("POST", "/admin/mail/test", {})[0] == 409
-    c, cfg = call("POST", "/admin/mail", {"from": "chair@example.org", "enabled": True, "site": "https://portal.example.org"}); assert c == 200 and cfg == {"from": "chair@example.org", "enabled": True, "site": "https://portal.example.org"}
-    c, r = call("POST", "/admin/mail/test", {}); assert c == 200 and r == {"sent": "chair@example.org"} and sent[-1][0] == ["chair@example.org"] and "メールの通知の確認" in sent[-1][1]; sent.clear()
-    # 2. 最初の回: アカウントの登録がある委員ごとに、いま行う作業を 1通で知らせる(作業の対象の追加)。作業がない委員には、送らない
-    r = H.handler({"task": "notify"}); assert r["status"] == "完了" and r["failed"] == 0 and r["sent"] == 2 and sorted(m[0][0] for m in sent) == ["kikuchi@example.org", "motoo@example.org"]
-    to, subject, text = next(m for m in sent if m[0] == ["motoo@example.org"])
-    assert subject == "【CIPN GL2028 作成ポータル】ご対応の依頼(新しい作業 1件)" and text.startswith("元雄良治 先生\n") and "■ 新しい作業(ホームの「いま行う作業」)\n・牛車腎気丸による予防 ① 一次スクリーニング: 判定する文献 3件" in text
-    assert "ポータル: https://portal.example.org" in text and "1時間ごとにまとめて自動で送っています" in text and "■ 協議の依頼" not in text and "@" not in text   # ほかの委員のメールアドレスは、載せない
-    sent.clear(); assert H.notify_round()["sent"] == 0 and not sent   # 加わった項目がない回は、送らない
-    # 3. スクリーニングの不一致: 判定した 2名に、協議の依頼を送る。SR委員長と、判定していない委員には、送らない
+    rows = lambda: {x["name"]: x for x in call("GET", "/admin/mail")[1]["rows"]}; M1, M2 = "元雄良治", "菊池健"
+    # 0. ポータルは、メールを送る処理と、AWS の送信の権限を、持たない。以前の版の操作(送信元の設定、確認のメール)は、ない
+    here = lambda *a: open(os.path.join(HERE, "..", *a), encoding="utf-8").read(); src = here("api", "handler.py"); stack = here("infra", "portal_stack.py")
+    assert not re.search(r"sesv2|send_email|send_mail|SendEmail|SendRawEmail|smtplib", src + stack) and '"ses:' not in stack and not hasattr(H, "send_mail")
+    assert 'events.Schedule.rate(Duration.hours(1))' in stack and '{"task": "notify"}' in stack and 'fn.add_environment("SITE_URL", site)' in stack
+    assert call("POST", "/admin/mail", {"from": "chair@example.org", "enabled": True})[0] == 404 and call("POST", "/admin/mail/test", {})[0] == 404 and H.get("CONFIG", "mail") is None
+    # 1. 最初の回: アカウントの登録がある委員ごとに、いま行う作業の、件名と本文の案を作る(作業の対象の追加)。作業がない委員は、一覧の相手に出ない
+    r = H.handler({"task": "notify"}); assert r["status"] == "完了" and r["failed"] == 0 and r["waiting"] == 2 and r["members"] == 4
+    c, a = call("GET", "/admin/mail"); assert c == 200 and a["waiting"] == 2 and a["with_account"] == 4 and a["site"] == "https://portal.example.org" and a["old_sender"] == "" and a["last"]["waiting"] == 2
+    x = rows()[M1]; p1 = x["pending"]; assert x["to"] == ["motoo@example.org"] and x["id"] == mid(M1) and p1["n"] == 1 and x["last_mail_at"] == "" and x["mails"] == 0 and sorted(k for k, v in rows().items() if v["pending"]) == sorted([M1, M2])
+    assert p1["subject"] == "【CIPN GL2028 作成ポータル】ご対応の依頼(新しい作業 1件)" and p1["text"].startswith("元雄良治 先生\n") and "■ 新しい作業(ホームの「いま行う作業」)\n・牛車腎気丸による予防 ① 一次スクリーニング: 判定する文献 3件" in p1["text"]
+    assert "ポータル: https://portal.example.org" in p1["text"] and "このメールは、統括委員長が、ポータルの記録をもとに送っています。" in p1["text"] and "自動で送" not in p1["text"] and "■ 協議の依頼" not in p1["text"] and "@" not in p1["text"]   # ほかの委員のメールアドレスは、載せない
+    # 一覧と、送信の記録は、統括委員会だけ。統括委員会のホームとメニューに、知らせる相手の人数を出す
+    assert call("GET", "/admin/mail", who=R1)[0] == 403 and call("POST", "/admin/mail/sent", {"member": mid(M1), "at": p1["at"]}, R1)[0] == 403 and call("POST", "/admin/mail/run", {}, R1)[0] == 403 and call("GET", "/admin/mail", who=LEAD)[0] == 403
+    d = call("GET", "/dashboard")[1]; d1 = call("GET", "/dashboard", who=R1)[1]; assert d["mail_wait"] == 2 and "mail_wait" not in d1 and "mail_on" not in d and "mail_on" not in d1
+    assert call("GET", "/notices")[1]["mail_wait"] == 2 and "mail_wait" not in call("GET", "/notices", who=R1)[1]
+    # 2. 内容が同じ回は、案の日時を変えない
+    r = H.notify_round(); assert r["waiting"] == 2 and rows()[M1]["pending"]["at"] == p1["at"]
+    # 3. 統括委員長が、自分のメールソフトで送った後に、「送信済みにする」を押す: 送信の記録が残り、その委員は、一覧の相手から消える。表示の後に内容が変わった案は、記録できない(読み直す)
+    assert call("POST", "/admin/mail/sent", {"member": mid(M1), "at": "2026-01-01T00:00:00"})[0] == 409 and call("POST", "/admin/mail/sent", {"member": "なし", "at": p1["at"]})[0] == 404
+    c, r = call("POST", "/admin/mail/sent", {"member": mid(M1), "at": p1["at"]}); assert c == 200 and r == {"ok": True, "name": M1}
+    x = rows()[M1]; assert x["pending"] is None and x["last_mail_at"] and x["last_subject"] == p1["subject"] and x["last_n"] == 1 and x["mails"] == 1 and x["last_by"] == call("GET", "/me")[1]["name"]
+    assert call("POST", "/admin/mail/sent", {"member": mid(M1), "at": p1["at"]})[0] == 409 and call("GET", "/dashboard")[1]["mail_wait"] == 1
+    au = call("GET", "/audit")[1]; rec = next(a for a in au if a["action"] == "お知らせの送信の記録"); assert rec["target"] == M1 and rec["actor"] == call("GET", "/me")[1]["name"] and "新しい作業 1件" in rec["detail"] and "宛先 1件" in rec["detail"] and "@" not in rec["detail"] and H.audit_group(rec) == "other"
+    assert not any(a["action"] == "メールの通知" for a in au)   # ポータルが送った、という記録は、ない
+    r = H.notify_round(); assert r["waiting"] == 1 and rows()[M1]["pending"] is None   # 加わった項目がない委員は、相手に出ない
+    # 4. スクリーニングの不一致: 判定した 2名に、協議の依頼を知らせる。SR委員長と、判定していない委員には、知らせない
     put = lambda who, pm, dec, st="s1": call("PUT", f"/screening/P1/{pm}", {"stage": st, "decision": dec, **({"reason": "がん患者でない"} if dec == "除外" else {})}, who)[0]
     assert put(R1, "51000001", "採用") == 200 and put(R2, "51000001", "除外") == 200 and put(R1, "51000002", "採用") == 200
     n1 = call("GET", "/notices", who=R1)[1]["notices"]; assert [(n["key"], n["kind"], n["cnt"], n["with"], n["page"], n["q"]) for n in n1] == [("scr|P1|s1", "スクリーニングの協議の依頼", 1, ["菊池健"], "screening", {"cq": "P1", "show": "conflict"})]
     assert n1[0]["text"] == "牛車腎気丸による予防 一次スクリーニング: 菊池健 と、判定が分かれた文献が 1件あります。2名で協議し、SR委員長の意見を聞いて、「不一致」の一覧で「協議の結論を記録する」を押してください。"
-    assert call("GET", "/notices", who=LEAD)[1]["notices"] == [] and call("GET", "/dashboard", who=R2)[1]["notices"][0]["with"] == ["元雄良治"] and call("GET", "/dashboard", who=R1)[1]["mail_on"] is True
-    r = H.notify_round(); assert r["sent"] == 2 and all("協議の依頼 1件" in m[1] for m in sent) and all("■ 協議の依頼(2名の内容・判定が違うもの)\n・スクリーニングの協議の依頼: 牛車腎気丸による予防 一次スクリーニング" in m[2] for m in sent)
-    assert not any("新しい作業" in m[1] for m in sent)   # 件数が減った作業(判定する文献 3件 → 2件、1件)は、知らせない
-    sent.clear(); assert H.notify_round()["sent"] == 0
-    # 4. 協議の結論を記録すると、協議の依頼は消える。検索の結果が加わると(作業の対象の追加)、その項目の担当に送る
+    assert call("GET", "/notices", who=LEAD)[1]["notices"] == [] and call("GET", "/dashboard", who=R2)[1]["notices"][0]["with"] == ["元雄良治"]
+    r = H.notify_round(); rs = rows(); pa, pb = rs[M1]["pending"], rs[M2]["pending"]; assert r["waiting"] == 2
+    assert pa["subject"] == "【CIPN GL2028 作成ポータル】ご対応の依頼(協議の依頼 1件)" and "■ 協議の依頼(2名の内容・判定が違うもの)\n・スクリーニングの協議の依頼: 牛車腎気丸による予防 一次スクリーニング" in pa["text"] and "新しい作業" not in pa["text"]   # 件数が減った作業(判定する文献 3件 → 1件)は、知らせない
+    assert pb["subject"] == "【CIPN GL2028 作成ポータル】ご対応の依頼(協議の依頼 1件、新しい作業 1件)" and "判定する文献 2件" in pb["text"]   # 送信の記録の前の委員には、協議の依頼と、いまの作業を、1通にまとめる
+    # 5. 協議の結論を記録すると、協議の依頼は消える(送る前の案も、消える)。検索の結果が加わると(作業の対象の追加)、その項目の担当に知らせる
     assert call("PUT", "/screening/P1/51000001/final", {"stage": "s1", "decision": "採用", "why": "協議の内容", "opinion": "第三者の意見", "opinion_by": "中川夏樹"}, R1)[0] == 200 and call("GET", "/notices", who=R1)[1]["notices"] == []
+    r = H.notify_round(); assert rows()[M1]["pending"] is None and call("POST", "/admin/mail/sent", {"member": mid(M1), "at": pa["at"]})[0] == 409
     for pm in ("51000004", "51000005", "51000006"): cand(pm)
-    H.bump("P1"); r = H.notify_round(); assert r["sent"] == 2 and all("新しい作業 1件" in m[1] for m in sent) and any("判定する文献 4件" in m[2] for m in sent) and any("判定する文献 5件" in m[2] for m in sent); sent.clear()
-    # 5. SR-5 で 2名の内容が違う: 2名に、協議の依頼を送る(決定 6)。照合を確定すると、消える
+    H.bump("P1"); r = H.notify_round(); pa = rows()[M1]["pending"]; assert pa["subject"].endswith("(新しい作業 1件)") and "判定する文献 4件" in pa["text"] and "判定する文献 5件" in rows()[M2]["pending"]["text"]
+    assert call("POST", "/admin/mail/sent", {"member": mid(M1), "at": pa["at"]})[0] == 200 and call("POST", "/admin/mail/sent", {"member": mid(M2), "at": rows()[M2]["pending"]["at"]})[0] == 200 and H.notify_round()["waiting"] == 0
+    # 6. SR-5 で 2名の内容が違う: 2名に、協議の依頼を知らせる(決定 6)
     items = {k: {"v": 0, "evidence": [], "quote": "記載あり"} for k in H.ITEM_KEYS}; register_paper("33333333"); path = f"/f45/P1/33333333/{o}"
     assert call("PUT", path, {"items": items, "submitted": True}, R1)[0] == 200 and call("PUT", path, {"items": {**items, "itt": {"v": -1, "evidence": [], "quote": "記載なし"}}, "submitted": True}, R2)[1]["reconcile"] is True
-    r = H.notify_round(); m1 = next(m for m in sent if m[0] == ["motoo@example.org"])
-    assert "SR-5 の協議の依頼: 牛車腎気丸による予防 PMID 33333333 / CIPN: 菊池健 と、内容が違う欄が 1件あります。2名で協議し、「照合の結果を確定する」を押してください。" in m1[2] and "協議の依頼 1件" in m1[1]
-    assert any(a["action"] == "メールの通知" and a["actor"] == "ポータル(自動)" and a["target"] == "元雄良治" for a in call("GET", "/audit")[1]) and any("ホームに表示し、メールで通知する" in a["detail"] for a in call("GET", "/audit")[1])
-    # 6. 送信に失敗した回は、記録を変えずに、次の回に、もう一度送る。統括委員会は、委員ごとの直近の送信と、失敗の理由を読める
-    sent.clear(); H.table().delete_item(Key={"pk": "MAILSTATE", "sk": mid("元雄良治")})
-    def boom(cfg, to, subject, text): raise RuntimeError("MessageRejected: Email address is not verified")
-    monkeypatch.setattr(H, "send_mail", boom); r = H.notify_round(); assert r["failed"] == 1 and r["sent"] == 0 and "元雄良治: RuntimeError: MessageRejected" in r["errors"][0]
-    c, a = call("GET", "/admin/mail"); row = next(x for x in a["rows"] if x["name"] == "元雄良治"); assert c == 200 and a["from"] == "chair@example.org" and a["enabled"] and a["last"]["failed"] == 1 and "MessageRejected" in row["last_error"] and a["with_account"] == 4
-    assert call("GET", "/admin/mail", who=R1)[0] == 403
-    monkeypatch.setattr(H, "send_mail", lambda cfg, to, subject, text: sent.append((list(to), subject, text))); r = H.notify_round(); assert r["sent"] == 1 and sent[-1][0] == ["motoo@example.org"] and "協議の依頼 1件" in sent[-1][1]
-    # 7. 設定を止めると、送らない。1人の委員の 2つのアカウントには、同じ 1通を、両方のアドレスに送る
-    assert call("POST", "/users", {"id": mid("元雄良治"), "email": "motoo2@example.org"})[0] == 200 and H.table().delete_item(Key={"pk": "MAILSTATE", "sk": mid("元雄良治")}) is not None
-    sent.clear(); H.notify_round(); assert sent[-1][0] == ["motoo@example.org", "motoo2@example.org"]
-    assert call("POST", "/admin/mail", {"enabled": False})[1]["enabled"] is False and H.notify_round()["status"] == "送信元の設定の前"
+    r = H.notify_round(); pa = rows()[M1]["pending"]
+    assert "SR-5 の協議の依頼: 牛車腎気丸による予防 PMID 33333333 / CIPN: 菊池健 と、内容が違う欄が 1件あります。2名で協議し、「照合の結果を確定する」を押してください。" in pa["text"] and "協議の依頼 1件" in pa["subject"]
+    assert any("ホームに表示する。統括委員長が、メールで知らせる" in a["detail"] for a in call("GET", "/audit")[1])
+    # 7. 1人の委員の 2つのアカウント: 宛先に、両方のアドレスを出す。集計に失敗した委員は、理由を、直近の結果に残す
+    assert call("POST", "/users", {"id": mid(M1), "email": "motoo2@example.org"})[0] == 200 and rows()[M1]["to"] == ["motoo@example.org", "motoo2@example.org"]
+    d0 = H.dashboard
+    def boom(u):
+        if u["pid"] == mid(M2): raise RuntimeError("x")
+        return d0(u)
+    monkeypatch.setattr(H, "dashboard", boom); r = H.notify_round(); assert r["failed"] == 1 and "集計に失敗 RuntimeError" in r["errors"][0] and call("GET", "/admin/mail")[1]["last"]["failed"] == 1; monkeypatch.setattr(H, "dashboard", d0)
     # 投票の開始は、投票者に知らせる(項目の作り方)
     its = H.mail_items({"notices": [], "now": [{"cq": "", "title": "全ての CQ", "period": "6", "items": [{"label": "第1回の投票(締切 2027-05-31)", "n": 10, "unit": "項目", "page": "vote", "q": {}}]}], "my_votes": [{"round": 1, "deadline": "2027-05-31", "items": 10}]})
     assert its == [("vote|1", 1, "投票", "第1回の推奨の投票が始まりました(対象 10項目、締切 2027-05-31)。メニューの「推奨の投票」で、全ての項目を選び、「投票する」を押してください。")]
     s, t = H.mail_text("古川孝広", its, "https://portal.example.org"); assert s == "【CIPN GL2028 作成ポータル】ご対応の依頼(投票 1件)" and "■ 推奨の投票\n・第1回の推奨の投票が始まりました" in t
-    assert not re.search(r"ません|(?<![少危])ない|(?<![少])なく|(?<![必まいは])ず(?![つれ])", t + n1[0]["text"])   # メールの文も、肯定文で書く
-    # 画面: 協議の依頼は、赤い枠。メニューの「ホーム」の横に、件数を赤で出す。AWS の構成: 送信の権限と、1時間ごとの実行
+    assert not re.search(r"ません|(?<![少危])ない|(?<![少])なく|(?<![必まいは])ず(?![つれ])", t + n1[0]["text"] + p1["text"])   # 本文の案も、肯定文で書く
+    # 画面: 統括委員会の「お知らせの送信」(相手ごとの宛先・件名・本文、メールを作る、写す、送信済みにする)。協議の依頼は、赤い枠。メニューの「ホーム」の横に、件数を赤で出す
     web = os.path.join(HERE, "..", "web"); js = open(os.path.join(web, "app.js"), encoding="utf-8").read(); html = open(os.path.join(web, "index.html"), encoding="utf-8").read(); css = open(os.path.join(web, "style.css"), encoding="utf-8").read()
     assert '<div class="card alert" id="notices">' in js and 'api("/notices")' in js and '<span id="navNotice"></span>' in html and ".card.alert { border:2px solid var(--bad); }" in css and ".navn {" in css
-    stack = open(os.path.join(HERE, "..", "infra", "portal_stack.py"), encoding="utf-8").read()
-    assert '"ses:SendEmail"' in stack and 'events.Schedule.rate(Duration.hours(1))' in stack and '{"task": "notify"}' in stack and 'fn.add_environment("SITE_URL", site)' in stack
-    # 文献が多い項目(例: NSAIDs 3,155件): 1回の集計の中では、同じ項目の文献を 1回だけ読む(ホームの集計、メールの通知の 1回分)。集計の外では、毎回、記録を読む
+    assert "async notify(m)" in js and '"mailto:"' in js and '<a class="mailbtn" href="${esc(mailto(r))}">メールを作る</a>' in js and 'api("/admin/mail/sent", "POST", { member: r.id, at: r.pending.at })' in js and "navigator.clipboard.writeText" in js and '<a href="#notify" data-page="notify">お知らせの送信<span id="navMail"></span></a>' in html
+    assert all(t in js for t in ("メールを作る", "送信済みにする", "宛先を写す", "件名を写す", "本文を写す", "一覧を作り直す", 'id="mailWait"')) and "mail_on" not in js and "1時間ごとに、メールでも" not in js and "統括委員長が、メールでも知らせます" in js
+    # 文献が多い項目(例: NSAIDs 3,155件): 1回の集計の中では、同じ項目の文献を 1回だけ読む(ホームの集計、お知らせの一覧の 1回分)。集計の外では、毎回、記録を読む
     reads = []; q0 = H.query; monkeypatch.setattr(H, "query", lambda pk, prefix=None: (reads.append((pk, prefix)), q0(pk, prefix))[1])
     H.screen_data("P1"); H.screen_data("P1"); assert reads.count(("CAND", "P1#")) == 2 and H._SCREEN_MEMO is None
     reads.clear()
     with H.screen_memo():
         a1 = H.screen_data("P1"); a2 = H.screen_data("P1"); assert a1[0] is a2[0] and a1[1] is a2[1] and reads.count(("CAND", "P1#")) == 1 and reads.count(("SCR", "P1#")) == 1
     assert H._SCREEN_MEMO is None
-    assert call("POST", "/admin/mail", {"enabled": True})[1]["enabled"] is True
-    # 2つの実行が重なったときは、後の実行を止める(同じメールを 2通送らない)。印は、実行の終わりに消え、15分で無効になる
+    # 2つの実行が重なったときは、後の実行を止める(同じ記録を、2つの実行が書き換えない)。印は、実行の終わりに消え、15分で無効になる
     import time; H.table().put_item(Item={"pk": "CONFIG", "sk": "mail_lock", "until": int(time.time()) + 900}); assert H.notify_round()["status"] == "実行中"
     H.table().put_item(Item={"pk": "CONFIG", "sk": "mail_lock", "until": int(time.time()) - 1}); assert H.notify_round()["status"] == "完了" and H.get("CONFIG", "mail_lock") is None
     reads.clear(); r = H.notify_round(); assert r["status"] == "完了" and r["members"] >= 2 and max(reads.count(("CAND", f"{c}#")) for c in ("P1", "N1", "F2")) <= 1 and H._SCREEN_MEMO is None, (r, [x for x in reads if x[0] == "CAND"])
     reads.clear(); assert call("GET", "/dashboard", who=R1)[0] == 200 and reads.count(("CAND", "P1#")) == 1 and H._SCREEN_MEMO is None
 
 
-def test_send_mail_and_mail_setup_script(env, monkeypatch, capsys, tmp_path):
-    """メールの送信(Amazon SES)と、設定のスクリプト(mail_setup.py): 送信元のアドレスを AWS に登録し、確認の後に、ポータルに記録し、AWS に申請し、確認のメールを送る。何度実行してもよい。"""
+def test_mail_setup_script_removes_the_old_sender_and_builds_the_list(env, monkeypatch, capsys, tmp_path):
+    """設定のスクリプト(mail_setup.py。統括委員長の決定 2026-12-11): メールを送る処理を持たない。以前の版(ポータルが送る方式)が AWS に登録した送信元の登録を、1回だけ除き、ポータルの設定の記録を除く。お知らせの一覧を、1回分作る。何度実行してもよい。"""
     import importlib; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-1")
     outs = tmp_path / "outputs.json"; outs.write_text(json.dumps({"jascc-gl-portal": {"UserPoolId": "x", "ClientId": "y", "ApiUrl": "https://example.invalid", "SiteUrl": "https://portal.example.org"}}), encoding="utf-8"); monkeypatch.setenv("JASCC_OUTPUTS", str(outs))
-    ses = boto3.client("sesv2", region_name="ap-northeast-1"); cfg = {"from": "chair@example.org"}
-    with pytest.raises(Exception): H.send_mail(cfg, ["motoo@example.org"], "件名", "本文")   # AWS の確認の前の送信元からは、送れない
-    boto3.client("ses", region_name="ap-northeast-1").verify_email_identity(EmailAddress="chair@example.org")
-    H.send_mail(cfg, ["motoo@example.org", "motoo2@example.org"], "【CIPN GL2028 作成ポータル】ご対応の依頼(協議の依頼 1件)", "元雄良治 先生\n本文")
-    from moto.core import DEFAULT_ACCOUNT_ID; from moto.ses import ses_backends
-    msg = ses_backends[DEFAULT_ACCOUNT_ID]["ap-northeast-1"].sent_messages[-1]
-    assert "chair@example.org" in msg.source and msg.destinations["ToAddresses"] == ["motoo@example.org", "motoo2@example.org"] and msg.subject.startswith("【CIPN GL2028 作成ポータル】") and "元雄良治 先生" in msg.body
-    MS = importlib.import_module("mail_setup")
+    MS = importlib.import_module("mail_setup"); msrc = open(os.path.join(HERE, "..", "scripts", "mail_setup.py"), encoding="utf-8").read()
+    assert not re.search(r"send_email|create_email_identity|put_account_details|SendEmail|smtplib", msrc) and "delete_email_identity" in msrc
     class Tok:
         email = "chair@example.org"
         def call(self, method, path, data=None): return call(method, path, data)[1]
-    class FakeSes:   # AWS の応答(送信元の登録、確認、審査)を、順に変える
+    class FakeSes:   # AWS の応答(送信元の登録を除く)
         class exceptions:
             class NotFoundException(Exception): pass
-        def __init__(self): self.ident = None; self.acct = {"ProductionAccessEnabled": False, "Details": {}}; self.calls = []
-        def get_email_identity(self, EmailIdentity):
-            if self.ident is None: raise self.exceptions.NotFoundException()
-            return {"VerifiedForSendingStatus": self.ident}
-        def create_email_identity(self, EmailIdentity): self.calls.append(("create", EmailIdentity)); self.ident = False
-        def get_account(self): return self.acct
-        def put_account_details(self, **kw): self.calls.append(("apply", kw)); self.acct = {"ProductionAccessEnabled": False, "Details": {"ReviewDetails": {"Status": "PENDING"}}}
-    import admin_user; monkeypatch.setattr(admin_user, "OUT", {**admin_user.OUT, "SiteUrl": "https://portal.example.org"}); monkeypatch.setattr(admin_user, "reach", lambda fn: fn())
-    fs = FakeSes(); lines = []
-    # 1回目: 送信元を AWS に登録する。確認のメールのリンクを押すまでは、[確認] の行
-    res = MS.main(tok=Tok(), ses=fs, out=lines.append, show=False); assert fs.calls == [("create", "chair@example.org")] and [ok for ok, _ in res] == ["確認"] and "リンクを押し、もう一度 ./setup_portal.sh を実行してください" in res[0][1] and "英語の確認のメール" in lines[0]
-    assert (H.get("CONFIG", "mail") or {}).get("from") is None
-    # 2回目(リンクを押した後): ポータルに送信元を記録し、AWS に申請し、確認のメールを送る
-    fs.ident = True; lines.clear(); res = MS.main(tok=Tok(), ses=fs, out=lines.append, show=False)
-    assert H.get("CONFIG", "mail")["from"] == "chair@example.org" and H.get("CONFIG", "mail")["enabled"] is True and H.get("CONFIG", "mail")["site"] == "https://portal.example.org"
-    kw = fs.calls[-1][1]; assert fs.calls[-1][0] == "apply" and kw["MailType"] == "TRANSACTIONAL" and kw["ProductionAccessEnabled"] is True and kw["ContactLanguage"] == "JA" and kw["WebsiteURL"] == "https://portal.example.org" and "委員本人" in kw["UseCaseDescription"]
-    assert any("AWS に、委員へのメールの送信を申請しました" in x for x in lines) and any("確認のメールを、chair@example.org に 1通送りました" in x for x in lines) and any("メールの通知を 1回実行しました" in x for x in lines)
-    assert [ok for ok, _ in res][:2] == [True, None] and "AWS の審査の途中です(申請済み)" in res[1][1] and "アカウントの登録がある委員 4 / " in res[-1][1]
-    # 3回目(AWS の承認の後): 申請は繰り返さない。全て [OK]
-    n = len(fs.calls); fs.acct = {"ProductionAccessEnabled": True, "Details": {"ReviewDetails": {"Status": "GRANTED"}}}; res = MS.main(tok=Tok(), ses=fs, out=lines.append, show=False)
-    assert len(fs.calls) == n and all(ok is True for ok, _ in res) and "委員のアドレスに送れます" in res[1][1]
+        def __init__(self, err=None): self.calls = []; self.err = err
+        def delete_email_identity(self, EmailIdentity):
+            self.calls.append(("delete", EmailIdentity))
+            if self.err: raise self.err
+    import admin_user; monkeypatch.setattr(admin_user, "reach", lambda fn: fn())
+    old = lambda: H.put("CONFIG", "mail", {"from": "chair@example.org", "enabled": True, "site": "https://portal.example.org"})
+    # 1回目(以前の版の設定の記録がある): AWS の送信元の登録を除き、ポータルの設定の記録を除く。お知らせの一覧を作る
+    old(); fs = FakeSes(); lines = []; assert call("GET", "/admin/mail")[1]["old_sender"] == "chair@example.org"
+    assert [ok for ok, _ in MS.main(tok=Tok(), ses=fs, out=lines.append, only_status=True)][0] is False and fs.calls == [] and H.get("CONFIG", "mail")   # --status は、何も変えない
+    res = MS.main(tok=Tok(), ses=fs, out=lines.append, show=False); assert fs.calls == [("delete", "chair@example.org")] and H.get("CONFIG", "mail") is None
+    assert "AWS の送信元の登録(chair@example.org)を、除きました。" in lines and "ポータルの、送信元の設定の記録を、除きました。" in lines and any(x.startswith("お知らせの一覧を作りました: アカウントの登録がある委員 4名、知らせる相手 ") and x.endswith("集計の失敗 0件") for x in lines), lines
+    assert all(ok is True for ok, _ in res) and "ポータルは、メールを送りません" in res[0][1] and "一覧の作成 " in res[1][1] and "アカウントの登録がある委員 4 / " in res[-1][1]
+    assert any(a["action"] == "送信元の登録の削除" for a in call("GET", "/audit")[1]) and call("POST", "/admin/mail/sender-removed", {}, R1)[0] == 403
+    # 2回目: AWS を呼ばない(送信元の登録を除く操作は、1回だけ)
+    monkeypatch.setattr(boto3, "client", (lambda c0: lambda name, **kw: (_ for _ in ()).throw(AssertionError("SES を呼んだ")) if name in ("ses", "sesv2") else c0(name, **kw))(boto3.client))
+    lines.clear(); res = MS.main(tok=Tok(), out=lines.append, show=True); assert all(ok is True for ok, _ in res) and lines[-1].startswith("[OK] お知らせの送信: アカウントの登録がある委員") and call("POST", "/admin/mail/sender-removed", {})[1] == {"removed": False}
+    # AWS に登録がないとき: ポータルの設定の記録だけを除く。除く操作に失敗したとき: 設定の記録を残し、[NG] の行を出す(次の実行で、もう一度行う)
+    old(); fs = FakeSes(FakeSes.exceptions.NotFoundException()); lines.clear(); MS.main(tok=Tok(), ses=fs, out=lines.append, show=False); assert "AWS の送信元の登録(chair@example.org)は、ありません。" in lines and H.get("CONFIG", "mail") is None
+    old(); fs = FakeSes(RuntimeError("AccessDenied")); lines.clear(); res = MS.main(tok=Tok(), ses=fs, out=lines.append, show=False)
+    assert any("を除く操作に失敗しました(RuntimeError: AccessDenied)" in x for x in lines) and H.get("CONFIG", "mail")["from"] == "chair@example.org" and res[0][0] is False and "もう一度 ./setup_portal.sh を実行してください" in res[0][1]
+    H.table().delete_item(Key={"pk": "CONFIG", "sk": "mail"})
     src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert "mail_setup.main(email, show=False)" in src and 'verify(tok) + list(mail.get("res") or [])' in src
-    # 本番(ポータルが、裏で実行する): 「開始」の応答の後、直近の実行の記録が変わるまで確かめて、結果を表示する。2分の内に変わらないときは、実行中と表示する
+    # 本番(ポータルが、裏で実行する): 「開始」の応答の後、一覧の作成の日時が変わるまで確かめて、結果を表示する。2分の内に変わらないときは、実行中と表示する
     class Bg(Tok):
         done = True
         def call(self, method, path, data=None):
@@ -3466,8 +3475,8 @@ def test_send_mail_and_mail_setup_script(env, monkeypatch, capsys, tmp_path):
                 if self.done: H.notify_round()
                 return {"status": "開始"}
             return super().call(method, path, data)
-    waits = []; lines.clear(); MS.main(tok=Bg(), ses=fs, out=lines.append, show=False, wait=waits.append); assert waits == [5] and any("メールの通知を 1回実行しました: 対象の委員 " in x for x in lines), lines
-    Bg.done = False; waits.clear(); lines.clear(); MS.main(tok=Bg(), ses=fs, out=lines.append, show=False, wait=waits.append); assert waits == [5] * 24 and any("メールの通知を 1回、開始しました(実行中)" in x for x in lines), lines
+    waits = []; lines.clear(); MS.main(tok=Bg(), out=lines.append, show=False, wait=waits.append); assert waits == [5] and any("お知らせの一覧を作りました: アカウントの登録がある委員 " in x for x in lines), lines
+    Bg.done = False; waits.clear(); lines.clear(); MS.main(tok=Bg(), out=lines.append, show=False, wait=waits.append); assert waits == [5] * 24 and any("お知らせの一覧の作成を、開始しました(実行中)" in x for x in lines), lines
     monkeypatch.setattr(H, "FUNCTION", "fn"); started = []; monkeypatch.setattr(boto3, "client", (lambda c0: lambda name, **kw: type("L", (), {"invoke": lambda self, **k: started.append(k)})() if name == "lambda" else c0(name, **kw))(boto3.client))
     c, r = call("POST", "/admin/mail/run", {}); assert c == 202 and r == {"status": "開始"} and started[0]["InvocationType"] == "Event" and json.loads(started[0]["Payload"]) == {"task": "notify"}
 

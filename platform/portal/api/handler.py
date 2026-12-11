@@ -34,7 +34,7 @@ TABLE = os.environ.get("TABLE_NAME", "jascc-gl-portal")
 BUCKET = os.environ.get("PAPERS_BUCKET", "")
 USER_POOL = os.environ.get("USER_POOL_ID", "")
 FUNCTION = os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "")
-SITE_URL = os.environ.get("SITE_URL", "")   # ポータルの画面のアドレス(メールの通知に載せる)
+SITE_URL = os.environ.get("SITE_URL", "")   # ポータルの画面のアドレス(統括委員長が送るメールの、本文の案に載せる)
 HERE = os.path.dirname(os.path.abspath(__file__))
 _ddb = None
 
@@ -209,7 +209,7 @@ def cq_name(cqid):
     return (c or {}).get("title", cqid)
 
 
-AUDIT_SRC = ""   # この呼び出しの出どころ。"設定": 統括委員長の Mac の設定(setup_portal.sh・fetch.sh)。"自動": ポータルの裏の処理(AI の下書き、メールの通知)。空: 画面からの操作。handler が、呼び出しごとに決める
+AUDIT_SRC = ""   # この呼び出しの出どころ。"設定": 統括委員長の Mac の設定(setup_portal.sh・fetch.sh)。"自動": ポータルの裏の処理(AI の下書き、お知らせの一覧の作成)。空: 画面からの操作。handler が、呼び出しごとに決める
 
 
 def audit(user, action, target, detail=""):
@@ -226,11 +226,11 @@ def audit(user, action, target, detail=""):
 
 # 作成経過の記録の区分(統括委員長の指摘 2026-12-11「作成経過の記録はながすぎない？」)。画面と、Minds書類の「作成経過」のシートで使う。記録そのものは、変えない(追記のみ)
 #   work  委員の作業と決定: 委員が行った判定・承認・提出・投票・登録・協議の結論と、統括委員会の決定の操作
-#   other そのほかの記録: 設定(setup_portal.sh・fetch.sh)による登録、AI の下書きの作成、PDF の用意と閲覧、ファイルの出力、メールの通知、共有ドライブへの転送
+#   other そのほかの記録: 設定(setup_portal.sh・fetch.sh)による登録、AI の下書きの作成、PDF の用意と閲覧、ファイルの出力、お知らせの送信の記録、共有ドライブへの転送
 AUDIT_OTHER = {"初期データの作成", "企画書に合わせて更新", "委員の記録の作成", "アカウントの登録の移行", "手順書の登録", "除いた文書の削除", "2023年版総論の取り込み", "2023年版の記述の取り込み", "検索の参考資料の登録", "AI のモデルの記録",
                "検索の実行", "AI のタイトルスクリーニング", "タイトル・抄録の取得(PubMed)", "書類の用意(AI下書き)", "SR-5の下書きを作成", "SR-5の下書きに失敗", "SR-8下書きを作成", "EtD下書きを作成", "EtD下書きに失敗", "論文情報を抽出", "論文情報の抽出に失敗", "本文の抽出",
                "PDF の添付", "PDFの閲覧", "PDF を入手する論文の一覧の作成", "共有ドライブへの転送", "Google Drive のリンクの登録", "総論の原稿の取得", "取り込み用のファイルの出力", "Minds書類の出力", "Minds様式ごとの出力", "ガイドライン草案の出力", "文献選択の別添の出力",
-               "メールの通知", "メールの通知の設定", "メールの通知の確認"}
+               "お知らせの送信の記録", "送信元の登録の削除", "メールの通知", "メールの通知の設定", "メールの通知の確認"}
 AUDIT_WORK = {"SR のやり直し", "総論の原稿の更新(共有ドライブでの編集を反映)", "Scope の更新(Google Drive での編集を反映)", "ガイドライン Update 版の更新(共有ドライブでの編集を反映)"}   # 設定のスクリプトが記録するが、内容は、統括委員長の決定、または委員が共有ドライブで行った編集
 AUDIT_GROUP_JA = {"work": "委員の作業と決定", "other": "そのほかの記録"}
 AUDIT_PAGE = 100        # 画面の 1ページの件数
@@ -445,7 +445,7 @@ def dashboard(user):
             approvals.append({"kind": "総論の査読・完了", "target": f"総論{s['label']} {s['title']}", "record": "状態 提出済み。" + (f"原稿 {s['file']}" if s.get("file") else "原稿の記録なし"),
                               "approver": "統括委員会", "can": bool(g & ROLE_ADMIN), "page": "soron", "q": {}})
     notices = consult_notices(user) if sr_view else []   # 協議の依頼(スクリーニング、研究特性、SR-5、SR-8 で、2名の内容・判定が違う。統括委員長の決定 2026-12-10)
-    return {"user": user, "notices": notices, "mail_on": bool((get("CONFIG", "mail") or {}).get("enabled")), "now": now_, "periods": [{"no": k, "mark": PERIOD_MARK[k], "name": v} for k, v in PERIODS], "my_work": my_work, "cq": out_cq, "my_cq": [{"id": c["id"], "title": c["title"], "progress": c["progress"]} for c in out_cq if c["mine"]],
+    return {"user": user, "notices": notices, **({"mail_wait": mail_waiting()} if set(user["groups"]) & ROLE_ADMIN else {}), "now": now_, "periods": [{"no": k, "mark": PERIOD_MARK[k], "name": v} for k, v in PERIODS], "my_work": my_work, "cq": out_cq, "my_cq": [{"id": c["id"], "title": c["title"], "progress": c["progress"]} for c in out_cq if c["mine"]],
             "my_votes": my_votes, "my_f45_todo": todo[:50], "my_f45_todo_count": len(todo), "approvals": approvals[:200], "approvals_count": len(approvals),
             "my_soron": [{"key": s["key"], "label": s["label"], "title": s["title"], "status": s["status"]} for s in my_soron],
             "soron_summary": {st: sum(1 for s in soron if s.get("status") == st) for st in SORON_STATES}}
@@ -467,7 +467,7 @@ def handler(event, context=None):
         return run_draft_sr8(event)
     if event.get("task") == "extract_info":   # 論文情報(研究特性)の抽出(委員が「抽出し直す」を押したとき)
         return run_extract_info(event)
-    if event.get("task") == "notify":   # メールの通知(1時間ごとに、AWS が呼ぶ)
+    if event.get("task") == "notify":   # お知らせの一覧の作成(1時間ごとに、AWS が呼ぶ。メールは、送らない)
         return notify_round()
     if event.get("task") == "prepare":   # 委員の操作の後の、書類の用意(AI下書き)。この呼び出しの中で、1回分ずつ繰り返す(自分自身を呼ばない)
         return run_prepare(event, context)
@@ -498,10 +498,12 @@ def handler(event, context=None):
         return resp(500, {"error": "処理が途中で止まりました。入力した内容を確認してください。続くときは、行った操作を、統括委員長に連絡してください"})
 
 
-# ---------- 協議の依頼と、メールの通知 ----------
-# 統括委員長の決定(2026-12-10): ポータルが、委員にメールを送る(Amazon SES)。送る場面は、協議が要る全ての場面(スクリーニングの不一致、研究特性、SR-5、SR-8 で、2名の内容・判定が違うとき、その 2名)、
-# 投票の開始(投票者)、作業の対象の追加(その委員の「いま行う作業」に、新しい作業が出たとき)。1時間ごとに、新しい依頼がある委員にだけ、まとめて 1通を送る。画面には、赤い枠で同じ内容を出す。
-# 送信元は、統括委員長がポータルで使うアカウントのメールアドレス(setup_portal.sh が、ポータルに記録する)。宛先は、委員の記録に登録されたアカウントのメールアドレス(登録の前の委員には、送れない)。
+# ---------- 協議の依頼と、お知らせの送信 ----------
+# 統括委員長の決定(2026-12-11。「メールをClaudeが送るのは信用ならない」): ポータルは、メールを送らない(送信の処理と、AWS の送信の権限を、持たない)。統括委員長が、自分のメールソフトから送る。
+# ポータルは、1時間ごとに、委員ごとの「知らせる内容」(前回の送信の記録の後に加わった項目)を集計し、統括委員会の画面「お知らせの送信」に、相手・宛先・件名・本文を出す。
+# 統括委員長は、「メールを作る」を押して、自分のメールソフトで送り、「送信済みにする」を押す(送信の記録)。知らせる場面は、決定(2026-12-10)のとおり: 協議が要る全ての場面
+# (スクリーニングの不一致、研究特性、SR-5、SR-8 で、2名の内容・判定が違うとき、その 2名)、投票の開始(投票者)、作業の対象の追加(その委員の「いま行う作業」に、新しい作業が出たとき)。
+# 宛先は、委員の記録に登録されたアカウントのメールアドレス(アカウントの登録がある委員だけを、一覧に出す)。画面には、協議の依頼を、赤い枠で出す。
 CONSULT_LABELS = ("判定が分かれた文献", "研究特性の不一致", "SR-5 の照合・確定", "SR-8 の不一致")   # 「いま行う作業」の行のうち、協議の依頼として別に知らせるもの
 SYSTEM_USER = {"name": "ポータル(自動)", "email": "", "uid": "", "pid": "system", "groups": [], "cqs": [], "soron": []}
 
@@ -550,12 +552,12 @@ def consult_notices(user):
 
 
 def member_user(m):
-    """委員の記録から、その委員の利用者の情報(画面からの要求と同じ形)を作る。メールの通知の、委員ごとの集計に使う。"""
+    """委員の記録から、その委員の利用者の情報(画面からの要求と同じ形)を作る。お知らせの一覧の、委員ごとの集計に使う。"""
     return {"email": "", "email_raw": "", "groups": list(m.get("roles") or []), "name": roster_name(m.get("name", "")), "uid": "", "pid": m["sk"], "cqs": list(m.get("cqs") or []), "soron": list(m.get("soron") or [])}
 
 
 def mail_items(d):
-    """ホームの内容(dashboard の戻り値)から、メールで知らせる項目を作る。戻り値: [(キー, 件数, 節, 文)]。節: 協議 / 投票 / 作業"""
+    """ホームの内容(dashboard の戻り値)から、統括委員長がメールで知らせる項目を作る。戻り値: [(キー, 件数, 節, 文)]。節: 協議 / 投票 / 作業"""
     out = [(n_["key"], int(n_["cnt"]), "協議", f"{n_['kind']}: {n_['text']}") for n_ in d.get("notices") or []]
     for v in d.get("my_votes") or []:
         out.append((f"vote|{v['round']}", 1, "投票", f"第{v['round']}回の推奨の投票が始まりました(対象 {v['items']}項目" + (f"、締切 {v['deadline']}" if v.get("deadline") else "") + ")。メニューの「推奨の投票」で、全ての項目を選び、「投票する」を押してください。"))
@@ -569,92 +571,92 @@ def mail_items(d):
 
 
 def mail_text(name, new, site):
-    """メールの件名と本文。new: mail_items のうち、前回のメールの後に加わった項目。"""
+    """統括委員長が送るメールの、件名と本文の案。new: mail_items のうち、前回の送信の記録の後に加わった項目。"""
     sec = {k: [line for _, _, s, line in new if s == k] for k in ("協議", "投票", "作業")}
     subject = "【CIPN GL2028 作成ポータル】ご対応の依頼(" + "、".join(f"{ja} {len(sec[k])}件" for k, ja in (("協議", "協議の依頼"), ("投票", "投票"), ("作業", "新しい作業")) if sec[k]) + ")"
     L = [f"{name} 先生", "", "がん薬物療法に伴う末梢神経障害診療ガイドライン2028年版 GL作成ポータルからのお知らせです。", "前回のお知らせの後に加わった、ご対応の依頼は、次のとおりです。", ""]
     for k, head in (("協議", "■ 協議の依頼(2名の内容・判定が違うもの)"), ("投票", "■ 推奨の投票"), ("作業", "■ 新しい作業(ホームの「いま行う作業」)")):
         if sec[k]: L += [head] + [f"・{x}" for x in sec[k]] + [""]
     L += ([f"ポータル: {site}"] if site else []) + ["ログインすると、ホームの上部に、同じ内容が出ます(協議の依頼は、赤い枠)。「開く」を押すと、その作業の画面に移ります。", "",
-          "このメールは、新しい依頼があるときに、ポータルが、1時間ごとにまとめて自動で送っています。", "ご質問は、統括委員長に連絡してください(このメールへの返信で届きます)。"]
+          "このメールは、統括委員長が、ポータルの記録をもとに送っています。", "ご質問は、このメールへの返信で、統括委員長に連絡してください。"]
     return subject, "\n".join(L)
 
 
-def send_mail(cfg, to, subject, text):
-    """メールを 1通送る(Amazon SES)。送信元は、設定の記録のアドレス。返信先も同じ。誤りは、呼び出し側が記録する。"""
-    from email.header import Header
-    from email.utils import formataddr
-    src = formataddr((str(Header("CIPNガイドライン2028 作成ポータル", "utf-8")), cfg["from"]))
-    boto3.client("sesv2").send_email(FromEmailAddress=src, Destination={"ToAddresses": list(to)}, ReplyToAddresses=[cfg["from"]],
-                                     Content={"Simple": {"Subject": {"Data": subject, "Charset": "UTF-8"}, "Body": {"Text": {"Data": text, "Charset": "UTF-8"}}}})
+def mail_to(m):
+    """委員の記録に登録されたアカウントのメールアドレス(統括委員長が送るメールの宛先)。"""
+    return [a.get("account") or a.get("email", "") for a in accounts(m) if a.get("account") or a.get("email")]
 
 
 def notify_round(only=None):
-    """メールの通知を、1回分行う(1時間ごとに、AWS が呼ぶ。setup_portal.sh からも呼べる)。委員ごとに、ホームの内容を集計し、前回のメールの後に加わった項目があるときだけ、1通を送る。
-    前回との比較は、委員ごとの記録(MAILSTATE。項目のキー → 件数)で行う。キーが新しい、または件数が増えた項目を、加わった項目とする。送信に失敗したときは、記録を変えずに、次の回にもう一度送る。
-    戻り値: {status, members(対象の委員), sent(送った通数), failed, errors}"""
-    cfg = get("CONFIG", "mail") or {}
-    if not cfg.get("from") or not cfg.get("enabled"): return {"status": "送信元の設定の前", "members": 0, "sent": 0, "failed": 0, "errors": []}
-    try:   # 2つの実行(1時間ごとの実行と、setup_portal.sh からの実行)が重なったときは、後の実行を止める(同じメールを 2通送らないため)。印は、15分で無効になる
+    """お知らせの一覧を、1回分作る(1時間ごとに、AWS が呼ぶ。統括委員会の画面「お知らせの送信」の「一覧を作り直す」と、setup_portal.sh からも呼べる)。メールは、送らない。
+    委員ごとに、ホームの内容を集計し、前回の送信の記録の後に加わった項目(キーが新しい、または件数が増えた項目)があるとき、件名と本文の案を、委員ごとの記録(MAILSTATE の pending)に置く。
+    比較の基準(MAILSTATE の items。項目のキー → 件数)は、統括委員会が「送信済みにする」を押したときに、その案の集計の内容に変わる。
+    戻り値: {status, members(アカウントの登録がある委員), waiting(知らせる相手), failed, errors, at}"""
+    try:   # 2つの実行(1時間ごとの実行と、画面・setup_portal.sh からの実行)が重なったときは、後の実行を止める(同じ記録を、2つの実行が書き換えないため)。印は、15分で無効になる
         table().put_item(Item={"pk": "CONFIG", "sk": "mail_lock", "until": int(time.time()) + 900}, ConditionExpression="attribute_not_exists(pk) OR #u < :now", ExpressionAttributeNames={"#u": "until"}, ExpressionAttributeValues={":now": int(time.time())})
     except ClientError as e:
         if e.response["Error"]["Code"] != "ConditionalCheckFailedException": raise
-        return {"status": "実行中", "members": 0, "sent": 0, "failed": 0, "errors": []}
+        return {"status": "実行中", "members": 0, "waiting": 0, "failed": 0, "errors": []}
     try:
-        with screen_memo(): return notify_members(cfg, only)   # 1回分の中では、同じ項目の文献を 1回だけ読む
+        with screen_memo(): return notify_members(only)   # 1回分の中では、同じ項目の文献を 1回だけ読む
     finally: table().delete_item(Key={"pk": "CONFIG", "sk": "mail_lock"})
 
 
-def notify_members(cfg, only=None):
-    sent, failed, errors, n = 0, 0, [], 0
+def notify_members(only=None):
+    waiting, failed, errors, n = 0, 0, [], 0
     for m in sorted(query("MEMBER"), key=lambda m: m["sk"]):
-        to = [a.get("account") or a.get("email", "") for a in accounts(m) if a.get("account") or a.get("email")]
-        if not to or not m.get("roles") or (only and m["sk"] not in only): continue
+        if not mail_to(m) or not m.get("roles") or (only and m["sk"] not in only): continue
         n += 1
         try: items = mail_items(dashboard(member_user(m)))
         except Exception as e: failed += 1; errors.append(f"{m.get('name', '')}: 集計に失敗 {type(e).__name__}"); continue
-        st = get("MAILSTATE", m["sk"]) or {}; old = st.get("items") or {}; cur = {k: c for k, c, _, _ in items}
-        new = [it for it in items if it[1] > int(old.get(it[0], 0))]
-        if not new:
-            if cur != {k: int(v) for k, v in old.items()}: put("MAILSTATE", m["sk"], {**{k: v for k, v in st.items() if k not in ("pk", "sk", "updated_at")}, "items": cur})   # 減った件数を、次の比較の基準にする
+        st = get("MAILSTATE", m["sk"]) or {}; old = {k: int(v) for k, v in (st.get("items") or {}).items()}; cur = {k: c for k, c, _, _ in items}
+        keep = {k: v for k, v in st.items() if k not in ("pk", "sk", "updated_at", "pending", "last_error", "last_error_at")}
+        new = [it for it in items if it[1] > old.get(it[0], 0)]
+        if not new:   # 加わった項目がない(作業が済んだ、協議の結論が記録された)。案を除き、減った件数を、次の比較の基準にする
+            if cur != old or st.get("pending"): put("MAILSTATE", m["sk"], {**keep, "items": cur})
             continue
-        subject, text = mail_text(roster_name(m.get("name", "")), new, cfg.get("site") or SITE_URL)
-        try: send_mail(cfg, to, subject, text)
-        except Exception as e:
-            failed += 1; err = f"{type(e).__name__}: {str(e)[:200]}"; errors.append(f"{m.get('name', '')}: {err}")
-            put("MAILSTATE", m["sk"], {**{k: v for k, v in st.items() if k not in ("pk", "sk", "updated_at")}, "items": old, "last_error": err, "last_error_at": now()}); continue
-        sent += 1
-        put("MAILSTATE", m["sk"], {"items": cur, "last_mail_at": now(), "last_subject": subject, "last_n": len(new), "mails": int(st.get("mails") or 0) + 1})
-        audit(SYSTEM_USER, "メールの通知", roster_name(m.get("name", "")), f"{subject}。宛先 {len(to)}件")
-    out = {"status": "完了", "members": n, "sent": sent, "failed": failed, "errors": errors[:20], "at": now()}
+        waiting += 1; subject, text = mail_text(roster_name(m.get("name", "")), new, SITE_URL); p = st.get("pending") or {}
+        if (p.get("subject"), p.get("text")) == (subject, text):   # 同じ内容の案は、作った日時を変えない(画面の表示と、「送信済みにする」の照合に使う)。集計の内容だけを、新しくする
+            if {k: int(v) for k, v in (p.get("cur") or {}).items()} != cur: put("MAILSTATE", m["sk"], {**keep, "items": old, "pending": {**p, "cur": cur}})
+            continue
+        put("MAILSTATE", m["sk"], {**keep, "items": old, "pending": {"subject": subject, "text": text, "n": len(new), "cur": cur, "at": now()}})
+    out = {"status": "完了", "members": n, "waiting": waiting, "failed": failed, "errors": errors[:20], "at": now()}
     put("CONFIG", "mail_last", out); return out
 
 
+def mail_waiting():
+    """知らせる相手の人数(件名と本文の案がある委員。記録から数える)。統括委員会のホームと、メニューに出す。"""
+    return sum(1 for s in query("MAILSTATE") if s.get("pending"))
+
+
 def mail_admin(method, parts, body, user):
-    # GET  /admin/mail        メールの通知の設定と、直近の実行の結果、委員ごとの直近の送信(統括委員会)
-    # POST /admin/mail        {"from": 送信元のメールアドレス, "enabled": true|false, "site": ポータルの URL}  設定を記録する(setup_portal.sh が呼ぶ)
-    # POST /admin/mail/test   確認のメールを、この操作をした統括委員会のアカウントのアドレスに 1通送る
-    # POST /admin/mail/run    メールの通知を、1回分行う(1時間ごとの実行と同じ。本番では、裏で実行し、{"status": "開始"} を返す)
-    require(user, ROLE_ADMIN); sub = parts[2] if len(parts) > 2 else ""; cfg = get("CONFIG", "mail") or {}
-    if method == "POST" and not sub:
-        addr = str(body.get("from", cfg.get("from", ""))).strip()
-        if addr and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", addr): return resp(400, {"error": "送信元は、メールアドレスの形式で指定してください"})
-        cfg = put("CONFIG", "mail", {"from": addr, "enabled": bool(body.get("enabled", cfg.get("enabled", False))), "site": str(body.get("site", cfg.get("site", ""))), "set_by": user["name"]})
-        audit(user, "メールの通知の設定", "送信元", f"{addr}。{'有効' if cfg['enabled'] else '停止'}"); return resp(200, {k: cfg.get(k) for k in ("from", "enabled", "site")})
-    if method == "POST" and sub == "test":
-        if not cfg.get("from"): return resp(409, {"error": "送信元の設定の後に、確認のメールを送れます"})
-        to = user.get("email_raw") or user.get("email")
-        try: send_mail(cfg, [to], "【CIPN GL2028 作成ポータル】メールの通知の確認", "GL作成ポータルの、メールの通知の確認です。\nこのメールが届いていれば、ポータルから、送信元のアドレスでメールを送れます。\n" + (f"\nポータル: {cfg.get('site') or SITE_URL}\n" if (cfg.get("site") or SITE_URL) else ""))
-        except Exception as e: return resp(502, {"error": f"メールの送信に失敗しました({type(e).__name__}: {str(e)[:200]})"})
-        audit(user, "メールの通知の確認", to, "確認のメールを 1通送信"); return resp(200, {"sent": to})
+    # GET  /admin/mail                 お知らせの一覧(委員ごとの宛先、件名と本文の案、直近の送信の記録)と、直近の集計の結果(統括委員会)
+    # POST /admin/mail/run             一覧を、1回分作り直す(1時間ごとの実行と同じ。本番では、裏で実行し、{"status": "開始"} を返す)
+    # POST /admin/mail/sent            {"member": 委員の記録の番号, "at": 画面に出ていた案の日時}  統括委員会が、自分のメールソフトで送った後に、送信の記録を残す
+    # POST /admin/mail/sender-removed  以前の版(ポータルが送る方式)の、送信元の設定の記録を除く(setup_portal.sh が、AWS の送信元の登録を除いた後に呼ぶ)
+    require(user, ROLE_ADMIN); sub = parts[2] if len(parts) > 2 else ""
     if method == "POST" and sub == "run":   # 本番では、裏で実行する(委員の人数分の集計が、画面からの要求の時間の上限 29秒を超えるため)。結果は、GET /admin/mail の last に出る
         if FUNCTION: boto3.client("lambda").invoke(FunctionName=FUNCTION, InvocationType="Event", Payload=json.dumps({"task": "notify"}).encode()); return resp(202, {"status": "開始"})
         return resp(200, notify_round())
-    ms = [m for m in sorted(query("MEMBER"), key=lambda m: m["sk"]) if m.get("roles")]; sts = {s["sk"]: s for s in query("MAILSTATE")}
-    return resp(200, {"from": cfg.get("from", ""), "enabled": bool(cfg.get("enabled")), "site": cfg.get("site", ""), "last": {k: v for k, v in (get("CONFIG", "mail_last") or {}).items() if k not in ("pk", "sk")},
-                      "with_account": sum(1 for m in ms if accounts(m)), "members": len(ms),
-                      "rows": [{"name": roster_name(m.get("name", "")), "accounts": len(accounts(m)), "last_mail_at": (sts.get(m["sk"]) or {}).get("last_mail_at", ""), "mails": int((sts.get(m["sk"]) or {}).get("mails") or 0),
-                                "last_error": (sts.get(m["sk"]) or {}).get("last_error", ""), "last_error_at": (sts.get(m["sk"]) or {}).get("last_error_at", "")} for m in ms]})
+    if method == "POST" and sub == "sent":
+        m = get("MEMBER", str(body.get("member", ""))); st = get("MAILSTATE", m["sk"]) if m else None; p = (st or {}).get("pending")
+        if not m: return resp(404, {"error": "該当する委員の記録は 0件です"})
+        if not p or p.get("at") != body.get("at"): return resp(409, {"error": "この委員へのお知らせの内容が、表示の後に変わりました。一覧を読み直して、内容を確かめてください"})
+        name = roster_name(m.get("name", ""))
+        put("MAILSTATE", m["sk"], {"items": p.get("cur") or {}, "last_mail_at": now(), "last_subject": p["subject"], "last_n": int(p.get("n") or 0), "last_by": user["name"], "mails": int(st.get("mails") or 0) + 1})
+        audit(user, "お知らせの送信の記録", name, f"{p['subject']}。宛先 {len(mail_to(m))}件"); return resp(200, {"ok": True, "name": name})
+    if method == "POST" and sub == "sender-removed":
+        old = get("CONFIG", "mail")
+        if old: table().delete_item(Key={"pk": "CONFIG", "sk": "mail"}); audit(user, "送信元の登録の削除", "ポータルが送る方式の設定", "ポータルは、メールを送らない。統括委員長が、自分のメールソフトから送る")
+        return resp(200, {"removed": bool(old)})
+    if method != "GET" or sub: return resp(404, {"error": "該当する記録は 0件です"})   # 以前の版の操作(送信元の設定、確認のメール)は、ない
+    ms = [m for m in sorted(query("MEMBER"), key=lambda m: m["sk"]) if m.get("roles")]; sts = {s["sk"]: s for s in query("MAILSTATE")}; rows = []
+    for m in ms:
+        st = sts.get(m["sk"]) or {}; p = st.get("pending") or None
+        rows.append({"id": m["sk"], "name": roster_name(m.get("name", "")), "to": mail_to(m), "pending": {k: p.get(k) for k in ("subject", "text", "n", "at")} if p else None,
+                     "last_mail_at": st.get("last_mail_at", ""), "last_subject": st.get("last_subject", ""), "last_n": int(st.get("last_n") or 0), "last_by": st.get("last_by", ""), "mails": int(st.get("mails") or 0)})
+    return resp(200, {"site": SITE_URL, "old_sender": (get("CONFIG", "mail") or {}).get("from", ""), "last": {k: v for k, v in (get("CONFIG", "mail_last") or {}).items() if k not in ("pk", "sk")},
+                      "with_account": sum(1 for m in ms if mail_to(m)), "members": len(ms), "waiting": sum(1 for r in rows if r["pending"]), "rows": rows})
 
 
 AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "委員の記録の作成", "委員の記録の変更", "委員の記録の変更と招待", "アカウントの登録", "アカウントの登録(統括委員会の操作)", "アカウントの登録と招待", "アカウントの登録を除いた", "アカウントの登録の移行", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録", "COI の確認の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
@@ -678,8 +680,8 @@ def route(method, parts, body, user):
                           "chemo_classes": CHEMO_CLASSES, "names": plan_names(), "sr8_keys": SR8_KEYS, "sr8_ja": SR8_JA, "etd_considerations": ETD_CONSIDERATIONS, "strength": STRENGTH, "cert": CERT, "periods": [{"no": k, "mark": PERIOD_MARK[k], "name": v} for k, v in PERIODS]})
     if head == "dashboard":
         with screen_memo(): return resp(200, dashboard(user))
-    if head == "notices":   # GET /notices  協議の依頼(この委員の分)。メニューの赤い件数の表示に使う
-        return resp(200, {"notices": consult_notices(user)})
+    if head == "notices":   # GET /notices  協議の依頼(この委員の分)。メニューの赤い件数の表示に使う。統括委員会には、知らせる相手の人数も返す
+        return resp(200, {"notices": consult_notices(user), **({"mail_wait": mail_waiting()} if g & ROLE_ADMIN else {})})
     if head == "admin" and parts[1:2] == ["mail"]:
         return mail_admin(method, parts, body, user)
     if head == "admin" and parts[1:2] in (["pdf-targets"], ["pdf-results"], ["pdf-list"]):
@@ -1638,7 +1640,7 @@ def f45(method, parts, body, user):
                 nd = sum(1 for k in fs_[0] if len({str(f.get(k)) for f in fs_}) > 1); nm2 = labels(list(subs), {k: subs[k].get("reviewer_name", "") for k in subs})
                 for k in subs:
                     put("NOTICE", f"{k}#f45#{cqid}#{pmid}#{outcome}", {"to": k, "kind": "SR-5 の協議の依頼", "cq": cqid, "pmid": pmid, "outcome": outcome, "with": [nm2[x] for x in subs if x != k], "n": nd, "at": now()})
-                audit(user, "SR-5の協議の依頼(2名の内容が違う)", f"{cqid} / PMID {pmid} / {outcome}", f"{'・'.join(sorted(nm2.values()))} のホームに表示し、メールで通知する。違う欄 {nd}件"); rec = {**rec, "reconcile": True, "diff": nd}
+                audit(user, "SR-5の協議の依頼(2名の内容が違う)", f"{cqid} / PMID {pmid} / {outcome}", f"{'・'.join(sorted(nm2.values()))} のホームに表示する。統括委員長が、メールで知らせる。違う欄 {nd}件"); rec = {**rec, "reconcile": True, "diff": nd}
         return resp(200, rec)
     if method == "PUT" and sub == "final":
         if not (lead or (me in submitted and len(submitted) >= 2)): raise Forbidden("照合の確定は、2名独立の評価を提出した評価者、またはSR委員長以上に限ります")
@@ -3273,7 +3275,7 @@ def stage_result(c, recs, stage):
     return {"decision": "", "state": "不一致" if len(vals) > 1 else "", "n": len(ds)}
 
 
-_SCREEN_MEMO = None   # screen_data の控え。ホームの集計(dashboard)と、メールの通知(notify_round)の、1回の集計の中だけで使う(同じ項目の文献を、1回だけ読む)。記録を書く処理では使わない
+_SCREEN_MEMO = None   # screen_data の控え。ホームの集計(dashboard)と、お知らせの一覧の作成(notify_round)の、1回の集計の中だけで使う(同じ項目の文献を、1回だけ読む)。記録を書く処理では使わない
 
 
 @contextlib.contextmanager

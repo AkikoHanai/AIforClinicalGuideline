@@ -186,7 +186,7 @@
       m.querySelectorAll("table.sr5, table.sr5c").forEach((t) => { t.addEventListener("change", (ev) => ev.target.dataset.pm && touch(ev.target)); t.addEventListener("input", (ev) => ev.target.dataset.pm && ev.target.tagName === "INPUT" && touch(ev.target)); });
       const put = (r, submitted) => api(`/f45/${cqid}/${r.pmid}/${encodeURIComponent(outcome)}`, "PUT", payload(r, submitted));
       m.querySelectorAll("button[data-approve]").forEach((b) => b.addEventListener("click", async () => { const r = by[b.dataset.approve]; b.disabled = true;
-        try { const x = await put(r, true); delete edits[r.pmid]; toast(x.final ? "承認しました。2名の内容が一致し、確定しました" : x.reconcile ? `承認しました。2名の内容が違う欄が ${x.diff}件あります。2名に、協議の依頼を出しました(ホームの「お知らせ」と、メール)` : "承認しました"); await draw(); } catch (e) { b.disabled = false; toast(e.message, true); } }));
+        try { const x = await put(r, true); delete edits[r.pmid]; toast(x.final ? "承認しました。2名の内容が一致し、確定しました" : x.reconcile ? `承認しました。2名の内容が違う欄が ${x.diff}件あります。2名のホームの「お知らせ」に、協議の依頼を出しました(統括委員長が、メールでも知らせます)` : "承認しました"); await draw(); } catch (e) { b.disabled = false; toast(e.message, true); } }));
       $("#sr5Save")?.addEventListener("click", async () => { let n = 0; try { for (const pm of Object.keys(edits)) { await put(by[pm], false); delete edits[pm]; n += 1; } toast(`${n}行を一時保存しました`); } catch (e) { toast(e.message, true); } await draw(); }); };
     await draw();
   };
@@ -213,10 +213,11 @@
         ${groups(d.cq).map((g) => g.rows.map((c, i) => { const n = c.counts, f = n.flow, nc = f.s1_conflict + f.s2_conflict; return `<tr class="${c.mine ? "mine" : ""}">${i ? "" : `<td rowspan="${g.rows.length}">${esc(g.k)}</td>`}<td>${link(esc(c.title), "papers", { cq: c.id })}</td><td class="nw">${esc(tanto(c))}</td>
           <td class="nw">${cellNow(c)}</td><td${on(c, "1")}>${f.s1_target - f.s1_open} / ${f.s1_target}</td><td${on(c, "2")}>${f.s2_target - f.s2_open} / ${f.s2_target}${nc ? ` <a href="${href("screening", { cq: c.id, show: "conflict" })}">不一致 ${nc}</a>` : ""}</td>
           <td class="num">${link(f.s2_include, "screening", { cq: c.id })}</td><td${on(c, "3")}>${n.f45_fixed} / ${n.f45_need}</td><td${on(c, "4")}>${n.sr8} / ${n.outcomes}</td><td${on(c, "5")}>${esc(n.etd_status || "記録なし")}</td></tr>`; }).join("")).join("")}</table></div></div>`;
-      S.noticeN = (d.notices || []).length; S.noticeAt = Date.now();   // メニューの赤い件数(協議の依頼)
+      S.noticeN = (d.notices || []).length; S.mailN = d.mail_wait || 0; S.noticeAt = Date.now();   // メニューの赤い件数(協議の依頼)と、統括委員会の「お知らせの送信」の人数
       m.innerHTML = `<h2>ホーム</h2><p class="small">${esc(S.me.name || S.me.email)}(${esc(roleNames(S.me.groups))})</p>
-        ${(d.notices || []).length ? `<div class="card alert" id="notices"><h3>お知らせ(協議の依頼 ${d.notices.length}件)</h3><p class="small">相手の委員と、判定・内容が違うものです。${d.mail_on ? "新しい依頼は、1時間ごとに、メールでもお知らせします。" : ""}</p><table><tr><th>内容</th><th></th></tr>
+        ${(d.notices || []).length ? `<div class="card alert" id="notices"><h3>お知らせ(協議の依頼 ${d.notices.length}件)</h3><p class="small">相手の委員と、判定・内容が違うものです。統括委員長が、メールでも知らせます。</p><table><tr><th>内容</th><th></th></tr>
           ${d.notices.map((n) => `<tr><td><b>${esc(n.kind)}</b>: ${esc(n.text)}</td><td class="nw">${link("開く", n.page, n.q)}</td></tr>`).join("")}</table></div>` : ""}
+        ${d.mail_wait ? `<div class="card" id="mailWait"><h3>委員へのお知らせ(メール) ${d.mail_wait}名</h3><p class="small">統括委員長が、メールで知らせる相手です。「開く」を押すと、相手ごとの宛先・件名・本文が出ます。</p><p>${link("開く", "notify")}</p></div>` : ""}
         ${showSr ? `<div class="card"><h3>いま行う作業</h3>
           ${nowRows.length ? `<table><tr><th>項目</th><th>時期</th><th>作業と、残りの件数</th></tr>${nowRows.join("")}</table>` : `<p class="muted">${S.me.name ? "いま行う作業は、0件です。" : "氏名の登録が必要です。統括委員長に連絡してください。"}</p>`}
           <p class="small">作業の順番: ${esc(order)}</p>
@@ -410,7 +411,7 @@
       const path = `/f45/${cqid}/${pmid}/${encodeURIComponent(outcome)}`;
       $("#save45")?.addEventListener("click", async () => { try { await api(path, "PUT", { ...collect("mine"), submitted: false }); toast("保存しました"); render(); } catch (e) { toast(e.message, true); } });
       $("#submit45")?.addEventListener("click", async () => { const b = collect("mine"); if (K.some((k) => b.items[k].v === null)) return toast("空欄の項目があります。全ての項目を選んでください。評価の対象外の項目は -1 とし、備考に理由を書いてください", true);
-        try { const r = await api(path, "PUT", { ...b, submitted: true }); toast(r.final ? "2名の承認が一致し、確定しました" : r.reconcile ? `承認しました。2名の内容が違う欄が ${r.diff}件あります。2名に、協議の依頼を出しました(ホームの「お知らせ」と、メール)` : "承認しました"); render(); } catch (e) { toast(e.message, true); } });
+        try { const r = await api(path, "PUT", { ...b, submitted: true }); toast(r.final ? "2名の承認が一致し、確定しました" : r.reconcile ? `承認しました。2名の内容が違う欄が ${r.diff}件あります。2名のホームの「お知らせ」に、協議の依頼を出しました(統括委員長が、メールでも知らせます)` : "承認しました"); render(); } catch (e) { toast(e.message, true); } });
       $("#final45")?.addEventListener("click", async () => { try { await api(path + "/final", "PUT", collect("final")); toast("確定しました"); render(); } catch (e) { toast(e.message, true); } });
       $("#draftBtn")?.addEventListener("click", async () => { try { await api(path + "/draft", "POST", {}); toast("AI下書きを作成中です(再読み込みで表示)"); setTimeout(render, 60000); } catch (e) { toast(e.message, true); } });
     },
@@ -888,7 +889,7 @@
         <p class="small">誰が、いつ、何をしたかの記録です(追記のみ)。新しい順に、${d.limit}件ずつ表示します。</p>
         <div class="row" id="audTabs">${tab("work", "委員の作業と決定")}${tab("other", "そのほかの記録")}${tab("all", "全て")}</div>
         <p class="small">委員の作業と決定: 判定、承認、提出、投票、登録、協議の結論。</p>
-        <p class="small">そのほかの記録: 設定による登録、AI下書きの作成、PDF の用意と閲覧、ファイルの出力、メールの通知、共有ドライブへの転送。</p>
+        <p class="small">そのほかの記録: 設定による登録、AI下書きの作成、PDF の用意と閲覧、ファイルの出力、お知らせの送信の記録、共有ドライブへの転送。</p>
         <div class="row"><label>探す語(氏名、項目の名称、PMID、操作、日付) <input id="audQ" size="30" value="${esc(word)}"></label><button id="audFind">探す</button>${word ? '<button id="audClear">語を消す</button>' : ""}</div>
         <p id="audCount">${d.total ? `${d.total}件のうち、${off + 1}〜${last}件目を表示しています。` : "この条件の記録は 0件です。"}</p>
         ${auditTable(d.rows)}
@@ -900,11 +901,39 @@
       $("#audClear")?.addEventListener("click", () => go("audit", { view }));
       $("#audPrev")?.addEventListener("click", () => to({ offset: Math.max(0, off - d.limit) })); $("#audNext")?.addEventListener("click", () => to({ offset: off + d.limit }));
     },
+    // お知らせの送信(統括委員会。統括委員長の決定 2026-12-11: ポータルは、メールを送らない。統括委員長が、相手ごとの宛先・件名・本文を確かめ、自分のメールソフトから送る)
+    async notify(m) {
+      const d = await api("/admin/mail"); const wait = d.rows.filter((r) => r.pending), sent = d.rows.filter((r) => r.last_mail_at).sort((a, b) => b.last_mail_at.localeCompare(a.last_mail_at));
+      const when = (t) => esc(String(t || "").slice(0, 16).replace("T", " ")); S.mailN = wait.length;
+      const mailto = (r) => "mailto:" + r.to.map((a) => encodeURIComponent(a).replace(/%40/g, "@")).join(",") + "?subject=" + encodeURIComponent(r.pending.subject) + "&body=" + encodeURIComponent(r.pending.text.replace(/\r?\n/g, "\r\n"));
+      m.innerHTML = `<h2>お知らせの送信</h2><p class="small">統括委員長が、委員にメールで知らせる内容の一覧です。ポータルは、1時間ごとに、記録から、この一覧を作ります。</p>
+        <p class="small">「メールを作る」を押すと、メールソフトが、宛先・件名・本文の入った状態で開きます。送信の後に、「送信済みにする」を押してください。</p>
+        <p class="small" id="mailSum">一覧の作成 ${when((d.last || {}).at) || "の記録なし"}。知らせる相手 ${wait.length}名。アカウントの登録がある委員 ${d.with_account} / ${d.members}名。</p>
+        <div class="row"><button id="mailRun">一覧を作り直す</button></div>
+        ${wait.map((r) => `<div class="card mailcard" data-id="${esc(r.id)}"><h3>${esc(r.name)} 先生(${r.pending.n}件。作成 ${when(r.pending.at)})</h3>
+          <table><tr><th>宛先</th><td class="mTo">${esc(r.to.join(", "))}</td><td class="nw"><button data-copy="to">宛先を写す</button></td></tr>
+          <tr><th>件名</th><td class="mSub">${esc(r.pending.subject)}</td><td class="nw"><button data-copy="subject">件名を写す</button></td></tr>
+          <tr><th>本文</th><td><pre class="mailtext">${esc(r.pending.text)}</pre></td><td class="nw"><button data-copy="text">本文を写す</button></td></tr></table>
+          <div class="row"><a class="mailbtn" href="${esc(mailto(r))}">メールを作る</a> <button class="approve" data-sent>送信済みにする</button></div></div>`).join("") || '<div class="card"><p class="muted">知らせる相手は、0名です。</p></div>'}
+        <div class="card"><h3>送信の記録</h3>${sent.length ? `<table><tr><th>委員</th><th>直近の記録の日時</th><th>件名</th><th>記録した人</th><th>回数</th></tr>
+          ${sent.map((r) => `<tr><td>${esc(r.name)}</td><td class="nw">${when(r.last_mail_at)}</td><td>${esc(r.last_subject)}</td><td>${esc(r.last_by)}</td><td class="num">${r.mails}</td></tr>`).join("")}</table>` : '<p class="muted">送信の記録は、0件です。</p>'}</div>`;
+      const row = (el) => wait.find((r) => r.id === el.closest("[data-id]").dataset.id);
+      m.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => { const r = row(b), k = b.dataset.copy;
+        try { await navigator.clipboard.writeText(k === "to" ? r.to.join(", ") : r.pending[k]); toast({ to: "宛先", subject: "件名", text: "本文" }[k] + "を写しました。メールソフトに貼り付けてください"); } catch (e) { toast("写す操作に失敗しました。文字を選んで、コピーしてください", true); } }));
+      m.querySelectorAll("[data-sent]").forEach((b) => b.addEventListener("click", async () => { const r = row(b); b.disabled = true;
+        try { await api("/admin/mail/sent", "POST", { member: r.id, at: r.pending.at }); toast(`${r.name} 先生への送信を、記録しました`); S.noticeAt = 0; render(); } catch (e) { b.disabled = false; toast(e.message, true); if (e.status === 409) render(); } }));
+      $("#mailRun").addEventListener("click", async (ev) => { const b = ev.target, before = (d.last || {}).at || ""; b.disabled = true;
+        try { const r = await api("/admin/mail/run", "POST", {});
+          if (r.status === "開始" || r.status === "実行中") { toast("一覧を作り直しています。終わると、この画面が新しくなります");   // 本番では、ポータルが裏で作る(1時間ごとの作成と重なったときは、その作成)。作成の日時が変わるまで、5秒ごとに確かめる(最長 3分)
+            for (let i = 0; i < 36; i++) { await new Promise((ok) => setTimeout(ok, 5000)); if ((location.hash || "").slice(1).split("?")[0] !== "notify") return; const x = await api("/admin/mail"); if ((x.last || {}).at && x.last.at !== before) break; } }
+          S.noticeAt = 0; render(); } catch (e) { b.disabled = false; toast(e.message, true); } });
+    },
   };
 
   // メニューの「ホーム」の横に、協議の依頼の件数を、赤で出す(どの画面を開いていても、気づけるように。統括委員長の指摘 2026-12-10)
-  async function badge() { try { if (!S.noticeAt || Date.now() - S.noticeAt > 60000) { S.noticeAt = Date.now(); S.noticeN = ((await api("/notices")).notices || []).length; }
-    const el = $("#navNotice"); if (el) el.innerHTML = S.noticeN ? `<span class="navn" title="協議の依頼(2名の内容・判定が違うもの)">協議 ${S.noticeN}</span>` : ""; } catch (e) { /* 件数の表示だけ */ } }
+  async function badge() { try { if (!S.noticeAt || Date.now() - S.noticeAt > 60000) { S.noticeAt = Date.now(); const x = await api("/notices"); S.noticeN = (x.notices || []).length; S.mailN = x.mail_wait || 0; }
+    const el = $("#navNotice"); if (el) el.innerHTML = S.noticeN ? `<span class="navn" title="協議の依頼(2名の内容・判定が違うもの)">協議 ${S.noticeN}</span>` : "";
+    const ml = $("#navMail"); if (ml) ml.innerHTML = S.mailN ? `<span class="navn" title="統括委員長が、メールで知らせる相手">${S.mailN}名</span>` : ""; } catch (e) { /* 件数の表示だけ */ } }
   async function render() {
     const page = (location.hash || "#scope").slice(1).split("?")[0];
     document.querySelectorAll(".side a").forEach((a) => a.classList.toggle("active", a.dataset.page === page));
@@ -931,6 +960,7 @@
     else { box.innerHTML = `<p>${esc(r.email)}<br>委員の一覧から、このアカウントを使う委員の氏名を選び、「登録する」を押してください。</p>
       <div class="row"><label>氏名 <select id="gMember"><option value="">(選んでください)</option>${(r.members || []).map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select></label></div>
       <p class="small">氏名の登録を直すとき(別の氏名を選んだ、一覧の氏名を確認したい)は、統括委員長に連絡してください。</p>
+      <p class="small">統括委員会の委員は、統括委員長に、このメールアドレスを連絡してください。統括委員長が、「利用者」の画面で登録します。</p>
       <p><button id="gateReg" class="primary">登録する</button> <button id="gateOut">ログアウト</button></p>`;
       $("#gateReg").addEventListener("click", async () => { const v = $("#gMember").value; if (!v) return toast("氏名を選んでください", true); try { sessionStorage.removeItem("relogin"); await showGate(v); } catch (e) { toast(e.message, true); } }); }
     $("#gateIn")?.addEventListener("click", login); $("#gateOut").addEventListener("click", logout);
