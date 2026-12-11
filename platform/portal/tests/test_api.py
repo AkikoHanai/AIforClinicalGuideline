@@ -50,12 +50,12 @@ def reg(who, name, roles=None, cqs=(), soron=()):
     return call("POST", "/users", {"id": mid(name), "email": who["email"], "roles": list(who["groups"] if roles is None else roles), "cqs": list(cqs), "soron": list(soron)})
 
 
-def make_pdf():
+def make_pdf(lines=None):
     from pypdf import PdfWriter
     from pypdf.generic import DecodedStreamObject, NameObject, DictionaryObject, ArrayObject, FloatObject
     # pypdf だけで文字入りPDFを作る(フォントは標準の Helvetica)
     w = PdfWriter()
-    lines = ["Abstract", "Background. We tested cooling for taxane neuropathy in breast cancer patients.", "Methods", "Randomization was performed centrally using a computer generated sequence.",
+    lines = lines or ["Abstract", "Background. We tested cooling for taxane neuropathy in breast cancer patients.", "Methods", "Randomization was performed centrally using a computer generated sequence.",
              "Patients and outcome assessors were not blinded to the allocation.", "Analyses followed the intention to treat principle including all randomized patients.", "Results",
              "Of 120 randomized patients, 6 in the intervention arm and 9 in the control arm were lost to follow up.", "Grade 2 or higher neuropathy occurred in 20 of 60 versus 35 of 60 patients.", "Discussion", "Cooling reduced neuropathy."]
     content = "BT /F1 11 Tf 40 760 Td 14 TL " + " ".join(f"({l}) Tj T*" for l in lines) + " ET"
@@ -3268,6 +3268,83 @@ def test_creation_record_is_grouped_and_shown_100_rows_at_a_time(env, monkeypatc
     assert n0 < tot
 
 
+def test_saved_pdfs_are_matched_by_doi_and_title_and_pages_open_ten_at_a_time(env, tmp_path):
+    """統括委員長の選択(2026-12-11):「保存の補助を作る」。保存のクリックとログインは、統括委員長が行う。
+    (1) フォルダ「論文PDF」に、保存したときの名前のまま置いた PDF を、PDF の中の DOI・タイトルで、一覧の論文と照合して付ける(ファイル名を PMID に直す作業をなくす)。照合できない PDF は、そのまま残して、理由を表示する。
+    (2) pdf_open.sh が、一覧の論文のページを、10件ずつ、ブラウザに開く(ページを開くだけで、PDF を取得しない)。"""
+    import importlib, openpyxl; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SPDF = importlib.import_module("sync_pdfs"); PO = importlib.import_module("pdf_open")
+    A, B, C, D = "64000001", "64000002", "64000003", "64000004"
+    need = {A: {"pmid": A, "title": "Cryotherapy in Taxane-Induced Peripheral Neuropathy: The Need for Objective Validation.", "doi": "10.1016/j.clbc.2025.10.016"},
+            B: {"pmid": B, "title": 'Response to "Cryotherapy in Taxane-Induced Peripheral Neuropathy: The Need for Objective Validation".', "doi": "10.1016/j.clbc.2025.11.005"},
+            C: {"pmid": C, "title": "Mirogabalin efficacy and safety for chemotherapy-induced peripheral neuropathy: single-centre retrospective observational study.", "doi": "10.1136/spcare-2025-005814"},
+            D: {"pmid": D, "title": "Reply.", "doi": "10.1000/short.1"}}
+    fill = ["Filler text about methods and results of an unrelated trial in oncology patients number %d." % k for k in range(40)]
+    pA = make_pdf(["Clinical Breast Cancer", "Cryotherapy in Taxane-Induced Peripheral Neuropathy:", "The Need for Objective Validation", "Kadri Altundag", "https://doi.org/10.1016/j.clbc.2025.10.016", "To the Editor"])
+    pB = make_pdf(['Response to "Cryotherapy in Taxane-Induced Peripheral', 'Neuropathy: The Need for Objective Validation"', "doi: 10.1016/j.clbc.2025.11.005", "References",
+                   "1. Altundag K. Cryotherapy in Taxane-Induced Peripheral Neuropathy: The Need for Objective Validation. doi:10.1016/j.clbc.2025.10.016"])
+    pC = make_pdf(["BMJ Supportive and Palliative Care", "Mirogabalin efficacy and safety for chemotherapy-in-", "duced peripheral neuropathy: single-centre retrospective", "observational study", "Yoshida M, Murase K"])
+    pCdoi = make_pdf(["Original research", "M irogabalin e cacy and safety", "To cite: Yoshida M. doi:10.1136/spcare-2025-", "005814"])
+    # 1. 照合: タイトル(ページの先頭に近い位置)と DOI。レターが引用した元の論文より、その PDF の論文のタイトルが前にある。行の終わりで切れたタイトル・DOI も合う
+    assert SPDF.match_pdf(pA, need) == (A, "DOI とタイトル") and SPDF.match_pdf(pB, need) == (B, "DOI とタイトル") and SPDF.match_pdf(pC, need) == (C, "タイトル") and SPDF.match_pdf(pCdoi, need) == (C, "DOI")
+    assert SPDF.match_pdf(make_pdf(["Reply", "doi 10.1000/short.1"]), need) == (D, "DOI")   # 短いタイトルは、DOI で照合する
+    # より長い、別の DOI は、合わない。一覧の外の論文、画像の PDF、引用文献の一覧にだけタイトルがある PDF は、照合しない(理由を返す)
+    assert SPDF.doi_in("10.1136/spcare-2025-005814", "see 10.1136/spcare-2025-0058141 and") is False and SPDF.doi_in("10.1136/SPCARE-2025-005814", "doi:10.1136/spcare-2025-\n005814.") is True and SPDF.doi_in("", "x") is False
+    pm, why = SPDF.match_pdf(make_pdf(), need); assert pm == "" and why.startswith("PDF の先頭 2ページにある DOI・タイトルは、一覧の論文と別のものです") and why.endswith("ファイル名を「PMID.pdf」にしてください")
+    pm, why = SPDF.match_pdf(make_pdf(fill + ["12. Yoshida M. Mirogabalin efficacy and safety for chemotherapy-induced peripheral neuropathy: single-centre retrospective observational study."]), need); assert pm == "", (pm, why)
+    pm, why = SPDF.match_pdf(make_pdf(["A letter citing two listed papers", "doi:10.1016/j.clbc.2025.10.016", "doi:10.1136/spcare-2025-005814"]), need); assert pm == "" and "一覧の論文の DOI が 2件あります(PMID 64000001、64000003)" in why
+    from pypdf import PdfWriter; w = PdfWriter(); w.add_blank_page(width=595, height=842); buf = io.BytesIO(); w.write(buf); blank = buf.getvalue() + b"%" * 600
+    pm, why = SPDF.match_pdf(blank, need); assert pm == "" and why.startswith("PDF の先頭 2ページの文字を、読み取れない形式です(画像の PDF)")
+    assert SPDF.file_pmid("12345678.pdf") == "12345678" and SPDF.file_pmid("PMID_12345678.PDF") == "12345678" and SPDF.file_pmid("1-s2.0-S1526820925003064-main.pdf") == ""
+    # PDF を読む部品(pypdf)が、この Mac にないときは、「画像の PDF」と表示せず、用意の方法を表示する
+    def no_reader(data, pages=2): raise SPDF.NoReader()
+    orig = SPDF.pdf_head; SPDF.pdf_head = no_reader
+    try: pm, why = SPDF.match_pdf(pA, need)
+    finally: SPDF.pdf_head = orig
+    assert pm == "" and why.startswith("PDF を読む部品(pypdf)の用意が要ります。./deploy_portal.sh を 1回実行してから")
+    # 2. fetch.sh(sync_pdfs.run): 保存したときの名前のままの PDF を、一覧の論文に付ける。「登録済み」のフォルダには、PMID の名前で移す。照合できない PDF は、フォルダに残す
+    def cand(cq, pm, **k): H.put("CAND", f"{cq}#{pm}", {"cq": cq, "pmid": pm, "authors": "Altundag K", "journal": "Clin Breast Cancer", "year": "2026", "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}, "has_abstract": False, "meta_fetched": "x", **k})
+    for pm in (A, B, C): cand("N1", pm, title=need[pm]["title"], doi=need[pm]["doi"], **({"pmcid": "PMC640"} if pm == C else {}))
+    class Tok:
+        email = "chair@example.org"
+        def call(self, method, path, data=None): return call(method, path, data)[1]
+    folder = tmp_path / "論文PDF"; folder.mkdir()
+    (folder / "1-s2.0-S1526820925003064-main.pdf").write_bytes(pA); (folder / "PIIS1526820925003246.pdf").write_bytes(pB); (folder / "download.pdf").write_bytes(make_pdf()); (folder / "scan.pdf").write_bytes(blank)
+    s3c = boto3.client("s3"); s3put = lambda url, data, ct: s3c.put_object(Bucket=H.BUCKET, Key=url.split("?")[0].split("/", 3)[-1].split(H.BUCKET + "/")[-1], Body=data, ContentType=ct)
+    s3get = lambda url: s3c.get_object(Bucket=H.BUCKET, Key=__import__("urllib.parse", fromlist=["x"]).unquote(url.split("?")[0].split("/", 3)[-1].split(H.BUCKET + "/")[-1]))["Body"].read()
+    off = lambda u, timeout=60: (_ for _ in ()).throw(__import__("urllib.error", fromlist=["x"]).HTTPError(u, 404, "x", {}, None))
+    lines = []; res = SPDF.run(Tok(), str(folder), get=off, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    assert res["placed"] == 2 and len(res["matched"]) == 2 and sorted(os.listdir(folder / "登録済み")) == [A + ".pdf", B + ".pdf"] and sorted(f for f in os.listdir(folder) if f.endswith(".pdf")) == ["download.pdf", "scan.pdf"], (res, lines)
+    assert any(x == "  フォルダの PDF のうち、PDF の中の DOI・タイトルで、一覧の論文と照合した PDF: 2件" for x in lines) and any(x.startswith("    照合: 1-s2.0-S1526820925003064-main.pdf → PMID 64000001(DOI とタイトル): Cryotherapy in Taxane-Induced") for x in lines)
+    assert any(x.startswith("  [確認] download.pdf: PDF の先頭 2ページにある DOI・タイトルは、一覧の論文と別のものです") for x in lines) and any(x.startswith("  [確認] scan.pdf: PDF の先頭 2ページの文字を、読み取れない形式です") for x in lines)
+    assert any("保存してください(ファイル名は、保存したときの名前のままでよい)" in x for x in lines) and any(x == "  一覧の論文のページを、10件ずつブラウザに開くには: ./pdf_open.sh" for x in lines)
+    pa = H.get("PAPER", "N1#" + A); assert pa["prepared"] is True and pa["pdf_source"] == "統括委員長が用意" and s3c.get_object(Bucket=H.BUCKET, Key=pa["s3_key"])["Body"].read() == pA and H.get("PAPER", "N1#" + B)["s3_key"]
+    ws = openpyxl.load_workbook(folder / "PDFを入手する論文の一覧.xlsx")["PDFを入手する論文"]; assert "ファイル名は、保存したときの名前のままでよい" in ws["A2"].value and [r[1].value for r in ws.iter_rows(min_row=4)] == [C]
+    # 3. pdf_open.sh: 一覧の論文のページを、10件ずつ開く。フォルダに保存済みの PDF の論文と、ページを開いた論文は、飛ばす。--again は、保存がまだの論文を、もう一度開く。--list は、表示だけ
+    for k in range(1, 13): cand("N1", f"6500{k:04d}", title=f"Exercise for chemotherapy-induced peripheral neuropathy: randomized trial number {k:02d} in survivors.", doi=f"10.1000/ex.{k:02d}" if k != 12 else "")
+    (folder / "anyname.pdf").write_bytes(make_pdf(["Journal", "Exercise for chemotherapy-induced peripheral neuropathy: randomized trial number 03 in survivors", "doi:10.1000/ex.03"]))
+    opened = []; out = []; state = str(tmp_path / "opened.json")
+    r1 = PO.run(Tok(), str(folder), opener=opened.append, state=state, out=out.append, sleep=lambda s: None)
+    assert len(opened) == 10 and r1["saved"] == 1 and r1["left"] == 12 and "65000003" not in r1["opened"] and r1["opened"][0] == C, (r1, out)
+    assert opened[0] == "https://pmc.ncbi.nlm.nih.gov/articles/PMC640/" and opened[1] == "https://doi.org/10.1000/ex.01" and any(x.startswith("PDF を入手する論文: 13件。フォルダに保存済み(./fetch.sh の前): 1件。") for x in out)
+    opened.clear(); r2 = PO.run(Tok(), str(folder), opener=opened.append, state=state, out=out.append, sleep=lambda s: None)
+    assert opened == ["https://doi.org/10.1000/ex.11", "https://pubmed.ncbi.nlm.nih.gov/65000012/"] and r2["opened"] == ["65000011", "65000012"]   # DOI がない論文は、PubMed のページ
+    opened.clear(); out.clear(); r3 = PO.run(Tok(), str(folder), opener=opened.append, state=state, out=out.append, sleep=lambda s: None); assert opened == [] and r3["opened"] == [] and any("ページを開く前の論文は 0件です。" in x for x in out)
+    r4 = PO.run(Tok(), str(folder), n=3, again=True, opener=opened.append, state=state, out=out.append, sleep=lambda s: None); assert len(opened) == 3 and r4["opened"][0] == C
+    opened.clear(); r5 = PO.run(Tok(), str(folder), n=99, again=True, only_list=True, opener=opened.append, state=state, out=out.append, sleep=lambda s: None); assert opened == [] and len(r5["opened"]) == 12   # 1回に 30件まで。表示だけ
+    # コマンドの入口: 共有ドライブのフォルダ「論文PDF」を自動で見つける。件数、--again、--list を受け取る。ネットワークに接続できないときは、短い説明で止める
+    home = str(tmp_path / "home"); drive = os.path.join(home, "Library", "CloudStorage", "GoogleDrive-chair@example.org", "共有ドライブ", "CIPNガイドライン作成"); os.makedirs(drive)
+    opened.clear(); r6 = PO.main(["3"], session=lambda email: Tok(), opener=opened.append, home=home)
+    assert len(opened) == 3 and r6["saved"] == 0 and os.path.exists(os.path.join(home, ".jascc_gl_pdf_opened.json")) and r6["opened"][0] == C   # このフォルダ(新規)には、保存済みの PDF が 0件
+    opened.clear(); r7 = PO.main(["--list"], session=lambda email: Tok(), opener=opened.append, home=home); assert opened == [] and len(r7["opened"]) == 10 and C not in r7["opened"]
+    class Off(Exception): pass
+    Off.__name__ = "Offline"
+    def down(email): raise Off("AWS に接続できません")
+    with pytest.raises(SystemExit) as ex: PO.main([], session=down, opener=opened.append, home=home)
+    assert "途中で止めました。AWS に接続できません" in str(ex.value)
+    src = open(os.path.join(HERE, "..", "scripts", "pdf_open.py"), encoding="utf-8").read(); sh = open(os.path.join(HERE, "..", "..", "..", "pdf_open.sh"), encoding="utf-8").read()
+    assert "urlopen" not in src and "requests" not in src and "exec python3 platform/portal/scripts/pdf_open.py" in sh and os.access(os.path.join(HERE, "..", "..", "..", "pdf_open.sh"), os.X_OK)   # ページを開くだけで、PDF を取得しない
+
+
 def test_mail_notification_reaches_members_hourly(env, monkeypatch):
     """メールの通知(統括委員長の指摘 2026-12-10:「決定６は通知が意味をなしてなくない？？」「架空でなくて個々人がどういう動きになるか再度確認を」。決定: 自動でメールを送る、協議が要る全ての場面、投票の開始、作業の対象の追加、1時間ごとにまとめて 1通)。
     委員がポータルを開いていない間も、メールで届く。前回のメールの後に加わった項目だけを、委員ごとに 1通にまとめる。画面には、協議の依頼を、赤い枠で出す。"""
@@ -3443,7 +3520,7 @@ def test_pdfs_are_supplied_centrally_and_the_rest_is_listed(env, monkeypatch, tm
     lines = []; res = SPDF.run(Tok(), str(folder), get=web, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
     assert res["placed"] == 1 and res["auto"] == 1 and res["need"] == 1 and res["with_pdf"] == 3 and res["remain"] == 4 and res["later"] == 0, (res, lines)
     assert sorted(os.listdir(folder)) == ["61000005.pdf", "61000009.pdf", "PDFを入手する論文の一覧.xlsx", "memo.pdf", "登録済み"] and os.listdir(folder / "登録済み") == ["61000002.pdf"]
-    assert any("memo.pdf: ファイル名を「PMID.pdf」" in x for x in res["odd"]) and any("61000009.pdf: 一覧の外の PMID" in x for x in res["odd"]) and any("61000005.pdf: PDF として読めるファイル" in x for x in res["odd"])
+    assert any(x.startswith("memo.pdf: PDF の先頭 2ページにある DOI・タイトルは、一覧の論文と別のものです") and x.endswith("ファイル名を「PMID.pdf」にしてください") for x in res["odd"]) and any("61000009.pdf: 一覧の外の PMID" in x for x in res["odd"]) and any("61000005.pdf: PDF として読めるファイル" in x for x in res["odd"])
     assert any(x == "対象の文献(PMID の重複を除く): 4件" for x in lines) and any("PDF がある文献: 3件(今回: フォルダの PDF 1件、自動取得 1件" in x for x in lines) and any(x.startswith("PDF を入手する論文: 1件 → 一覧: ") for x in lines)
     p2, p4 = H.get("PAPER", "P1#61000002"), H.get("PAPER", "P1#61000004"); assert p2["prepared"] and p2["pdf_source"] == "統括委員長が用意" and p4["prepared"] and p4["pdf_source"] == "PubMed Central(オープンアクセス)" and str(p4["status"]).startswith("本文抽出済")
     assert H.get("PDFAUTO", "61000005")["status"] == "自動取得の対象外" and H.get("PDFAUTO", "61000004")["status"] == "取得済み" and not any("europepmc" in u for u in seen)   # オープンアクセスの対象外の論文は、ほかの場所からも取得しない

@@ -1,6 +1,6 @@
 """論文 PDF の用意(統括委員長の指示 2026-12-10:「不足してる論文はDLしてきてUPするからタイトルスクリーニング後に残る論文で自動でPDFとってこれない論文はリストして教えてください」)。
 fetch.sh が、文書の転送の後に呼ぶ。単独でも実行できる(python3 platform/portal/scripts/sync_pdfs.py)。
-  1. 共有ドライブのフォルダ「論文PDF」に置かれた PDF(ファイル名 PMID.pdf)を、ポータルの文献に付ける。付けた PDF は、「登録済み」のフォルダに移す
+  1. 共有ドライブのフォルダ「論文PDF」に置かれた PDF を、ポータルの文献に付ける。ファイル名が PMID.pdf の PDF は、その PMID。そのほかの名前の PDF は、PDF の中の DOI・タイトルで、一覧の論文と照合する。付けた PDF は、「登録済み」のフォルダに移す
   2. PubMed Central のオープンアクセスの論文の PDF を、自動で取得して、ポータルの文献に付ける(1回に PDF_MAX 件まで。続きは、次の回)
   3. 「PDFを入手する論文の一覧.xlsx」を、同じフォルダに置く(自動で取得できない論文。統括委員長が、PDF をダウンロードして、このフォルダに置く)
 対象: タイトルスクリーニングの後に残る文献(AI の除外でも、委員の結果の除外でもない文献)と、「論文」に登録した文献。同じ文献が 2つの項目にあるときは、1件。
@@ -127,6 +127,69 @@ def pmc_pdf(pmcid, get=http_get, sleep=time.sleep, st=None):
     return None, add(last or "PDF の取得に失敗")
 
 
+# ---------- ファイル名によらない照合(統括委員長の選択 2026-12-11:「保存の補助を作る」) ----------
+# 統括委員長が、ブラウザで保存した PDF を、保存したときの名前のまま、フォルダ「論文PDF」に置く。PDF の先頭 2ページの本文にある DOI・タイトルを、「PDFを入手する論文の一覧」の論文と照合して、その論文に付ける。
+TITLE_KEY = 60    # 照合に使う、タイトルの先頭の長さ(英数字だけにした文字数)
+TITLE_MIN = 30    # これより短いタイトルは、タイトルでは照合しない(DOI で照合する)
+TITLE_TOP = 1500  # タイトルは、ページの先頭から、この文字数(英数字だけにした文字数)の内にあるものを、その PDF の論文のタイトルとする(引用文献の一覧にあるタイトルを、除く)
+norm = lambda t: re.sub(r"[^0-9a-z]+", "", str(t).lower())
+
+
+class NoReader(Exception):
+    """PDF を読む部品(pypdf)が、この Mac にない。"""
+
+
+def pdf_head(data, pages=2):
+    """PDF の先頭の本文(ページごと。先頭 pages ページ)。読めないときは、空の一覧。pypdf は、ポータルの関数に同梱する部品(platform/portal/api/pypdf。deploy_portal.sh が入れる)も使える。"""
+    try: from pypdf import PdfReader
+    except ImportError:
+        api = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "api")
+        if api not in sys.path: sys.path.append(api)
+        try: from pypdf import PdfReader
+        except ImportError: raise NoReader() from None
+    try:
+        import logging; logging.getLogger("pypdf").setLevel(logging.ERROR)
+        rd = PdfReader(io.BytesIO(data)); return [(rd.pages[i].extract_text() or "") for i in range(min(pages, len(rd.pages)))]
+    except Exception: return []
+
+
+def doi_in(doi, text):
+    """本文に、この DOI があるか。DOI の途中の改行・空白を許す。DOI の直後が英数字のとき(より長い、別の DOI)は、合わない。"""
+    doi = str(doi or "").strip().lower()
+    return bool(doi) and re.search(r"\s*".join(re.escape(ch) for ch in doi) + r"(?![0-9a-z])", text.lower()) is not None
+
+
+def match_pdf(data, need):
+    """ファイル名が PMID でない PDF を、一覧の論文(need: PMID → {title, doi, …})と照合する。戻り値: (PMID, 照合の方法) または ("", 照合できない理由)。
+    1. タイトル: 先頭 2ページの、ページの先頭に近い位置(TITLE_TOP)に、一覧の論文のタイトルの先頭(TITLE_KEY)がある。2件以上あるときは、最も前にあるタイトル(レターが引用した元の論文より、その PDF の論文のタイトルが前にある)
+    2. タイトルで決まらないとき: 先頭 2ページに、一覧の論文の DOI が 1件だけある"""
+    rename = "ファイル名を「PMID.pdf」にしてください"
+    try: pages = pdf_head(data)
+    except NoReader: return "", f"PDF を読む部品(pypdf)の用意が要ります。./deploy_portal.sh を 1回実行してから、もう一度 ./fetch.sh を実行してください(または、{rename})"
+    if not any(p.strip() for p in pages): return "", f"PDF の先頭 2ページの文字を、読み取れない形式です(画像の PDF)。{rename}"
+    text = "\n".join(pages); heads = [norm(p)[:TITLE_TOP + TITLE_KEY] for p in pages]
+    doi_hit = {pm for pm, r in need.items() if doi_in(r.get("doi", ""), text)}; pos = {}
+    for pm, r in need.items():
+        key = norm(r.get("title", ""))[:TITLE_KEY]
+        if len(key) < TITLE_MIN: continue
+        at = [i for i in (h.find(key) for h in heads) if 0 <= i <= TITLE_TOP]
+        if at: pos[pm] = min(at)
+    if pos:
+        first = min(pos.values()); cand = [pm for pm, i in pos.items() if i == first]
+        if len(cand) > 1: cand = [pm for pm in cand if pm in doi_hit] or cand   # 先頭が同じタイトルの論文は、DOI で決める
+        if len(cand) == 1: return cand[0], "DOI とタイトル" if cand[0] in doi_hit else "タイトル"
+        return "", f"タイトルの先頭が同じ論文が、一覧に {len(cand)}件あります(PMID {'、'.join(sorted(cand))})。{rename}"
+    if len(doi_hit) == 1: return next(iter(doi_hit)), "DOI"
+    if doi_hit: return "", f"PDF の先頭 2ページに、一覧の論文の DOI が {len(doi_hit)}件あります(PMID {'、'.join(sorted(doi_hit))})。{rename}"
+    return "", f"PDF の先頭 2ページにある DOI・タイトルは、一覧の論文と別のものです(一覧の外の論文、または PDF の登録済みの論文)。一覧の論文のときは、{rename}"
+
+
+def file_pmid(name):
+    """ファイル名が PMID の PDF(12345678.pdf、PMID_12345678.pdf)の PMID。そのほかの名前は、空。"""
+    m = re.fullmatch(r"(?:PMID[_ -]?)?(\d{5,9})\.pdf", name, re.I)
+    return m.group(1) if m else ""
+
+
 def attach(tok, pmid, cqs, data, source, put):
     """PDF を、この文献がある全ての項目に付け、本文を抽出する。戻り値: (付けた項目の数, 誤りの一覧)"""
     n, bad = 0, []
@@ -155,19 +218,25 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     need = {r["pmid"]: r for r in d["targets"]}; placed = got = 0; odd = []; results = []; bad = []
     done_dir = os.path.join(folder, DONE)
     if not dry: os.makedirs(done_dir, exist_ok=True)
-    # 1. 統括委員長が、フォルダに置いた PDF
+    # 1. 統括委員長が、フォルダに置いた PDF。ファイル名が PMID の PDF は、その PMID。そのほかの名前の PDF は、PDF の中の DOI・タイトルで、一覧の論文と照合する
+    matched = []
     for f in (sorted(os.listdir(folder)) if os.path.isdir(folder) else []):
         path = os.path.join(folder, f)
         if not f.lower().endswith(".pdf") or not os.path.isfile(path): continue
-        m = re.fullmatch(r"(?:PMID[_ -]?)?(\d{5,9})\.pdf", f, re.I)
-        if not m: odd.append(f"{f}: ファイル名を「PMID.pdf」(例 12345678.pdf)にしてください"); continue
-        r = need.get(m.group(1))
-        if not r: odd.append(f"{f}: 一覧の外の PMID です(PDF の登録済み、または対象の外)"); continue
-        data = open(path, "rb").read()
+        data = open(path, "rb").read(); pm = file_pmid(f); how = ""
         if not is_pdf(data): odd.append(f"{f}: PDF として読めるファイルを置いてください"); continue
-        if dry: placed += 1; continue
+        if pm and pm not in need: odd.append(f"{f}: 一覧の外の PMID です(PDF の登録済み、または対象の外)"); continue
+        if not pm:
+            pm, how = match_pdf(data, need)
+            if not pm: odd.append(f"{f}: {how}"); continue
+        r = need[pm]
+        if dry: placed += 1; matched += [f"{f} → PMID {pm}({how}): {str(r.get('title', ''))[:60]}"] if how else []; continue
         n, b = attach(tok, r["pmid"], r["cqs"], data, "統括委員長が用意", put); bad += b
-        if n: placed += 1; need.pop(r["pmid"]); shutil.move(path, os.path.join(done_dir, f))
+        if n:
+            placed += 1; need.pop(pm); dest = os.path.join(done_dir, f"{pm}.pdf" if how else f)   # 照合した PDF は、「登録済み」のフォルダに、PMID の名前で移す
+            if os.path.exists(dest): dest = os.path.join(done_dir, f"{pm}_{time.strftime('%Y%m%d%H%M%S')}.pdf")
+            shutil.move(path, dest)
+            if how: matched.append(f"{f} → PMID {pm}({how}): {str(r.get('title', ''))[:60]}")
     # 2. PubMed Central のオープンアクセスの論文の、自動取得
     tried = 0; net = fail = net_skip = 0; stopped = ""; st = {}; cur = lambda a: int((a or {}).get("ver") or 1) >= CHECK_VER   # この版の判定で記録した結果
     not_oa = lambda a: (a or {}).get("status") == "自動取得の対象外" and cur(a); tries = lambda a: int((a or {}).get("tries") or 0) if cur(a) and (a or {}).get("status") == "取得に失敗" else 0
@@ -204,6 +273,8 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     remain = (r or {}).get("remain", d["remain"]); with_pdf = (r or {}).get("with_pdf", d["with_pdf"]); n_need = (r or {}).get("need", len(need))
     out(f"対象の文献(PMID の重複を除く): {remain}件")
     out(f"PDF がある文献: {with_pdf}件(今回: フォルダの PDF {placed}件、自動取得 {got}件、ほかの項目の PDF を写した {shared}件)")
+    if matched: out(f"  フォルダの PDF のうち、PDF の中の DOI・タイトルで、一覧の論文と照合した PDF: {len(matched)}件")
+    for x in matched: out("    照合: " + x)
     if tried: out(f"自動取得(今回): 試した {tried}件 → 取得 {got}件、オープンアクセスの対象外 {sum(1 for x in results if x['status'] == '自動取得の対象外')}件、失敗 {sum(1 for x in results if x['status'] == '取得に失敗')}件")
     if net_skip and not stopped: out(f"  通信の失敗(接続、時間切れ)で、この回に試せなかった論文: {net_skip}件(次の ./fetch.sh で試します)")
     if stopped: out("  [確認] " + stopped)
@@ -211,11 +282,12 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     out(f"  内訳: PubMed Central に全文の登録がない論文 {n_nopmc}件、オープンアクセスの対象外 {n_notoa}件、自動取得に失敗 {sum(fails.values())}件、自動取得を試す前の論文 {later}件")
     for why_, k in sorted(fails.items(), key=lambda x: -x[1])[:6]: out(f"    自動取得に失敗の理由 {k}件: {why_}")
     if later or again: out(f"  もう一度 ./fetch.sh を実行すると、自動取得の続きを行います(試す前の論文 {later}件、失敗が {TRY_MAX}回より少ない論文 {again}件)。")
-    out(f"  一覧の論文の PDF を、ファイル名「PMID.pdf」で、フォルダ「{folder}」に置いてください。次の ./fetch.sh が、ポータルに付けます。")
+    out(f"  一覧の論文の PDF を、フォルダ「{folder}」に保存してください(ファイル名は、保存したときの名前のままでよい)。次の ./fetch.sh が、PDF の中の DOI・タイトルで一覧と照合して、ポータルに付けます。")
+    out("  一覧の論文のページを、10件ずつブラウザに開くには: ./pdf_open.sh")
     for x in odd: out("  [確認] " + x)
     for x in bad[:20]: out("  [NG] " + x)
     return {"remain": remain, "with_pdf": with_pdf, "need": n_need, "placed": placed, "auto": got, "shared": shared, "later": later, "odd": odd, "bad": bad, "list": lst if (r or {}).get("url") else "",
-            "tried": tried, "no_pmc": n_nopmc, "not_oa": n_notoa, "fails": fails, "stopped": stopped, "net_skip": net_skip}
+            "tried": tried, "no_pmc": n_nopmc, "not_oa": n_notoa, "fails": fails, "stopped": stopped, "net_skip": net_skip, "matched": matched}
 
 
 if __name__ == "__main__":

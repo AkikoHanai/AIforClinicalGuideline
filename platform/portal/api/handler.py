@@ -2887,7 +2887,7 @@ def pdf_list_xlsx(d):
     from openpyxl.styles import Alignment, Font
     wb = openpyxl.Workbook(); ws = wb.active; ws.title = "PDFを入手する論文"
     ws.append([f"PDF を入手する論文の一覧({now()[:16].replace('T', ' ')} 現在): {len(d['targets'])}件。対象の文献(タイトルスクリーニングの後に残る文献と、「論文」に登録した文献。PMID の重複を除く) {d['remain']}件のうち、PDF がある文献 {d['with_pdf']}件"])
-    ws.append(["PDF を、「保存するファイル名」の名前で、このフォルダに置いてください。次の ./fetch.sh が、ポータルに付けます。付けた PDF は、「登録済み」のフォルダに移ります。"])
+    ws.append(["PDF を、このフォルダに保存してください(ファイル名は、保存したときの名前のままでよい。「保存するファイル名」の名前でも登録します)。次の ./fetch.sh が、PDF の中の DOI・タイトルで一覧と照合して、ポータルに付けます。付けた PDF は、「登録済み」のフォルダに移ります。"])
     head = ["番号", "PMID", "保存するファイル名", "CQ・FRQ", "著者", "発行年", "雑誌", "タイトル", "DOI", "PubMed", "PubMed Central(無料で読める全文)", "AI の一次スクリーニング", "自動取得の結果"]; ws.append(head)
     for c in ws[3]: c.font = Font(bold=True)
     for i, r in enumerate(d["targets"], 1):
