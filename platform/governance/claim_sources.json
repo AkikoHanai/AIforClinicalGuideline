@@ -3156,7 +3156,7 @@
     {
      "k": "プログラム",
      "f": "portal/scripts/sync_pdfs.py",
-     "q": "def pmc_pdf(pmcid, get=http_get, sleep=time.sleep):"
+     "q": "def pmc_pdf(pmcid, get=http_get, sleep=time.sleep, st=None):"
     }
    ]
   },
