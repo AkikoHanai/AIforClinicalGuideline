@@ -3215,6 +3215,56 @@ def test_screening_decisions_and_update_word_are_imported(env):
     assert call("POST", "/import/P1/write", {"kind": "screening", "mode": "record", "ops": [{}] * 101}, R1)[0] == 400 and "import" in H.SR_ONLY
 
 
+def test_creation_record_is_grouped_and_shown_100_rows_at_a_time(env, monkeypatch):
+    """統括委員長の指摘(2026-12-11):「作成経過の記録はながすぎない？」。以前は、全ての記録を 1つの表に出していた(設定と自動の処理の記録が、実行のたびに数十〜数百件ずつ増える)。
+    記録は、削除しない(追記のみ)。区分(委員の作業と決定 / そのほかの記録)ごとに、新しい順に 100件ずつ返す。語で探せる。Minds書類の「作成経過」は、委員の作業と決定の行と、そのほかの記録の件数。"""
+    n0 = len(H.query("AUDIT"))
+    # 1. 区分: 設定による登録、AI の下書きの作成、PDF の用意と閲覧、出力、メール、転送は、そのほかの記録。判定・承認・提出・投票・登録・協議の結論は、委員の作業と決定
+    G = H.audit_group
+    for act in ("手順書の登録", "SR-5の下書きを作成", "AI のタイトルスクリーニング", "PDF の添付", "PDFの閲覧", "共有ドライブへの転送", "メールの通知", "検索の実行", "Minds書類の出力", "2023年版総論の取り込み"): assert G({"action": act}) == "other", act
+    for act in ("スクリーニングの判定(一次)", "スクリーニングの協議の結論(一次)", "論文の登録", "研究特性の承認", "SR-5の提出", "SR-5の確定(照合)", "SR-8の承認", "EtDの更新", "投票", "投票の開始", "総論の原稿の提出", "Word・Excel の取り込み", "CQの更新", "アカウントの登録"): assert G({"action": act}) == "work", act
+    assert G({"action": "スクリーニング対象の取り込み", "detail": "出典 検索(PubMed)。追加 17件"}) == "other" and G({"action": "スクリーニング対象の取り込み", "detail": "出典 ハンドサーチ。追加 1件"}) == "work"
+    assert G({"action": "論文の登録", "src": "設定"}) == "other" and G({"action": "SR のやり直し", "src": "設定"}) == "work" and G({"action": "総論の原稿の更新(共有ドライブでの編集を反映)", "src": "設定"}) == "work"
+    # 2. 出どころの記録: 設定(Mac のスクリプトが、関数を直接呼ぶ)と、裏の処理は、記録に src を残す。画面からの操作には、src がない
+    e = ev("PUT", "/screening/P1/51000001", {"stage": "s1", "decision": "採用"}, **R1); H.put("CAND", "P1#51000001", {"cq": "P1", "pmid": "51000001", "title": "T", "source": "検索(PubMed)", "ai_s1": {}})
+    with _ONE: assert H.handler(e)["statusCode"] == 200 and H.AUDIT_SRC == ""
+    a = next(x for x in H.query("AUDIT") if x["action"] == "スクリーニングの判定(一次)"); assert "src" not in a and G(a) == "work"
+    with _ONE: assert H.handler({**ev("POST", "/sync/log", {"copied": 3, "skipped": 0}), "source": "mac"})["statusCode"] == 200 and H.AUDIT_SRC == "設定"
+    assert next(x for x in H.query("AUDIT") if x["action"] == "共有ドライブへの転送")["src"] == "設定"
+    with _ONE: H.handler({"task": "notify"}); assert H.AUDIT_SRC == "自動"
+    with _ONE: assert H.handler(ev("GET", "/me"))["statusCode"] == 200 and H.AUDIT_SRC == ""
+    assert '"source": "mac"' in open(os.path.join(HERE, "..", "scripts", "admin_user.py"), encoding="utf-8").read()
+    # 3. 画面用の一覧: 区分ごとに、新しい順に 100件ずつ。件数は、区分ごと
+    for k in range(230): H.audit(H.SYSTEM_USER, "SR-5の下書きを作成", f"P1 / PMID 5200{k:04d} / CIPN", "AI 下書き")
+    for k in range(3): H.audit({"name": "元雄良治", "email": "motoo@example.org", "uid": "u", "pid": mid("元雄良治")}, "研究特性の承認", f"P1 / PMID 5300000{k}", "承認")
+    c, d = call("GET", "/audit?view=work"); tot = len(H.query("AUDIT")); n_other = sum(1 for x in H.query("AUDIT") if G(x) == "other")
+    assert c == 200 and d["view"] == "work" and d["limit"] == 100 and d["counts"] == {"work": tot - n_other, "other": n_other, "all": tot} and n_other >= 231 and d["total"] == tot - n_other
+    assert [r["action"] for r in d["rows"][:3]] == ["研究特性の承認"] * 3 and d["rows"][0]["target"] == "牛車腎気丸による予防 / PMID 53000002" and set(d["rows"][0]) == {"at", "actor", "action", "target", "detail", "group"} and d["rows"][0]["group"] == "委員の作業と決定"
+    assert not any(r["action"] == "SR-5の下書きを作成" for r in d["rows"])
+    c, d = call("GET", "/audit?view=other"); assert len(d["rows"]) == 100 and d["total"] == n_other and d["rows"][0]["group"] == "そのほかの記録"
+    c, d3 = call("GET", "/audit?view=other&offset=200"); assert d3["offset"] == 200 and len(d3["rows"]) == min(100, n_other - 200) and d3["rows"][0] != d["rows"][0]
+    c, d = call("GET", "/audit?view=all&offset=99999"); assert d["rows"] == [] and d["total"] == tot
+    # 4. 語で探す(日時、操作者、操作、対象、内容)。件数は、語に合う記録の中で数える
+    c, d = call("GET", "/audit?view=all&q=52000007"); assert d["total"] == 1 and d["counts"] == {"work": 0, "other": 1, "all": 1} and d["rows"][0]["target"].endswith("PMID 52000007 / CIPN")
+    c, d = call("GET", "/audit?view=work&q=" + __import__("urllib.parse", fromlist=["x"]).quote("元雄良治")); assert d["total"] >= 3 and all("元雄良治" in json.dumps(r, ensure_ascii=False) for r in d["rows"])
+    # 5. 統括委員会以外には、メールアドレスと、利用者の管理の記録を返さない(以前と同じ)。語で、メールアドレスを探せない
+    c, d = call("GET", "/audit?view=all&q=motoo", who=R1); assert c == 200 and d["total"] == 0
+    c, d = call("GET", "/audit?view=work", who=R1); assert "@" not in json.dumps(d, ensure_ascii=False) and not any(r["action"] in H.AUDIT_ADMIN_ONLY for r in d["rows"]) and d["total"] < tot - n_other
+    # 6. 以前の形(一覧)は、新しい順に 2000件まで
+    c, lst = call("GET", "/audit"); assert c == 200 and isinstance(lst, list) and len(lst) == tot and lst[0]["action"] == "研究特性の承認"
+    monkeypatch.setattr(H, "AUDIT_LIST_MAX", 50); assert len(call("GET", "/audit")[1]) == 50
+    # 7. Minds書類の「作成経過」: 委員の作業と決定は 1件ずつ。そのほかの記録は、操作ごとの件数と、最初・最後の日時
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(H.minds_book("P1", H.get("CQ", "P1")))); rows = [[c.value for c in r] for r in wb["作成経過"].iter_rows()]
+    assert rows[0] == ["日時", "操作者", "操作", "対象", "内容"] and sum(1 for r in rows if r[2] == "研究特性の承認") == 3 and not any(r[2] == "SR-5の下書きを作成" for r in rows) and len(rows) < 40
+    i = next(k for k, r in enumerate(rows) if str(r[0] or "").startswith("そのほかの記録(設定による登録、AI下書きの作成、PDF の用意と閲覧、出力): ")); assert rows[i + 1][:4] == ["操作", "件数", "最初の日時", "最後の日時"]
+    cnt = next(r for r in rows[i + 2:] if r[0] == "SR-5の下書きを作成"); assert cnt[1] == 230 and cnt[2] <= cnt[3] and str(cnt[2]).startswith("20")
+    # 8. 画面: 区分のボタン、探す語、前後の 100件。全件を 1つの表に出さない
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    assert 'api("/audit?" + new URLSearchParams({ view, q: word, offset: off }))' in js and 'tab("work", "委員の作業と決定")' in js and 'tab("other", "そのほかの記録")' in js and 'id="audNext"' in js and 'const list = await api("/audit")' not in js
+    assert n0 < tot
+
+
 def test_mail_notification_reaches_members_hourly(env, monkeypatch):
     """メールの通知(統括委員長の指摘 2026-12-10:「決定６は通知が意味をなしてなくない？？」「架空でなくて個々人がどういう動きになるか再度確認を」。決定: 自動でメールを送る、協議が要る全ての場面、投票の開始、作業の対象の追加、1時間ごとにまとめて 1通)。
     委員がポータルを開いていない間も、メールで届く。前回のメールの後に加わった項目だけを、委員ごとに 1通にまとめる。画面には、協議の依頼を、赤い枠で出す。"""

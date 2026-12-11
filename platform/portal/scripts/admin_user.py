@@ -283,7 +283,7 @@ class Session:
     def call(self, method, path, data=None):
         body = json.dumps(data, ensure_ascii=False) if data is not None else None
         if self.fn:
-            ev = {"rawPath": path, "requestContext": {"http": {"method": method}, "authorizer": {"jwt": {"claims": self.claims}}}, "body": body}
+            ev = {"rawPath": path, "requestContext": {"http": {"method": method}, "authorizer": {"jwt": {"claims": self.claims}}}, "body": body, "source": "mac"}   # source: 作成経過の記録に、設定(この Mac のスクリプト)からの呼び出しと残す
             from botocore.config import Config   # 関数の実行時間の上限(900秒)まで待つ。待ち時間切れで同じ呼び出しを繰り返さない(SR のやり直しなど、時間がかかる処理のため)
             cl = boto3.client("lambda", region_name="ap-northeast-1", config=Config(read_timeout=910, connect_timeout=10, retries={"max_attempts": 1}))
             r = reach(lambda: cl.invoke(FunctionName=self.fn, Payload=json.dumps(ev).encode()))   # 接続できないとき(関数に届く前)だけ、待って、もう一度試す

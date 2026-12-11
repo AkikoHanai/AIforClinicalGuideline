@@ -209,6 +209,9 @@ def cq_name(cqid):
     return (c or {}).get("title", cqid)
 
 
+AUDIT_SRC = ""   # この呼び出しの出どころ。"設定": 統括委員長の Mac の設定(setup_portal.sh・fetch.sh)。"自動": ポータルの裏の処理(AI の下書き、メールの通知)。空: 画面からの操作。handler が、呼び出しごとに決める
+
+
 def audit(user, action, target, detail=""):
     """作成経過の記録。追記のみ。CQ の内部コード(P1 など)は、利用者に意味がないため、CQ・FRQ の名称で記録する。"""
     m = re.match(r"^([A-Z]\d+)(?= / |$)", str(target))
@@ -217,8 +220,42 @@ def audit(user, action, target, detail=""):
     extra = {}
     if user.get("via"):   # 代行: 統括委員会が、委員の代わりに登録した(Word・Excel の取り込み)。操作した人を actor に、内容を記録された委員を for_member に残す
         extra = {"for_member": user.get("pid", ""), "for_name": user.get("name", "")}; detail = f"代行: {user.get('name', '')} の内容を、{user['via'].get('name') or user['via'].get('email', '')} が登録。" + str(detail); user = user["via"]
-    table().put_item(Item={"pk": "AUDIT", "sk": sk, "at": now(), "actor": user.get("name") or user.get("email", ""), "email": user.get("email", ""), "uid": user.get("uid", ""), "member": user.get("pid", "") if user.get("pid") != user.get("uid") else "", "action": action, "target": target, "detail": detail[:1000], **extra},
+    table().put_item(Item={"pk": "AUDIT", "sk": sk, "at": now(), "actor": user.get("name") or user.get("email", ""), "email": user.get("email", ""), "uid": user.get("uid", ""), "member": user.get("pid", "") if user.get("pid") != user.get("uid") else "", "action": action, "target": target, "detail": detail[:1000], **({"src": AUDIT_SRC} if AUDIT_SRC else {}), **extra},
                      ConditionExpression="attribute_not_exists(pk)")
+
+
+# 作成経過の記録の区分(統括委員長の指摘 2026-12-11「作成経過の記録はながすぎない？」)。画面と、Minds書類の「作成経過」のシートで使う。記録そのものは、変えない(追記のみ)
+#   work  委員の作業と決定: 委員が行った判定・承認・提出・投票・登録・協議の結論と、統括委員会の決定の操作
+#   other そのほかの記録: 設定(setup_portal.sh・fetch.sh)による登録、AI の下書きの作成、PDF の用意と閲覧、ファイルの出力、メールの通知、共有ドライブへの転送
+AUDIT_OTHER = {"初期データの作成", "企画書に合わせて更新", "委員の記録の作成", "アカウントの登録の移行", "手順書の登録", "除いた文書の削除", "2023年版総論の取り込み", "2023年版の記述の取り込み", "検索の参考資料の登録", "AI のモデルの記録",
+               "検索の実行", "AI のタイトルスクリーニング", "タイトル・抄録の取得(PubMed)", "書類の用意(AI下書き)", "SR-5の下書きを作成", "SR-5の下書きに失敗", "SR-8下書きを作成", "EtD下書きを作成", "EtD下書きに失敗", "論文情報を抽出", "論文情報の抽出に失敗", "本文の抽出",
+               "PDF の添付", "PDFの閲覧", "PDF を入手する論文の一覧の作成", "共有ドライブへの転送", "Google Drive のリンクの登録", "総論の原稿の取得", "取り込み用のファイルの出力", "Minds書類の出力", "Minds様式ごとの出力", "ガイドライン草案の出力", "文献選択の別添の出力",
+               "メールの通知", "メールの通知の設定", "メールの通知の確認"}
+AUDIT_WORK = {"SR のやり直し", "総論の原稿の更新(共有ドライブでの編集を反映)", "Scope の更新(Google Drive での編集を反映)", "ガイドライン Update 版の更新(共有ドライブでの編集を反映)"}   # 設定のスクリプトが記録するが、内容は、統括委員長の決定、または委員が共有ドライブで行った編集
+AUDIT_GROUP_JA = {"work": "委員の作業と決定", "other": "そのほかの記録"}
+AUDIT_PAGE = 100        # 画面の 1ページの件数
+AUDIT_LIST_MAX = 2000   # 以前の形(一覧)で返す件数の上限(新しい順)。関数が 1回に返せる量(6MB)の内に収める
+
+
+def audit_group(a):
+    """作成経過の記録 1件の区分(work / other)"""
+    act = a.get("action", "")
+    if act in AUDIT_WORK: return "work"
+    if a.get("src") or act in AUDIT_OTHER: return "other"
+    if act == "スクリーニング対象の取り込み" and str(a.get("detail", "")).startswith("出典 検索(PubMed)"): return "other"   # 出どころの記録がない、以前の記録: 設定の検索による取り込み
+    return "work"
+
+
+def audit_page(rows, qs):
+    """作成経過の記録の 1ページ分(新しい順)。view: work / other / all。q: 探す語(日時、操作者、操作、対象、内容に含む語)。offset: 先頭の位置。
+    戻り値: {view, q, offset, limit, total(この区分と語に合う件数), counts(区分ごとの件数。語に合う記録の中で), rows}"""
+    view = qs.get("view") if qs.get("view") in ("work", "other", "all") else "work"; word = str(qs.get("q", "")).strip()[:100]
+    try: off = max(0, int(qs.get("offset") or 0))
+    except ValueError: off = 0
+    if word: rows = [a for a in rows if any(word in str(a.get(k, "")) for k in ("at", "actor", "action", "target", "detail"))]
+    grp = [audit_group(a) for a in rows]; sel = [(a, g_) for a, g_ in zip(rows, grp) if view == "all" or g_ == view]
+    return {"view": view, "q": word, "offset": off, "limit": AUDIT_PAGE, "total": len(sel), "counts": {"work": grp.count("work"), "other": grp.count("other"), "all": len(rows)},
+            "rows": [{**{k: a.get(k, "") for k in ("at", "actor", "action", "target", "detail")}, "group": AUDIT_GROUP_JA[g_]} for a, g_ in sel[off:off + AUDIT_PAGE]]}
 
 
 # ---------- 初期データ(企画書) ----------
@@ -416,6 +453,8 @@ def dashboard(user):
 
 # ---------- ルーティング ----------
 def handler(event, context=None):
+    global AUDIT_SRC
+    AUDIT_SRC = "自動" if event.get("task") else "設定" if event.get("source") == "mac" else ""   # 作成経過の記録に残す、この呼び出しの出どころ(画面からの呼び出しは、source を指定できない)
     if event.get("task") == "draft45":  # 非同期の下書き(自分自身を invoke)
         return run_draft45(event)
     if event.get("task") == "draft_etd":
@@ -729,10 +768,12 @@ def route(method, parts, body, user):
     if head == "search":
         return search(method, parts, body, user)
     if head == "audit":
-        rows = sorted(query("AUDIT"), key=lambda a: a["sk"], reverse=True)
-        if g & ROLE_ADMIN: return resp(200, rows)
-        # 統括委員会以外には、メールアドレスと、利用者の管理・投票除外(COI)の記録を返さない
-        return resp(200, [{k: ("(氏名の登録なし)" if k == "actor" and "@" in str(v) else v) for k, v in a.items() if k != "email"} for a in rows if a.get("action") not in AUDIT_ADMIN_ONLY])
+        # GET /audit?view=work|other|all&q=<語>&offset=<位置>   画面用: 区分ごとに、新しい順に 100件ずつ(audit_page)
+        # GET /audit                                             以前の形: 一覧(新しい順に AUDIT_LIST_MAX 件まで)
+        rows = sorted(query("AUDIT"), key=lambda a: a["sk"], reverse=True); qs = body.get("_query") or {}
+        if not (g & ROLE_ADMIN):   # 統括委員会以外には、メールアドレスと、利用者の管理・投票除外(COI)の記録を返さない
+            rows = [{k: ("(氏名の登録なし)" if k == "actor" and "@" in str(v) else v) for k, v in a.items() if k != "email"} for a in rows if a.get("action") not in AUDIT_ADMIN_ONLY]
+        return resp(200, audit_page(rows, qs) if "view" in qs else rows[:AUDIT_LIST_MAX])
     return resp(404, {"error": "該当する記録は 0件です"})
 
 
@@ -1979,7 +2020,7 @@ def minds_book(cqid, c):
     c = {**c, "pico": pico_of(c)}
     papers = query("PAPER", f"{cqid}#"); f45s = query("F45", f"{cqid}#"); finals = [r for r in f45s if r["sk"].endswith("#確定")]
     drafts = [r for r in f45s if r["sk"].endswith("#AI") and r.get("status") == "下書き"]   # 確定の前の文献は、AI下書きを載せる(先に用意した書類。状態の列で区別する)
-    aud = [a for a in sorted(query("AUDIT"), key=lambda a: a["sk"]) if str(a.get("target", "")).startswith(c["title"])]
+    aud = [{**a, "group": audit_group(a)} for a in sorted(query("AUDIT"), key=lambda a: a["sk"]) if str(a.get("target", "")).startswith(c["title"])]   # 区分を付ける。シートには、委員の作業と決定の行と、そのほかの記録の件数を出す
     cands, recs = screen_data(cqid); rows = []
     for cd in cands:
         rs = recs.get(cd["pmid"], []); fin = cd.get("final") or {}

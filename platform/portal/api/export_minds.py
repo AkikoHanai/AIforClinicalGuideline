@@ -154,10 +154,17 @@ def build(cq, papers, finals, sr8_rows, etd, gl2023, audit, soron_users=None, sc
     ws.append(["状態", "", e.get("status", ""), (f"根拠: SR-8 {b_.get('sr8', 0)}件(うち AI下書き {b_.get('sr8_drafts', 0)}件)、SR-5 確定 {b_.get('f45_final', 0)}件・AI下書き {b_.get('f45_drafts', 0)}件" if ad else "")])
     style(ws, widths=[22, 50, 50, 60])
 
+    # 作成経過: 委員の作業と決定(判定、承認、提出、投票、登録、協議の結論)は、1件ずつ。そのほかの記録(設定による登録、AI下書きの作成、PDF の用意と閲覧、出力)は、操作ごとの件数(全ての記録は、ポータルの「作成経過の記録」にある)
     ws = wb.create_sheet("作成経過")
     ws.append(["日時", "操作者", "操作", "対象", "内容"])
-    for a in audit:
+    work = [a for a in audit if a.get("group", "work") == "work"]; other = [a for a in audit if a.get("group") == "other"]
+    for a in work:
         ws.append([a.get("at", ""), a.get("actor", ""), a.get("action", ""), a.get("target", ""), a.get("detail", "")])
+    if other:
+        ws.append([]); ws.append([f"そのほかの記録(設定による登録、AI下書きの作成、PDF の用意と閲覧、出力): {len(other)}件。1件ずつの内容は、ポータルの「作成経過の記録」の「そのほかの記録」にあります。"])
+        ws.append(["操作", "件数", "最初の日時", "最後の日時"]); by = {}
+        for a in other: by.setdefault(a.get("action", ""), []).append(a.get("at", ""))
+        for act, ats in sorted(by.items(), key=lambda x: min(x[1])): ws.append([act, len(ats), min(ats), max(ats)])
     style(ws, widths=[20, 12, 22, 30, 60])
 
     buf = io.BytesIO(); wb.save(buf); return buf.getvalue()

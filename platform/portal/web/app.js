@@ -879,7 +879,27 @@
       m.querySelector("button[data-upd]")?.addEventListener("click", () => read("etd", { source: "update" }));
       $("#impWho")?.addEventListener("change", () => { box.innerHTML = ""; });
     },
-    async audit(m) { const list = await api("/audit"); m.innerHTML = `<h2>作成経過の記録</h2><p class="small">${list.length}件(追記のみ)</p>${auditTable(list)}`; },
+    // 作成経過の記録: 区分ごとに、新しい順に 100件ずつ表示する(統括委員長の指摘 2026-12-11「作成経過の記録はながすぎない？」。以前は、全ての記録を 1つの表に出していた)
+    async audit(m) {
+      const q = Q(), view = ["work", "other", "all"].includes(q.view) ? q.view : "work", word = q.q || "", off = Math.max(0, parseInt(q.offset || "0", 10) || 0);
+      const d = await api("/audit?" + new URLSearchParams({ view, q: word, offset: off })), last = Math.min(d.total, off + d.rows.length);
+      const tab = (v, ja) => `<button class="tag ${v === view ? "run" : ""}" data-view="${v}">${ja} ${d.counts[v]}件</button>`;
+      m.innerHTML = `<h2>作成経過の記録</h2>
+        <p class="small">誰が、いつ、何をしたかの記録です(追記のみ)。新しい順に、${d.limit}件ずつ表示します。</p>
+        <div class="row" id="audTabs">${tab("work", "委員の作業と決定")}${tab("other", "そのほかの記録")}${tab("all", "全て")}</div>
+        <p class="small">委員の作業と決定: 判定、承認、提出、投票、登録、協議の結論。</p>
+        <p class="small">そのほかの記録: 設定による登録、AI下書きの作成、PDF の用意と閲覧、ファイルの出力、メールの通知、共有ドライブへの転送。</p>
+        <div class="row"><label>探す語(氏名、項目の名称、PMID、操作、日付) <input id="audQ" size="30" value="${esc(word)}"></label><button id="audFind">探す</button>${word ? '<button id="audClear">語を消す</button>' : ""}</div>
+        <p id="audCount">${d.total ? `${d.total}件のうち、${off + 1}〜${last}件目を表示しています。` : "この条件の記録は 0件です。"}</p>
+        ${auditTable(d.rows)}
+        <div class="row">${off > 0 ? `<button id="audPrev">前の ${d.limit}件</button>` : ""}${last < d.total ? `<button id="audNext">次の ${d.limit}件</button>` : ""}</div>`;
+      const to = (x) => go("audit", { view, ...(word ? { q: word } : {}), ...x });
+      m.querySelectorAll("#audTabs button").forEach((b) => b.addEventListener("click", () => to({ view: b.dataset.view })));
+      const find = () => { const w = $("#audQ").value.trim(); go("audit", { view, ...(w ? { q: w } : {}) }); };
+      $("#audFind").addEventListener("click", find); $("#audQ").addEventListener("keydown", (ev) => { if (ev.key === "Enter") find(); });
+      $("#audClear")?.addEventListener("click", () => go("audit", { view }));
+      $("#audPrev")?.addEventListener("click", () => to({ offset: Math.max(0, off - d.limit) })); $("#audNext")?.addEventListener("click", () => to({ offset: off + d.limit }));
+    },
   };
 
   // メニューの「ホーム」の横に、協議の依頼の件数を、赤で出す(どの画面を開いていても、気づけるように。統括委員長の指摘 2026-12-10)
