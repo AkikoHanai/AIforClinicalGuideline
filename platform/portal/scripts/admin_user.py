@@ -1,7 +1,7 @@
 """統括委員長の利用者を Cognito に作り、統括委員会のグループに入れる。必要なら初期データ(企画書)を入れる。
   python3 platform/portal/scripts/admin_user.py <メールアドレス> <氏名>           招待メールを送る
   python3 platform/portal/scripts/admin_user.py --users                          利用者プールの利用者の一覧(メールアドレス・氏名・グループ)
-  python3 platform/portal/scripts/admin_user.py --pre <氏名> <メールアドレス>     委員のメールアドレスを、その委員の記録に、あらかじめ登録する(統括委員長の指示 2026-12-11)。
+  ./member.sh <氏名> <メールアドレス>(= admin_user.py --pre)                    委員のメールアドレスを、その委員の記録に、あらかじめ登録する(統括委員長の指示 2026-12-11)。統括委員長の Mac では、./member.sh で実行する(リポジトリの .venv を使う)。
       アカウントが作成済みのときは、その場で登録する。作成の前のときは、本人が、そのメールアドレスで Sign up を済ませると、初回のログインで、その委員の記録の役割で使える(氏名の選択は、ない)
   python3 platform/portal/scripts/admin_user.py --diagnose [<メールアドレス>]    ログインできない原因を調べる(ログイン画面の設定との一致、利用者の状態、大文字・小文字の違い、ログイン試験)
   python3 platform/portal/scripts/admin_user.py --password [<メールアドレス>]     既存の利用者のパスワードを直接設定し、直後にログイン試験をする(確認コード不要)
@@ -228,18 +228,35 @@ def user_state(u):
     return "登録済み(ログインすると、画面が開く)"
 
 
-def pre_register(name, addr, email=None, tok=None, out=print):
-    """委員の記録(氏名で探す。空白の有無は、区別しない)に、メールアドレスをあらかじめ登録する。戻り値: ポータルの応答。"""
-    tok = tok or token(email); key = lambda x: re.sub(r"[\s　]+", "", str(x or "")); ms = tok.call("GET", "/users")
-    if isinstance(ms, dict): sys.exit(f"委員の記録の一覧を、ポータルから読めません: {ms.get('error') or ms}")
-    hit = [m for m in ms if key(m.get("name")) == key(name)]
-    if len(hit) != 1: sys.exit(f"委員の記録に、氏名「{name}」が {len(hit)}件です。「利用者」の画面の氏名のとおりに、指定してください。")
-    r = tok.call("POST", "/users", {"id": hit[0]["id"], "email": addr}) or {}
+def member_lines(m):
+    """委員の記録(ポータルに保存された内容)の表示: 役割、登録されたアカウント、あらかじめ登録したメールアドレス。"""
+    acc = [f"{a.get('email', '')}({str(a.get('registered_at', ''))[:10]} 登録)" for a in m.get("accounts") or []]; pre = [f"{a.get('email', '')}({str(a.get('at', ''))[:10]} {a.get('by', '')})" for a in m.get("pre") or []]
+    return [f"ポータルの記録: {m.get('name', '')}", f"  役割: {'・'.join(m.get('roles') or []) or 'なし'}", f"  登録されたアカウント {len(acc)}件" + (": " + "、".join(acc) if acc else ""),
+            f"  あらかじめ登録したメールアドレス {len(pre)}件" + (": " + "、".join(pre) if pre else "")]
+
+
+def pre_register(name, addr=None, email=None, tok=None, out=print):
+    """委員の記録(氏名で探す。空白の有無は、区別しない)に、メールアドレスを登録する。addr がないときは、その委員の記録を表示する(何も変えない)。
+    登録の後に、ポータルに保存された記録を読み直して、表示する(登録されたことを、保存された内容で確かめる)。戻り値: 読み直した委員の記録。"""
+    tok = tok or token(email); key = lambda x: re.sub(r"[\s　]+", "", str(x or ""))
+    def find():
+        ms = tok.call("GET", "/users")
+        if isinstance(ms, dict): sys.exit(f"委員の記録の一覧を、ポータルから読めません: {ms.get('error') or ms}")
+        hit = [m for m in ms if key(m.get("name")) == key(name)]
+        if len(hit) != 1: sys.exit(f"委員の記録に、氏名「{name}」が {len(hit)}件です。「利用者」の画面の氏名のとおりに、指定してください。")
+        return hit[0]
+    m = find()
+    if not addr:
+        for x in member_lines(m): out(x)
+        return m
+    a = addr.strip().lower(); r = tok.call("POST", "/users", {"id": m["id"], "email": addr}) or {}
     if r.get("error"): sys.exit(f"登録できません: {r['error']}")
-    roles = "・".join(r.get("roles") or [])
-    if any(a.get("email") == addr.strip().lower() for a in r.get("accounts") or []): out(f"{hit[0]['name']} 先生の記録に、{addr} のアカウントを登録しました(役割: {roles})。本人が「ログイン」を押すと、画面が開きます。")
-    else: out(f"{hit[0]['name']} 先生の記録に、{addr} を、あらかじめ登録しました(役割: {roles})。本人が、このメールアドレスで Sign up を済ませると、その場で、この役割で使えます(氏名の選択は、ありません)。")
-    return r
+    m = find(); done = any(x.get("email") == a for x in m.get("accounts") or []); pre = any(x.get("email") == a for x in m.get("pre") or [])   # ポータルに保存された記録を、読み直す
+    for x in member_lines(m): out(x)
+    if done: out(f"[OK] {m['name']} 先生の記録に、{a} のアカウントが登録されています。本人が「ログイン」を押すと、この役割で、画面が開きます。")
+    elif pre: out(f"[OK] {m['name']} 先生の記録に、{a} が、あらかじめ登録されています。本人が、このメールアドレスで Sign up を済ませると、その場で、この役割で使えます(氏名の選択は、ありません)。")
+    else: sys.exit(f"[NG] {m['name']} 先生の記録に、{a} が見つかりません。この出力を、そのまま貼ってください。")
+    return m
 
 
 def users_help():
@@ -384,8 +401,8 @@ if __name__ == "__main__":
         outcomes(a[1], *(a[2:3]))
     elif a[:1] == ["--users"]:
         print(users_help())
-    elif a[:1] == ["--pre"] and len(a) in (3, 4):
-        pre_register(a[1], a[2], *(a[3:4]))
+    elif a[:1] == ["--pre"] and len(a) in (2, 3, 4):
+        pre_register(a[1], *(a[2:4]))
     elif a[:1] == ["--diagnose"]:
         diagnose(a[1] if len(a) > 1 else None)
     elif a[:1] == ["--password"] and len(a) <= 2:

@@ -83,10 +83,12 @@ def verify(tok):
         out.append((bool(sr) and not tot("prep_failed"), f"採用候補の書類の用意: 対象 {tot('prep_targets')}件。SR-5 の下書きあり {tot('prep_ready')}件、抄録がない文献 {tot('prep_no_abstract')}件、下書きを作れなかった文献 {tot('prep_failed')}件、残り 0件"
                     + ("。下書きを作れなかった文献: " + "、".join(ng) + "。この行を、そのまま貼ってください" if tot("prep_failed") else "")))
         # 「論文」の表の、研究特性の欄(研究デザイン、対象者数、介入、対照、評価時点)は、論文の段落から AI が読み取った内容(論文情報)を表示する。読み取れていない行があるときは、NG(文献と理由を出す)
+        # 統括委員長が PDF を付けただけの文献(スクリーニングの途中で、書類を先に用意する対象の外)は、採用になった後に、本文から読み取る。この行は、NG にしない(2026-12-12: 本番で、この 210行を「読み取りに失敗」と表示した誤りを直した)
         # PubMed に抄録がない文献(レター、コメントなど)は、読み取る本文がない。統括委員長が PDF を付けた後に、本文から読み取る(fetch.sh の「PDFを入手する論文の一覧」に載る)。この行は、NG にしない
-        NOTEXT = "本文と抄録の登録 0件"; rows = [(v["title"], x) for v in sr.values() for x in v.get("paper_rows_no_info") or []]; n_none = tot("paper_rows") - tot("paper_rows_ai")
+        NOTEXT = "本文と抄録の登録 0件"; rows = [(v["title"], x) for v in sr.values() for x in v.get("paper_rows_no_info") or []]; n_scr = tot("paper_rows_pdf_only"); n_none = tot("paper_rows") - tot("paper_rows_ai") - n_scr
         wait = [f"{t} PMID {x['pmid']}" for t, x in rows if x["why"] == NOTEXT]; none = [f"{t} PMID {x['pmid']}({x['why']})" for t, x in rows if x["why"] != NOTEXT]; n_bad = n_none - len(wait)
         out.append((n_bad <= 0, f"「論文」の表の研究特性(AI が読み取った論文情報): {tot('paper_rows')}行のうち {tot('paper_rows_ai')}行にあり"
+                    + (f"。スクリーニングの途中の文献 {n_scr}行(統括委員長が PDF を付けた文献)は、スクリーニングで採用になった後に、本文から読み取ります" if n_scr else "")
                     + (f"。PubMed に抄録がない文献 {len(wait)}行は、PDF を付けた後に、本文から読み取ります(./fetch.sh の「PDFを入手する論文の一覧」に載ります): " + "、".join(wait[:30]) if wait else "")
                     + (f"。読み取りに失敗した行 {n_bad}行: " + "、".join(none[:30]) + "。この行を、そのまま貼ってください" if n_bad > 0 else "")))
     # SR-8 と推奨文案の AI下書き(SR-5 の確定を待たずに作る)。下書きがない項目は、名前を出す(根拠にする記録がない項目、または、作成に失敗した項目)

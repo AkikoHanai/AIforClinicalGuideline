@@ -3398,9 +3398,14 @@ def test_chair_registers_a_members_mail_address_in_advance(env, monkeypatch, tmp
         class Tok:
             def call(self, method, path, data=None):
                 c, r = call(method, path, data); return r if c < 400 else {"error": f"{c} {json.dumps(r, ensure_ascii=False)}"}
-        lines = []; AU.pre_register("松岡 宏", "matsuoka@example.org", tok=Tok(), out=lines.append)
-        assert view("松岡宏")["pre"][0]["email"] == "matsuoka@example.org" and "松岡宏 先生の記録に、matsuoka@example.org を、あらかじめ登録しました" in lines[0] and "氏名の選択は、ありません" in lines[0]
-        signup("made@example.org"); lines.clear(); AU.pre_register("松坂和正", "made@example.org", tok=Tok(), out=lines.append); assert "のアカウントを登録しました" in lines[0] and "本人が「ログイン」を押すと、画面が開きます" in lines[0]
+        lines = []; AU.pre_register("松岡 宏", " Matsuoka@Example.org ", tok=Tok(), out=lines.append)   # 登録の後に、ポータルに保存された記録を読み直して、表示する
+        assert view("松岡宏")["pre"][0]["email"] == "matsuoka@example.org" and lines[0] == "ポータルの記録: 松岡宏" and lines[1] == "  役割: " + "・".join(view("松岡宏")["roles"]) and lines[2] == "  登録されたアカウント 0件" and lines[3].startswith("  あらかじめ登録したメールアドレス 1件: matsuoka@example.org(")
+        assert lines[4].startswith("[OK] 松岡宏 先生の記録に、matsuoka@example.org が、あらかじめ登録されています。") and "Sign up を済ませると、その場で、この役割で使えます(氏名の選択は、ありません)" in lines[4]
+        signup("made@example.org"); lines.clear(); AU.pre_register("松坂和正", "made@example.org", tok=Tok(), out=lines.append)
+        assert lines[2].startswith("  登録されたアカウント 1件: made@example.org(") and lines[-1].startswith("[OK] 松坂和正 先生の記録に、made@example.org のアカウントが登録されています。本人が「ログイン」を押すと、この役割で、画面が開きます。")
+        lines.clear(); AU.pre_register("吉田陽一郎", tok=Tok(), out=lines.append); assert lines[0] == "ポータルの記録: 吉田陽一郎" and "統括委員会" in lines[1] and lines[2].startswith("  登録されたアカウント 1件: yoshida@example.org(") and len(lines) == 4   # 氏名だけ: 記録を表示する(何も変えない)
+        # 統括委員長の Mac では、./member.sh で実行する(リポジトリの .venv の Python を使う。python3 を直接呼ぶと、boto3 がない: 統括委員長の出力 2026-12-12)
+        sh = open(os.path.join(HERE, "..", "..", "..", "member.sh"), encoding="utf-8").read(); assert 'source platform/portal/scripts/venv.sh "$PWD" boto3' in sh and 'admin_user.py --pre "$@"' in sh and "admin_user.py --users" in sh and os.access(os.path.join(HERE, "..", "..", "..", "member.sh"), os.X_OK)
         with pytest.raises(SystemExit) as e: AU.pre_register("名簿にない氏名", "x@example.org", tok=Tok(), out=lines.append)
         assert "0件です" in str(e.value)
         with pytest.raises(SystemExit) as e: AU.pre_register("古川孝広", "matsuoka@example.org", tok=Tok(), out=lines.append)
@@ -3546,6 +3551,31 @@ def test_mail_setup_script_removes_the_old_sender_and_builds_the_list(env, monke
     Bg.done = False; waits.clear(); lines.clear(); MS.main(tok=Bg(), out=lines.append, show=False, wait=waits.append); assert waits == [5] * 24 and any("お知らせの一覧の作成を、開始しました(実行中)" in x for x in lines), lines
     monkeypatch.setattr(H, "FUNCTION", "fn"); started = []; monkeypatch.setattr(boto3, "client", (lambda c0: lambda name, **kw: type("L", (), {"invoke": lambda self, **k: started.append(k)})() if name == "lambda" else c0(name, **kw))(boto3.client))
     c, r = call("POST", "/admin/mail/run", {}); assert c == 202 and r == {"status": "開始"} and started[0]["InvocationType"] == "Event" and json.loads(started[0]["Payload"]) == {"task": "notify"}
+
+
+def test_pdf_only_rows_are_not_counted_as_failed_readings(env):
+    """統括委員長の出力(2026-12-12): 設定の確認が、「論文」の表 581行のうち 210行を「読み取りに失敗した行」と表示して、[NG] にした。210行は、統括委員長が PDF を付けただけの文献(スクリーニングの途中で、書類を先に用意する対象の外)。
+    この文献の研究特性は、スクリーニングで採用になった後に、本文から読み取る(決定 99番)。読み取りの失敗に数えない。設定の確認は、件数を別に表示して、[NG] にしない。"""
+    import importlib; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SPV = importlib.import_module("setup_portal")
+    H.put("CQ", "P1", {**H.get("CQ", "P1"), "outcomes": ["CIPN"]})
+    for pm, ai in (("62000001", "判定なし"), ("62000002", "判定なし")): H.put("CAND", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": "Goshajinkigan trial " + pm, "authors": "Kono T", "journal": "J", "year": "2024", "source": "検索(PubMed)", "ai_s1": {"decision": ai}, "has_abstract": False, "meta_fetched": "x"})
+    c, r = call("POST", "/papers/P1/62000001/upload-url", {"attach": True, "source": "共有ドライブのフォルダ"}); assert c == 200
+    boto3.client("s3").put_object(Bucket=H.BUCKET, Key=r["key"], Body=make_pdf(), ContentType="application/pdf"); assert call("POST", "/papers/P1/62000001/extract", {})[0] == 200
+    p = H.get("PAPER", "P1#62000001"); assert p["prepared"] is True and p.get("text_key") and str(p["status"]).startswith("本文抽出済")   # PDF と本文は、ある。AI下書きは、作らない
+    st = call("GET", "/admin/sr-status")[1]["P1"]; assert (st["paper_rows"], st["paper_rows_ai"], st["paper_rows_pdf_only"], st["paper_rows_no_info"], st["prep_targets"]) == (1, 0, 1, [], 0), st
+    line = next((ok_, m) for ok_, m in SPV.verify(type("T", (), {"call": lambda self, method, path, data=None: call(method, path, data)[1]})()) if m.startswith("「論文」の表の研究特性"))
+    assert line[0] is True and "1行のうち 0行にあり。スクリーニングの途中の文献 1行(統括委員長が PDF を付けた文献)は、スクリーニングで採用になった後に、本文から読み取ります" in line[1] and "失敗" not in line[1], line
+    # 本番の件数(581行、研究特性あり 370行、PDF を付けただけ 210行、抄録がない 1行)の表示: [OK]
+    class Prod:
+        def call(self, method, path, data=None):
+            r = call(method, path, data)[1]
+            if path == "/admin/sr-status": r = {**r, "P1": {**r["P1"], "paper_rows": 581, "paper_rows_ai": 370, "paper_rows_pdf_only": 210, "paper_rows_no_info": [{"pmid": "41338161", "why": "本文と抄録の登録 0件"}]}}
+            return r
+    line = next((ok_, m) for ok_, m in SPV.verify(Prod()) if m.startswith("「論文」の表の研究特性"))
+    assert line[0] is True and "581行のうち 370行にあり。スクリーニングの途中の文献 210行(統括委員長が PDF を付けた文献)は、スクリーニングで採用になった後に、本文から読み取ります。PubMed に抄録がない文献 1行は" in line[1] and "失敗" not in line[1], line
+    # 委員が、その文献を採用にすると(書類を用意する対象になる)、PDF を付けただけの行に数えない(研究特性がないときは、読み取りの対象として表示する)
+    for who in (R1, R2): assert call("PUT", "/screening/P1/62000001", {"stage": "s1", "decision": "採用"}, who)[0] == 200
+    st = call("GET", "/admin/sr-status")[1]["P1"]; assert st["prep_targets"] == 1 and st["paper_rows_pdf_only"] == 0, st
 
 
 def test_pdfs_are_supplied_centrally_and_the_rest_is_listed(env, monkeypatch, tmp_path):

@@ -2600,13 +2600,16 @@ def chain_todo(cqid, c=None):
 def prep_counts(cqid, c=None):
     """先に用意する書類の、記録の件数。prep_targets: 対象の文献、prep_ready: SR-5 の下書きがある文献、prep_left: 残り(SR-5 の下書きの残り。なければ、SR-8 と推奨文案の下書きの残り)、
     prep_failed: 下書きを作れなかった文献、prep_no_abstract: 抄録がない文献、sr8_drafts: SR-8 の AI下書きがあるアウトカムの数、etd_draft: 推奨文案の AI下書きの状態。
-    paper_rows: 「論文」の表の行、paper_rows_ai: そのうち、研究特性の AI下書き(SR-5 の下書きが読み取った、研究デザイン・対象者数など)がある行、paper_rows_text: 本文(PDF の本文、または抄録)がある行。"""
+    paper_rows: 「論文」の表の行、paper_rows_ai: そのうち、研究特性の AI下書き(SR-5 の下書きが読み取った、研究デザイン・対象者数など)がある行、paper_rows_text: 本文(PDF の本文、または抄録)がある行、
+    paper_rows_pdf_only: PDF を付けただけの行(スクリーニングの途中の文献。研究特性の読み取りは、書類を用意する対象になった後)。"""
     c = c or get("CQ", cqid) or {}; targets, todo, failed, noabs, ready = prep_state(cqid, c); st = get("PREP", cqid) or {}
     a = (etd_get(cqid) or {}).get("ai_draft") or {}; ps = query("PAPER", f"{cqid}#"); ij = info_jobs(cqid)
     f45s = {r.get("pmid"): {"design": r.get("design") or "", **{k: ("" if v is None else str(v)) for k, v in (r.get("study") or {}).items()}} for r in query("F45", f"{cqid}#") if r["sk"].rsplit("#", 1)[1] == "AI" and r.get("status") == "下書き"}
+    # PDF を付けただけの文献(スクリーニングの途中で、書類を先に用意する対象の外。統括委員長が、まとめて PDF を付けた): 研究特性の読み取りは、対象になった後に行う。読み取りの失敗に数えない
+    tset = {cd["pmid"] for cd in targets}; pdf_only = {p["pmid"] for p in ps if p.get("prepared") and p["pmid"] not in tset and not info_chars(p, f45s.get(p["pmid"]))[0]}   # prepared: 委員の登録の前に、先に作った行。対象(tset)の外の行は、PDF の添付で作った行
     no_info = [{"pmid": p["pmid"], "why": ("論文情報の抽出に失敗: " + str((p.get("info") or {}).get("error", ""))[:120]) if (p.get("info") or {}).get("status") == "失敗" else "本文と抄録の登録 0件" if not p.get("text_key") else "SR-5 の下書きの研究特性が空欄" if p["pmid"] in f45s else "SR-5 の下書き 0件"}
-               for p in ps if not info_chars(p, f45s.get(p["pmid"]))[0]]
-    return {"paper_rows": len(ps), "paper_rows_ai": len(ps) - len(no_info), "paper_rows_text": sum(1 for p in ps if p.get("text_key")), "paper_rows_no_info": no_info[:20], "info_left": len(ij), "etd_rev": a.get("rev", ""), "prep_targets": len(targets), "prep_left": len(todo) or len(ij) or len(chain_todo(cqid, c)), "prep_failed": failed, "prep_failed_list": prep_failed_list(cqid) if failed else [], "prep_no_abstract": noabs, "prep_ready": ready, "prep_status": st.get("status", ""), "prep_error": st.get("error", ""),
+               for p in ps if p["pmid"] not in pdf_only and not info_chars(p, f45s.get(p["pmid"]))[0]]
+    return {"paper_rows": len(ps), "paper_rows_ai": len(ps) - len(no_info) - len(pdf_only), "paper_rows_pdf_only": len(pdf_only), "paper_rows_text": sum(1 for p in ps if p.get("text_key")), "paper_rows_no_info": no_info[:20], "info_left": len(ij), "etd_rev": a.get("rev", ""), "prep_targets": len(targets), "prep_left": len(todo) or len(ij) or len(chain_todo(cqid, c)), "prep_failed": failed, "prep_failed_list": prep_failed_list(cqid) if failed else [], "prep_no_abstract": noabs, "prep_ready": ready, "prep_status": st.get("status", ""), "prep_error": st.get("error", ""),
             "sr8_drafts": sum(1 for o in c.get("outcomes") or [] if (get("SR8AI", f"{cqid}#{o}") or {}).get("status") == "下書き"), "outcomes": len(c.get("outcomes") or []), "etd_draft": a.get("status", "")}
 
 
