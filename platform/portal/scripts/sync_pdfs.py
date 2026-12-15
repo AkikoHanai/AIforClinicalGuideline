@@ -163,7 +163,7 @@ def match_pdf(data, need):
     """ファイル名が PMID でない PDF を、一覧の論文(need: PMID → {title, doi, …})と照合する。戻り値: (PMID, 照合の方法) または ("", 照合できない理由)。
     1. タイトル: 先頭 2ページの、ページの先頭に近い位置(TITLE_TOP)に、一覧の論文のタイトルの先頭(TITLE_KEY)がある。2件以上あるときは、最も前にあるタイトル(レターが引用した元の論文より、その PDF の論文のタイトルが前にある)
     2. タイトルで決まらないとき: 先頭 2ページに、一覧の論文の DOI が 1件だけある"""
-    rename = "ファイル名を「PMID.pdf」にしてください"
+    rename = RENAME
     try: pages = pdf_head(data)
     except NoReader: return "", f"PDF を読む部品(pypdf)の用意が要ります。./deploy_portal.sh を 1回実行してから、もう一度 ./fetch.sh を実行してください(または、{rename})"
     if not any(p.strip() for p in pages): return "", f"PDF の先頭 2ページの文字を、読み取れない形式です(画像の PDF)。{rename}"
@@ -181,7 +181,33 @@ def match_pdf(data, need):
         return "", f"タイトルの先頭が同じ論文が、一覧に {len(cand)}件あります(PMID {'、'.join(sorted(cand))})。{rename}"
     if len(doi_hit) == 1: return next(iter(doi_hit)), "DOI"
     if doi_hit: return "", f"PDF の先頭 2ページに、一覧の論文の DOI が {len(doi_hit)}件あります(PMID {'、'.join(sorted(doi_hit))})。{rename}"
-    return "", f"PDF の先頭 2ページにある DOI・タイトルは、一覧の論文と別のものです(一覧の外の論文、または PDF の登録済みの論文)。一覧の論文のときは、{rename}"
+    return "", f"{NO_MATCH}(一覧の外の論文、または PDF の登録済みの論文)。一覧の論文のときは、{rename}"
+
+
+DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"<>]+", re.I)
+RENAME = "ファイル名を「PMID.pdf」にしてください"
+NO_MATCH = "PDF の先頭 2ページにある DOI・タイトルは、一覧の論文と別のものです"
+desc = lambda r: f"PMID {r.get('pmid', '')}({' '.join(x for x in (str(r.get('authors', ''))[:24].strip(), str(r.get('year', '')), str(r.get('journal', ''))) if x)})"   # 論文を見分けるための表示(著者、発行年、雑誌)
+
+
+def pdf_doi(data):
+    """PDF の先頭 2ページにある、最初の DOI(表示用)。DOI がない PDF、読めない PDF は、空。"""
+    try: m = DOI_RE.search("\n".join(pdf_head(data)))
+    except NoReader: return ""
+    return m.group(0).rstrip(".,;)") if m else ""
+
+
+def explain(data, done, reason, num=""):
+    """一覧の論文(PDF を入手する論文)と照合できなかった PDF の説明。done: PDF がある文献(PMID → 書誌)。reason: 一覧との照合で返った理由。num: ファイル名が数字だけのときの、その番号。
+    PDF の登録済みの論文と同じ論文の PDF(重複)は、その論文を示す。対象の文献にない論文の PDF は、PDF の中の DOI を示す。"""
+    pre = f"ファイル名の番号 {num} は、一覧の PMID の外です。" if num else ""
+    if not done: return pre + reason   # 以前の版のポータル(PDF がある文献の書誌を返さない)
+    if num and num in done: return f"{desc(done[num])} の PDF は、登録済みです。フォルダから除いてよいファイルです"
+    if not reason.startswith(NO_MATCH): return pre + reason   # 画像の PDF、読む部品の用意、2件以上の論文が合う(どの PMID の名前にするかを、理由に示してある)
+    dm, _ = match_pdf(data, done)
+    if dm: return pre + f"PDF の登録済みの論文 {desc(done[dm])} と同じ論文の PDF です。フォルダから除いてよいファイルです"
+    doi = pdf_doi(data)
+    return pre + (f"対象の文献にない論文の PDF です(PDF の中の DOI: {doi})。" if doi else "PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです。") + f"一覧の論文のときは、{RENAME}"
 
 
 def file_pmid(name):
@@ -216,27 +242,45 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     if not isinstance(d, dict) or "targets" not in d:
         out(f"対象の一覧の取得に失敗しました: {(d or {}).get('error', '') or (d or {}).get('message', '') if isinstance(d, dict) else d}。もう一度 ./fetch.sh を実行してください。"); return None
     need = {r["pmid"]: r for r in d["targets"]}; placed = got = 0; odd = []; results = []; bad = []
+    done = {r["pmid"]: r for r in d.get("done") or []}   # PDF がある文献の書誌(フォルダに残った PDF が、登録済みの論文と同じ論文かを、見分ける)
     done_dir = os.path.join(folder, DONE)
     if not dry: os.makedirs(done_dir, exist_ok=True)
-    # 1. 統括委員長が、フォルダに置いた PDF。ファイル名が PMID の PDF は、その PMID。そのほかの名前の PDF は、PDF の中の DOI・タイトルで、一覧の論文と照合する
-    matched = []
+    # 1. 統括委員長が、フォルダに置いた PDF。ファイル名が、一覧の PMID の PDF は、その PMID。そのほかの名前の PDF は、PDF の中の DOI・タイトルで、一覧の論文と照合する
+    #    1回目: 1件に決まる PDF を付ける。2回目: 1回目に決まらなかった PDF を、残った一覧と照合し直す(同じタイトルで始まる 2件の論文の、片方が先に付いた場合)。それでも決まらない PDF は、理由を表示して、フォルダに残す
+    matched = []; open_ = dict(need); later = []   # open_: まだ PDF が付いていない、一覧の論文(表示だけの実行でも、付けた論文を除く)
+    def place(f, path, data, pm, how):
+        nonlocal placed, bad
+        r = need[pm]
+        if dry: placed += 1; open_.pop(pm, None); done[pm] = r; matched.extend([f"{f} → PMID {pm}({how}): {str(r.get('title', ''))[:60]}"] if how else []); return
+        n, b = attach(tok, r["pmid"], r["cqs"], data, "統括委員長が用意", put); bad += b
+        if not n: return
+        placed += 1; need.pop(pm); open_.pop(pm, None); done[pm] = r; dest = os.path.join(done_dir, f"{pm}.pdf" if how else f)   # 照合した PDF は、「登録済み」のフォルダに、PMID の名前で移す
+        if os.path.exists(dest): dest = os.path.join(done_dir, f"{pm}_{time.strftime('%Y%m%d%H%M%S')}.pdf")
+        shutil.move(path, dest)
+        if how: matched.append(f"{f} → PMID {pm}({how}): {str(r.get('title', ''))[:60]}")
+    def by_content(data):
+        """PDF の中の DOI・タイトルで、まだ PDF が付いていない一覧の論文と照合する。戻り値: (PMID, 方法) または ("", 理由)。
+        タイトルだけで合った論文と、同じタイトルで始まる論文が、PDF の登録済みにもあるときは、付けない(登録済みの論文の PDF を、別の論文に付けないため。2件の書誌を示して、ファイル名の変更を求める)。"""
+        pm, how = match_pdf(data, open_)
+        if pm and how == "タイトル" and done:
+            dm, dhow = match_pdf(data, done)
+            if dm and "DOI" in dhow: return "", NO_MATCH   # PDF の中に、登録済みの論文の DOI がある: 登録済みの論文と同じ論文の PDF(explain が、その論文を示す)
+            if dm: return "", f"タイトルの先頭が同じ論文が、2件あります: {desc(open_[pm])}(PDF の登録の前)と、{desc(done[dm])}(PDF の登録済み)。この PDF が、PMID {pm} の論文のときは、ファイル名を「{pm}.pdf」にしてください"
+        return pm, how
     for f in (sorted(os.listdir(folder)) if os.path.isdir(folder) else []):
         path = os.path.join(folder, f)
         if not f.lower().endswith(".pdf") or not os.path.isfile(path): continue
-        data = open(path, "rb").read(); pm = file_pmid(f); how = ""
+        data = open(path, "rb").read(); pm = file_pmid(f); num = ""
         if not is_pdf(data): odd.append(f"{f}: PDF として読めるファイルを置いてください"); continue
-        if pm and pm not in need: odd.append(f"{f}: 一覧の外の PMID です(PDF の登録済み、または対象の外)"); continue
-        if not pm:
-            pm, how = match_pdf(data, need)
-            if not pm: odd.append(f"{f}: {how}"); continue
-        r = need[pm]
-        if dry: placed += 1; matched += [f"{f} → PMID {pm}({how}): {str(r.get('title', ''))[:60]}"] if how else []; continue
-        n, b = attach(tok, r["pmid"], r["cqs"], data, "統括委員長が用意", put); bad += b
-        if n:
-            placed += 1; need.pop(pm); dest = os.path.join(done_dir, f"{pm}.pdf" if how else f)   # 照合した PDF は、「登録済み」のフォルダに、PMID の名前で移す
-            if os.path.exists(dest): dest = os.path.join(done_dir, f"{pm}_{time.strftime('%Y%m%d%H%M%S')}.pdf")
-            shutil.move(path, dest)
-            if how: matched.append(f"{f} → PMID {pm}({how}): {str(r.get('title', ''))[:60]}")
+        if pm and pm in open_: place(f, path, data, pm, ""); continue
+        if pm: num = pm   # 数字だけのファイル名で、一覧の PMID の外(出版社が付けた名前、または PDF の登録済みの PMID): PDF の中の DOI・タイトルで照合する
+        pm, how = by_content(data)
+        if pm: place(f, path, data, pm, how)
+        else: later.append((f, path, data, num))
+    for f, path, data, num in later:
+        pm, how = by_content(data)
+        if pm: place(f, path, data, pm, how)
+        else: odd.append(f"{f}: " + explain(data, done, how, num))
     # 2. PubMed Central のオープンアクセスの論文の、自動取得
     tried = 0; net = fail = net_skip = 0; stopped = ""; st = {}; cur = lambda a: int((a or {}).get("ver") or 1) >= CHECK_VER   # この版の判定で記録した結果
     not_oa = lambda a: (a or {}).get("status") == "自動取得の対象外" and cur(a); tries = lambda a: int((a or {}).get("tries") or 0) if cur(a) and (a or {}).get("status") == "取得に失敗" else 0

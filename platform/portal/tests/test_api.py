@@ -3319,7 +3319,7 @@ def test_saved_pdfs_are_matched_by_doi_and_title_and_pages_open_ten_at_a_time(en
     lines = []; res = SPDF.run(Tok(), str(folder), get=off, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
     assert res["placed"] == 2 and len(res["matched"]) == 2 and sorted(os.listdir(folder / "登録済み")) == [A + ".pdf", B + ".pdf"] and sorted(f for f in os.listdir(folder) if f.endswith(".pdf")) == ["download.pdf", "scan.pdf"], (res, lines)
     assert any(x == "  フォルダの PDF のうち、PDF の中の DOI・タイトルで、一覧の論文と照合した PDF: 2件" for x in lines) and any(x.startswith("    照合: 1-s2.0-S1526820925003064-main.pdf → PMID 64000001(DOI とタイトル): Cryotherapy in Taxane-Induced") for x in lines)
-    assert any(x.startswith("  [確認] download.pdf: PDF の先頭 2ページにある DOI・タイトルは、一覧の論文と別のものです") for x in lines) and any(x.startswith("  [確認] scan.pdf: PDF の先頭 2ページの文字を、読み取れない形式です") for x in lines)
+    assert any(x.startswith("  [確認] download.pdf: PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです。一覧の論文のときは、ファイル名を「PMID.pdf」にしてください") for x in lines) and any(x.startswith("  [確認] scan.pdf: PDF の先頭 2ページの文字を、読み取れない形式です") for x in lines)
     assert any("保存してください(ファイル名は、保存したときの名前のままでよい)" in x for x in lines) and any(x == "  一覧の論文のページを、10件ずつブラウザに開くには: ./pdf_open.sh" for x in lines)
     pa = H.get("PAPER", "N1#" + A); assert pa["prepared"] is True and pa["pdf_source"] == "統括委員長が用意" and s3c.get_object(Bucket=H.BUCKET, Key=pa["s3_key"])["Body"].read() == pA and H.get("PAPER", "N1#" + B)["s3_key"]
     ws = openpyxl.load_workbook(folder / "PDFを入手する論文の一覧.xlsx")["PDFを入手する論文"]; assert "ファイル名は、保存したときの名前のままでよい" in ws["A2"].value and [r[1].value for r in ws.iter_rows(min_row=4)] == [C]
@@ -3553,6 +3553,57 @@ def test_mail_setup_script_removes_the_old_sender_and_builds_the_list(env, monke
     c, r = call("POST", "/admin/mail/run", {}); assert c == 202 and r == {"status": "開始"} and started[0]["InvocationType"] == "Event" and json.loads(started[0]["Payload"]) == {"task": "notify"}
 
 
+def test_leftover_pdfs_are_explained_and_decided_on_a_second_pass(env, tmp_path):
+    """統括委員長の出力(2026-12-15): フォルダの PDF 87件を照合して付けた後、[確認] が 15件残った。291003.pdf(数字だけの名前を、PMID と読んで、一覧の外とした)、9290.pdf(同じタイトルで始まる論文が 2件)、
+    登録済みの論文と同じ論文の PDF、対象の文献にない論文の PDF が、同じ文で表示され、どのファイルに何をするかが分からなかった。
+    直した内容: 数字だけの名前が一覧の PMID の外のときは、PDF の中の DOI・タイトルで照合する。1回目に決まらなかった PDF を、残った一覧と照合し直す。登録済みの論文と同じ論文の PDF は、その論文を示す。
+    対象の文献にない論文の PDF は、PDF の中の DOI を示す。同じタイトルで始まる論文が、登録済みにもあるときは、付けずに、2件の書誌と、付けるときのファイル名を示す。"""
+    import importlib; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SPDF = importlib.import_module("sync_pdfs")
+    T = "The efficacy of acupuncture in the treatment of chemotherapy-induced peripheral neuropathy"
+    A, B, C, E = "66000001", "66000002", "66000003", "66000005"
+    recs = {A: dict(title="Aspirin after completion of standard adjuvant therapy for colorectal cancer: a cohort study.", doi="10.1000/aspirin.1", authors="AlSawat AM, Alosaimi FS", journal="Am J Surg", year="2026"),
+            B: dict(title=T + ": A Network Meta-analysis.", doi="", authors="Zhang T, Zhang Q", journal="Altern Ther Health Med", year="2023"),
+            C: dict(title=T + ": a systematic review.", doi="10.1000/jcs.3", authors="Zhao Y, Cao W", journal="J Cancer Surviv", year="2026"),
+            E: dict(title="Opioid dose titration for cancer pain in adults: a narrative overview of practice.", doi="10.1000/ejp.5", authors="Mercadante S", journal="Eur J Pain", year="2024")}
+    for pm, r in recs.items(): H.put("CAND", f"N1#{pm}", {"cq": "N1", "pmid": pm, "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}, "has_abstract": False, "meta_fetched": "x", **r})
+    pA = make_pdf(["The American Journal of Surgery", "Aspirin after completion of standard adjuvant therapy for", "colorectal cancer: a cohort study", "https://doi.org/10.1000/aspirin.1"])
+    pB = make_pdf(["ALTERNATIVE THERAPIES", "The Efficacy of Acupuncture in the Treatment of Chemotherapy-Induced", "Peripheral Neuropathy: A Network Meta-analysis", "Tao Zhang; Qing Zhang"])
+    pC = make_pdf(["Journal of Cancer Survivorship", "The efficacy of acupuncture in the treatment of chemotherapy-induced", "peripheral neuropathy: a systematic review", "https://doi.org/10.1000/jcs.3"])
+    pX = make_pdf(["Journal of Something Else", "Preferences for a breast cancer survivorship program among survivors", "doi:10.9999/zz.1"])
+    class Tok:
+        email = "chair@example.org"
+        def call(self, method, path, data=None): return call(method, path, data)[1]
+    folder = tmp_path / "論文PDF"; folder.mkdir()
+    s3c = boto3.client("s3"); s3put = lambda url, data, ct: s3c.put_object(Bucket=H.BUCKET, Key=url.split("?")[0].split("/", 3)[-1].split(H.BUCKET + "/")[-1], Body=data, ContentType=ct)
+    s3get = lambda url: s3c.get_object(Bucket=H.BUCKET, Key=__import__("urllib.parse", fromlist=["x"]).unquote(url.split("?")[0].split("/", 3)[-1].split(H.BUCKET + "/")[-1]))["Body"].read()
+    off = lambda u, timeout=60: (_ for _ in ()).throw(__import__("urllib.error", fromlist=["x"]).HTTPError(u, 404, "x", {}, None))
+    go = lambda tok=None: (lambda lines: (SPDF.run(tok or Tok(), str(folder), get=off, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append), lines))([])
+    left = lambda: sorted(f for f in os.listdir(folder) if f.endswith(".pdf"))
+    # 1回目の実行。291003.pdf: 数字だけの名前(出版社が付けた名前)。一覧の PMID の外なので、PDF の中の DOI・タイトルで照合して、付ける
+    #   9290.pdf: 同じタイトルで始まる論文が、一覧に 2件(B、C)。C の PDF(s-c.pdf)が付いた後に、照合し直す。C が登録済みになったので、付けずに、2件の書誌と、付けるときのファイル名を示す
+    (folder / "291003.pdf").write_bytes(pA); (folder / "9290.pdf").write_bytes(pB); (folder / "s-c.pdf").write_bytes(pC); (folder / "other.pdf").write_bytes(pX)
+    res, lines = go(); assert res["placed"] == 2 and sorted(os.listdir(folder / "登録済み")) == [A + ".pdf", C + ".pdf"] and left() == ["9290.pdf", "other.pdf"], (res["odd"], lines)
+    assert any(x.startswith(f"    照合: 291003.pdf → PMID {A}(DOI とタイトル)") for x in lines) and H.get("PAPER", "N1#" + A)["s3_key"] and H.get("PAPER", "N1#" + C)["s3_key"] and not H.get("PAPER", "N1#" + B)
+    assert f"  [確認] 9290.pdf: タイトルの先頭が同じ論文が、2件あります: PMID {B}(Zhang T, Zhang Q 2023 Altern Ther Health Med)(PDF の登録の前)と、PMID {C}(Zhao Y, Cao W 2026 J Cancer Surviv)(PDF の登録済み)。この PDF が、PMID {B} の論文のときは、ファイル名を「{B}.pdf」にしてください" in lines, lines
+    assert "  [確認] other.pdf: 対象の文献にない論文の PDF です(PDF の中の DOI: 10.9999/zz.1)。一覧の論文のときは、ファイル名を「PMID.pdf」にしてください" in lines, lines
+    # ポータルは、PDF がある文献の書誌を返す(統括委員会だけ)
+    c, d = call("GET", "/admin/pdf-targets"); dn = {x["pmid"]: x for x in d["done"]}; assert c == 200 and set(dn) >= {A, C} and B not in dn and dn[C] == {"pmid": C, "title": recs[C]["title"], "authors": "Zhao Y, Cao W", "journal": "J Cancer Surviv", "year": "2026", "doi": "10.1000/jcs.3"} and call("GET", "/admin/pdf-targets", who=R1)[0] == 403
+    # 2回目の実行。統括委員長が、9290.pdf を「PMID.pdf」の名前にした: その PMID に付ける。登録済みの論文と同じ論文の PDF、登録済みの PMID の名前の PDF、対象の文献にない PDF は、それぞれ、何のファイルかを表示して、フォルダに残す
+    os.rename(folder / "9290.pdf", folder / f"{B}.pdf"); (folder / "dup (1).pdf").write_bytes(pC); (folder / f"{C}.pdf").write_bytes(make_pdf()); (folder / "777777.pdf").write_bytes(make_pdf())
+    res, lines = go(); assert res["placed"] == 1 and H.get("PAPER", "N1#" + B)["s3_key"] and left() == sorted(["777777.pdf", C + ".pdf", "dup (1).pdf", "other.pdf"]), (res["odd"], lines)
+    assert f"  [確認] dup (1).pdf: PDF の登録済みの論文 PMID {C}(Zhao Y, Cao W 2026 J Cancer Surviv) と同じ論文の PDF です。フォルダから除いてよいファイルです" in lines, lines
+    assert f"  [確認] {C}.pdf: PMID {C}(Zhao Y, Cao W 2026 J Cancer Surviv) の PDF は、登録済みです。フォルダから除いてよいファイルです" in lines, lines
+    assert "  [確認] 777777.pdf: ファイル名の番号 777777 は、一覧の PMID の外です。PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです。一覧の論文のときは、ファイル名を「PMID.pdf」にしてください" in lines, lines
+    assert s3c.get_object(Bucket=H.BUCKET, Key=H.get("PAPER", "N1#" + C)["s3_key"])["Body"].read() == pC   # 登録済みの PMID の名前の PDF で、登録済みの PDF を置き換えない
+    # 以前の版のポータル(PDF がある文献の書誌を返さない)でも、動く(これまでの文で表示する)
+    class Old(Tok):
+        def call(self, method, path, data=None):
+            r = super().call(method, path, data); return {k: v for k, v in r.items() if k != "done"} if path == "/admin/pdf-targets" and isinstance(r, dict) else r
+    res, lines = go(Old()); assert any(x.startswith("  [確認] other.pdf: PDF の先頭 2ページにある DOI・タイトルは、一覧の論文と別のものです(一覧の外の論文、または PDF の登録済みの論文)") for x in lines), lines
+    # PDF の中の DOI の読み取り(表示用)
+    assert SPDF.pdf_doi(pX) == "10.9999/zz.1" and SPDF.pdf_doi(make_pdf()) == "" and SPDF.pdf_doi(make_pdf(["see https://doi.org/10.1016/j.x.2025.01.002."])) == "10.1016/j.x.2025.01.002"
+
+
 def test_pdf_only_rows_are_not_counted_as_failed_readings(env):
     """統括委員長の出力(2026-12-12): 設定の確認が、「論文」の表 581行のうち 210行を「読み取りに失敗した行」と表示して、[NG] にした。210行は、統括委員長が PDF を付けただけの文献(スクリーニングの途中で、書類を先に用意する対象の外)。
     この文献の研究特性は、スクリーニングで採用になった後に、本文から読み取る(決定 99番)。読み取りの失敗に数えない。設定の確認は、件数を別に表示して、[NG] にしない。"""
@@ -3626,7 +3677,7 @@ def test_pdfs_are_supplied_centrally_and_the_rest_is_listed(env, monkeypatch, tm
     lines = []; res = SPDF.run(Tok(), str(folder), get=web, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
     assert res["placed"] == 1 and res["auto"] == 1 and res["need"] == 1 and res["with_pdf"] == 3 and res["remain"] == 4 and res["later"] == 0, (res, lines)
     assert sorted(os.listdir(folder)) == ["61000005.pdf", "61000009.pdf", "PDFを入手する論文の一覧.xlsx", "memo.pdf", "登録済み"] and os.listdir(folder / "登録済み") == ["61000002.pdf"]
-    assert any(x.startswith("memo.pdf: PDF の先頭 2ページにある DOI・タイトルは、一覧の論文と別のものです") and x.endswith("ファイル名を「PMID.pdf」にしてください") for x in res["odd"]) and any("61000009.pdf: 一覧の外の PMID" in x for x in res["odd"]) and any("61000005.pdf: PDF として読めるファイル" in x for x in res["odd"])
+    assert any(x.startswith("memo.pdf: PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです") and x.endswith("ファイル名を「PMID.pdf」にしてください") for x in res["odd"]) and any(x.startswith("61000009.pdf: ファイル名の番号 61000009 は、一覧の PMID の外です。") for x in res["odd"]) and any("61000005.pdf: PDF として読めるファイル" in x for x in res["odd"]), res["odd"]
     assert any(x == "対象の文献(PMID の重複を除く): 4件" for x in lines) and any("PDF がある文献: 3件(今回: フォルダの PDF 1件、自動取得 1件" in x for x in lines) and any(x.startswith("PDF を入手する論文: 1件 → 一覧: ") for x in lines)
     p2, p4 = H.get("PAPER", "P1#61000002"), H.get("PAPER", "P1#61000004"); assert p2["prepared"] and p2["pdf_source"] == "統括委員長が用意" and p4["prepared"] and p4["pdf_source"] == "PubMed Central(オープンアクセス)" and str(p4["status"]).startswith("本文抽出済")
     assert H.get("PDFAUTO", "61000005")["status"] == "自動取得の対象外" and H.get("PDFAUTO", "61000004")["status"] == "取得済み" and not any("europepmc" in u for u in seen)   # オープンアクセスの対象外の論文は、ほかの場所からも取得しない

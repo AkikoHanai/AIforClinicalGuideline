@@ -2866,7 +2866,7 @@ def pdf_attach_copy(src_cq, dst_cq, pmid, user):
 
 
 def pdf_targets(user=None, share=False, fill=0):
-    """PDF を用意する文献の一覧。戻り値: {"targets": [PDF を入手する論文(PMID ごと)], "remain": 対象の文献の数, "with_pdf": PDF がある文献の数, "shared": 今回、ほかの項目から写した数, "by_cq": 項目ごとの件数, "pmcid_left": PMC の番号を確かめる前の文献の数, "share_left": ほかの項目から写す PDF の残り}
+    """PDF を用意する文献の一覧。戻り値: {"targets": [PDF を入手する論文(PMID ごと)], "remain": 対象の文献の数, "with_pdf": PDF がある文献の数, "shared": 今回、ほかの項目から写した数, "by_cq": 項目ごとの件数, "pmcid_left": PMC の番号を確かめる前の文献の数, "share_left": ほかの項目から写す PDF の残り, "done": [PDF がある文献の書誌]}
     share: 同じ文献の PDF が、ほかの項目にあるとき、置き場の中で写す。fill: PMC の番号の記録がない文献を、PubMed に問い合わせる件数の上限。"""
     rows = {}; by_cq = []; pmc = {x["sk"]: x for x in query("PMCID")}; auto = {x["sk"]: x for x in query("PDFAUTO")}; titles = {}
     for c in in_plan_order(query("CQ")):
@@ -2908,8 +2908,10 @@ def pdf_targets(user=None, share=False, fill=0):
         out.append({**{k: r[k] for k in ("pmid", "title", "authors", "journal", "year", "doi", "pmcid")}, "cqs": r["need"], "cq_titles": [titles[x] for x in r["need"]], "ai": "、".join(r["ai"]),
                     "auto": {"status": a.get("status", ""), "reason": a.get("reason", ""), "at": a.get("at", ""), "ver": int(a.get("ver") or 1), "tries": int(a.get("tries") or 0)}})
     order = {c: i for i, c in enumerate(titles)}; out.sort(key=lambda r: (order.get(r["cqs"][0], 99), int(r["pmid"])))
+    # done: PDF がある文献(書誌だけ)。fetch.sh が、フォルダに残った PDF を、「PDF の登録済みの論文と同じ論文の PDF(重複)」か「対象の文献にない論文の PDF」かに、見分けるために使う
     return {"targets": out, "remain": len(rows), "with_pdf": sum(1 for r in rows.values() if not r["need"]), "shared": shared, "by_cq": by_cq, "pmcid_left": len(todo),
-            "share_left": sum(len(r["need"]) for r in rows.values() if r["have"] and r["need"])}
+            "share_left": sum(len(r["need"]) for r in rows.values() if r["have"] and r["need"]),
+            "done": [{k: r[k] for k in ("pmid", "title", "authors", "journal", "year", "doi")} for r in rows.values() if not r["need"]]}
 
 
 def pdf_list_xlsx(d):
