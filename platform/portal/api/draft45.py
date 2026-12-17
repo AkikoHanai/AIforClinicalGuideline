@@ -66,7 +66,7 @@ CHEMO_CLASSES = ["白金製剤", "タキサン系", "ビンカアルカロイド
 #  3. 判定例(few-shot)は、使わない(運動の介入の例であり、取り出していない)。
 #  4. 出力は、ポータルの形(JSON。根拠の段落 ID と原文の引用)のままにする。まとめの 2項目は、LLM_ROB ではプログラムが計算するが、ポータルでは、これまでどおり AI が下書きする。
 ROB = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rob_criteria.json"), encoding="utf-8"))
-CRITERIA = "LLM_ROB minds2017 r4"   # SR-5 の下書きの判定基準の版(r2: 運動の介入・がんサバイバーを例にした文を除いた版)。下書きの記録に付ける。版が変わったときは、以前の版で作った下書きを、書類の用意(setup_portal.sh)が作り直す
+CRITERIA = "LLM_ROB minds2017 r5"   # SR-5 の下書きの判定基準の版(r2: 運動の介入・がんサバイバーを例にした文を除いた版。r5: 対照(無治療。偽薬、通常のケアを含む)を指示文に加えた版。統括委員長の決定 2026-12-17)。下書きの記録に付ける。版が変わったときは、以前の版で作った下書きを、書類の用意(setup_portal.sh)が作り直す
 BLINDING = ("blinding_participants", "blinding_assessors")
 BLINDING_RULE = "二重盲検=0、単盲検=-1、非盲検(オープンラベル)=-1、記載がない=-1 とし、-2 は使わない(統括委員長の決定)"
 
@@ -99,6 +99,7 @@ def criteria_text():
 PROMPT = """CQ: {cq_title}
 対象(P): {population}
 介入(I): {intervention}
+対照(C): {comparator}
 評価対象アウトカム: {outcome}
 
 評価の基準(Minds 4-5):
@@ -110,7 +111,7 @@ PROMPT = """CQ: {cq_title}
 判定の手順(各項目で同じ):
 1. 段落から、その項目に該当する記載を探し、段落IDを evidence に入れ、原文を quote に短く写す。引用できない記載を根拠にしない。
 2. 値は、「項目ごとの判定基準」の「スコアと判定基準」と「該当する記載が論文にない場合」で決める。該当する記載がないときは、quote に「記載なし」と書く。
-3. 非直接性は、本CQのP(がん種・化学療法の種類)・I・C・Oと、本文の記載を1つずつ比べる。
+3. 非直接性は、本CQのP(がん種・化学療法の種類)・I・C・Oと、本文の記載を1つずつ比べる。対照(C)は、無治療、偽薬、通常のケアのいずれも、本CQ の対照に一致する(統括委員長の決定 2026-12-17)。
 
 測定尺度・人数・効果(本文から写す。計算や推測で作らない):
 - study.instrument = このアウトカムを測った尺度の名称と、判定の基準(例: CTCAE の Grade 2 以上、FACT-NTX の得点)。
@@ -142,10 +143,13 @@ items の各値は {{"v": 0|-1|-2|null, "evidence": ["段落ID"], "quote": "原�
 DESIGNS = ("RCT", "non_RCT", "meta_analysis", "other")
 
 
-def draft(cq_title, population, intervention, outcome, paras, model_id=None):
+COMPARATOR = "無治療(偽薬、通常のケアを含む)"   # 対照(C)。全ての CQ・FRQ で同じ(統括委員長の決定 2026-12-17: C に偽薬・通常のケアを含む)
+
+
+def draft(cq_title, population, intervention, outcome, paras, model_id=None, comparator=COMPARATOR):
     item_fields = ", ".join(f'"{k}": {{"v": null, "evidence": [], "quote": ""}}' for k in ITEM_KEYS)
     body = "\n".join(f"[{p['id']}] ({p['section']}, p.{p['page']}) {p['text']}" for p in paras)
-    prompt = PROMPT.format(cq_title=cq_title, population=population or "がん薬物療法に伴う末梢神経障害のあるがん患者、またはそのリスクのあるがん患者", intervention=intervention, outcome=outcome,
+    prompt = PROMPT.format(cq_title=cq_title, population=population or "がん薬物療法に伴う末梢神経障害のあるがん患者、またはそのリスクのあるがん患者", intervention=intervention, comparator=comparator, outcome=outcome,
                            chemo_classes="/".join(CHEMO_CLASSES), item_fields=item_fields, criteria=criteria_text(), paras=body)
     out = normalize(_ask_json(SYSTEM, prompt, 4000, model_id), paras)
     # 判定が 1つもなく、研究特性もない応答は、下書きとして扱わない(中身のない下書きを、記録に残さない)
@@ -232,7 +236,7 @@ def normalize_info(out, paras):
     return {"chars": chars, "src": src}
 
 
-ETD_REV = "解説 2"   # 推奨文案・解説文案の下書きの作り方の版。変えると、作り直す(2: 2023年版の解説と同等の文章。引用は番号と PMID。内部の ID と記録の状態を、本文に書かない)
+ETD_REV = "解説 3"   # 推奨文案・解説文案の下書きの作り方の版。変えると、作り直す(2: 2023年版の解説と同等の文章。引用は番号と PMID。内部の ID と記録の状態を、本文に書かない。3: 介入の内容、評価尺度、評価時点と、解説に記載する研究を、解説に書く。統括委員長の決定 2026-12-17)
 ETD_SYSTEM = ("あなたは、診療ガイドライン(Minds 診療ガイドライン作成マニュアル 2020)の、推奨と解説の下書きを書く。"
               "ガイドラインの解説で最も大切なことは、エビデンスの総体をまとめることである。渡された資料(個別研究の評価、エビデンス総体の評価、2023年版の記述)だけを根拠に、2023年版の解説と同じ文体・構成で書き、指定の JSON だけを返す。"
               "資料にないことは書かない。推奨の強さと、エビデンスの確実性の記号(A〜D)は決めない(推奨の投票と、委員の判定による)。")
@@ -244,12 +248,14 @@ O: {O}
 
 解説文案(narrative)の書き方(2023年版の解説と同等の文章にする):
 1. 第1文で、評価した研究の数を、研究デザイン(RCT、メタアナリシス など)ごとに述べる。化学療法の分類(白金製剤、タキサン系 など)が異なるときは、分けて述べる。
-2. RCT を 1件ずつ述べる(RCT が 5 件を超えるときは、対象者数が多い順に 5 件までを 1件ずつ述べ、残りは、化学療法の分類と結果の方向ごとに、まとめて述べる): 筆頭著者(「Oki ら」の形)、対象(がん種、化学療法)、介入と対照、評価尺度、結果(人数、効果の指標と信頼区間。資料にある値だけ。信頼区間の水準は、資料に水準があるときだけ書く)、結果の解釈に関わる限界(非盲検、症例数が少ない など)。
+2. RCT を 1件ずつ述べる(RCT が 5 件を超えるときは、対象者数が多い順に 5 件までを 1件ずつ述べ、残りは、化学療法の分類と結果の方向ごとに、まとめて述べる): 筆頭著者(「Oki ら」の形)、対象(がん種、化学療法)、介入の内容(用量、方法、期間)と対照、評価尺度と評価時点、結果(人数、効果の指標と信頼区間。資料にある値だけ。信頼区間の水準は、資料に水準があるときだけ書く)、結果の解釈に関わる限界(非盲検、症例数が少ない など)。
 3. 2023年版で述べられている研究と結論は、「2023年版では、…」の形でまとめ、2023年版の後に加わった研究を、その後に述べる。
 4. エビデンスの総体を述べる: 結果の一貫性、精確性、直接性(本CQ の対象との一致)、バイアスリスクを、文章で述べる。
-5. 最後の段落を「以上より、」で始め、推奨文案の結論につなげる。
+5. 「解説に記載する研究」の欄に文献があるときは、「以上より、」の段落の前に、段落を分けて、研究ごとに 1〜2文で紹介する(対象、研究デザイン、結果の要点。資料にある内容だけ)。この欄の研究は、推奨の根拠に数えない研究であり、その旨を、段落の初めに書く。欄が「(なし)」のときは、この段落を書かない。
+6. 最後の段落を「以上より、」で始め、推奨文案の結論につなげる。
 - 文体は「である」体。2023年版の解説の用語に合わせる。段落は、空行で分ける。解説文案は、1500 字以内(2023年版の解説は、270〜1300 字)。
 - 文献の番号(1)、2）など)は、書かない(番号は、後で、プログラムが付ける)。
+- 介入の内容(用量、方法、期間)、評価尺度、評価時点は、PICO では限定せず、解説に記載する(統括委員長の決定 2026-12-17)。資料に記載がある研究について書き、記載がない研究には、書かない。
 - 根拠に数えるのは、「個別研究(根拠に数える研究)」の欄の研究だけである。「研究(根拠に数えない)」の欄の文献(基礎研究、総説、プロトコル など)は、本文に書かない。
 - 研究に言及する文の末尾(句点の前)に、その研究を [PMID:番号] の形で示す(例: …有意差を示せなかった [PMID:12345678]。)。複数のときは [PMID:1][PMID:2] と並べる。「引用できる文献」にない PMID は、書かない。
 - 次のものは、書かない: 記録の ID(F45-、SR8-、GL2023- で始まるもの)、「AI下書き」「委員の確認前」などの記録の状態、評価のスコア(0、-1、-2)、推奨の強さ、エビデンスの確実性の記号(A〜D)。
@@ -265,6 +271,8 @@ JSON を 1つだけ返す:
 {studies}
 --- 研究(根拠に数えない。本文に書かない) ---
 {others}
+--- 解説に記載する研究(推奨の根拠に数えない。スクリーニングで、委員が「解説に記載」の理由で除外した文献。抄録の内容だけを根拠に書く) ---
+{commentary}
 --- エビデンス総体の評価(アウトカムごと。評価の値は、本文に書かない) ---
 {sr8}
 --- 2023年版の記述 ---
@@ -344,11 +352,13 @@ def study_line(f, p):
             f" | アウトカム「{f.get('outcome', '')}」の評価尺度: {inst} | 結果: {'; '.join(res) or '人数・効果の記載なし'} | 結果の解釈に関わる限界: {'; '.join(lim) or '該当なし'}")
 
 
-def draft_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None):
+def draft_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None, commentary=None):
     """EtD(推奨文案、考慮事項、解説文案)の下書き。sr8_rows: SR-8(承認済み。なければ AI下書き)。finals: SR-5(確定。なければ AI下書き)。papers: 論文の記録(研究特性 chars、書誌 authors・journal・year を含む)。
     biblio: PMID → 書誌(2023年版が引用した文献など。引用文献の表記に使う)。解説文案は、2023年版の解説と同等の文章にする: 内部の ID と、記録の状態(AI下書き)を、本文に書かない。
-    引用は、本文では番号(1)、2)…)、引用文献の一覧(refs)では PMID で示す。比較のある臨床研究でない文献(研究デザインが「その他」)は、根拠に数えない(uncounted に PMID を返す)。"""
-    pm = {p["pmid"]: p for p in papers}; g = gl2023 or {}; bib = {**(biblio or {}), **{p["pmid"]: p for p in papers if p.get("authors")}}
+    引用は、本文では番号(1)、2)…)、引用文献の一覧(refs)では PMID で示す。比較のある臨床研究でない文献(研究デザインが「その他」)は、根拠に数えない(uncounted に PMID を返す)。
+    commentary: 解説に記載する研究(推奨の根拠に数えない。[{pmid, title, authors, journal, year, reason, abstract}]。統括委員長の決定 2026-12-17)。解説で紹介し、引用できる文献に加える(commentary に PMID を返す)。"""
+    notes = [n for n in (commentary or []) if n.get("pmid")]
+    pm = {p["pmid"]: p for p in papers}; g = gl2023 or {}; bib = {**(biblio or {}), **{n["pmid"]: n for n in notes if n.get("authors")}, **{p["pmid"]: p for p in papers if p.get("authors")}}
     design = lambda f: (pm.get(f["pmid"], {}).get("chars") or {}).get("design") or ""
     counted = [f for f in finals if design(f) not in UNCOUNTED]; others = [f for f in finals if f not in counted]
     refs23 = [str(x) for r in g.get("recs") or [] for x in r.get("pmids") or []]
@@ -359,9 +369,11 @@ def draft_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None):
                     f"非直接性 {GRADE_JA.get(r.get('indirectness'), '記載なし')}、その他(出版バイアスなど){GRADE_JA.get(r.get('publication_bias'), '記載なし')}。理由: " + INTERNAL.sub("", "; ".join(f"{v}" for v in (r.get("reasons") or {}).values() if v))[:1200]
                     + f"。層別: {r.get('strata') or 'なし'}。効果の要約: {r.get('effect_summary') or 'なし'}" for r in sr8_rows) or "(記入なし)"
     gl = ("推奨文: " + str(g.get("rec", "")) + "\n解説: " + strip_refmarks("".join(p["text"] for p in g.get("paragraphs", []))) + ("\n2023年版の解説が引用した文献: " + "、".join(f"PMID {p}" + (f"({who(p)})" if who(p) else "") for p in refs23) if refs23 else "")) if g else "(2023年版に、この項目の記述はない)"
-    allowed = list(dict.fromkeys([f["pmid"] for f in counted] + refs23))
+    counted_pm = {f["pmid"] for f in counted}; notes = [n for n in notes if n["pmid"] not in counted_pm]   # 採用した研究は、解説に記載する研究に入れない
+    note_lines = "\n".join(f"PMID {n['pmid']} | {who(n['pmid']) or '著者の記載なし'} | {n.get('title', '')} | 解説に記載する理由: {n.get('reason', '')} | 抄録: {str(n.get('abstract') or '抄録の記録なし')[:1200]}" for n in notes) or "(なし)"
+    allowed = list(dict.fromkeys([f["pmid"] for f in counted] + refs23 + [n["pmid"] for n in notes]))
     citable = "\n".join(f"PMID {p}" + (f": {who(p)} {(bib.get(p) or {}).get('title', '')}".rstrip() if bib.get(p) else "") for p in allowed) or "(なし)"
-    prompt = ETD_PROMPT.format(cq_title=cq["title"], P=cq["pico"].get("P", ""), I=cq["pico"].get("I", ""), C=cq["pico"].get("C", ""), O=cq["pico"].get("O", ""), studies=studies, others=other_lines, sr8=sr8, gl=gl, citable=citable,
+    prompt = ETD_PROMPT.format(cq_title=cq["title"], P=cq["pico"].get("P", ""), I=cq["pico"].get("I", ""), C=cq["pico"].get("C", ""), O=cq["pico"].get("O", ""), studies=studies, others=other_lines, commentary=note_lines, sr8=sr8, gl=gl, citable=citable,
                                frq=FRQ_RULE if cq.get("kind") == "FRQ" else "")
     out = _ask_json(ETD_SYSTEM, prompt, 6000, model_id); keys = ("benefit_harm", "certainty", "values", "cost")
     if not str(out.get("narrative") or "").strip() and not str(out.get("rec_draft") or "").strip(): raise ValueError("AI の応答に、推奨文案と解説文案がありません")
@@ -369,7 +381,7 @@ def draft_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None):
     txt, order = number_citations(raw, set(allowed))
     cons = {k: {"text": txt[2 + i], "evidence": [p for p in dict.fromkeys(CITE.findall(raw[2 + i])) if p in allowed]} for i, k in enumerate(keys)}
     return {"rec_draft": txt[1], "considerations": cons, "narrative": txt[0], "changes_from_2023": txt[6], "refs": [{"n": i + 1, "pmid": p, "cite": ref_text(bib.get(p))} for i, p in enumerate(order)],
-            "counted": [f["pmid"] for f in counted], "uncounted": [f["pmid"] for f in others], "rev": ETD_REV}
+            "counted": [f["pmid"] for f in counted], "uncounted": [f["pmid"] for f in others], "commentary": [n["pmid"] for n in notes], "rev": ETD_REV}
 
 
 SR8_SYSTEM = ("あなたは診療ガイドライン(Minds診療ガイドライン作成マニュアル2020)の系統的レビュー担当の補助です。"

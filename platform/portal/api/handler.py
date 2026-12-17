@@ -43,7 +43,7 @@ ROLE_LEAD = ROLE_ADMIN | {"SR委員長"}
 ROLE_GROUP = {"統括委員会", "作成グループ"}  # 推奨作成(EtD・投票)
 GROUPS = ["統括委員会", "SR委員長", "作成グループ", "SR委員", "総説執筆者", "外部評価委員"]   # 選べる役割。「事務局」は、人の役割ではない(統括委員長が操作する Claude Code)。以前に付けた利用者のために、権限の判定(ROLE_ADMIN)には残す
 ROLE_LABEL = {"総説執筆者": "総論の執筆者"}   # 役割の表示用の名称(作成経過の記録の文、画面)。記録とログインの役割の名前は、変えない(統括委員長の指示 2026-12-08 の表記の統一)
-FIXED_P = "がん化学療法を受ける患者"; FIXED_C = "無治療"   # 統括委員長の決定: P と C は全 CQ で同じ。I は CQ の介入。O は CIPN
+FIXED_P = "がん化学療法を受ける患者"; FIXED_C = "無治療(偽薬、通常のケアを含む)"   # 統括委員長の決定: P と C は全 CQ で同じ。I は CQ の介入。O は CIPN。C は、偽薬と通常のケアを含む(統括委員長の決定 2026-12-17)
 
 
 def intervention_of(title):
@@ -1715,7 +1715,7 @@ def run_draft45(ev):
         text = json.loads(s3().get_object(Bucket=BUCKET, Key=p["text_key"])["Body"].read()); from_abs = str(text.get("source", "")).startswith("抄録")
         paras = text["paragraphs"] if from_abs else relevant(text["paragraphs"])
         if not paras: return resp(400, {"error": "画像の PDF です。文字を選択できる PDF を登録すると、AI下書きを作成できます"})
-        out = draft45.draft(c["title"], pico_of(c)["P"], pico_of(c)["I"], outcome, paras)
+        out = draft45.draft(c["title"], pico_of(c)["P"], pico_of(c)["I"], outcome, paras, comparator=pico_of(c)["C"])
         rec = draft_record(cqid, pmid, outcome, out, paras, draft45.model_id(), from_abs)
         put("F45", key, rec); audit(user, "SR-5の下書きを作成", f"{cqid} / PMID {pmid} / {outcome}", f"段落 {len(paras)}件を根拠に。" + summarize_items(out["items"]))
         store_info(p, rec, from_abs)
@@ -2000,7 +2000,23 @@ def etd_basis(cqid, c):
         if ok.get(o): sr8.append({**ok[o], "state": "確定"})
         elif a.get("status") == "下書き": sr8.append({**a, "state": "AI下書き"})
     gl = get("GL2023", cqid)
-    return sr8, rows, view, gl, ev_sig(sr8 + rows) + (f"-g{len((gl or {}).get('paragraphs') or [])}" if gl else "") + "-" + __import__("draft45").ETD_REV
+    notes = [cd["pmid"] for cd, _ in commentary_marks(cqid)]   # 解説に記載する研究が変わったときも、下書きを作り直す
+    return sr8, rows, view, gl, ev_sig(sr8 + rows) + (f"-g{len((gl or {}).get('paragraphs') or [])}" if gl else "") + (f"-n{len(notes)}.{sum(int(x) for x in notes) % 9973}" if notes else "") + "-" + __import__("draft45").ETD_REV
+
+
+def commentary_marks(cqid):
+    """解説に記載する研究の、PMID と除外理由(推奨の根拠に数えない。統括委員長の決定 2026-12-17): スクリーニングの結果(二次。なければ一次)が除外で、除外理由が「(解説に記載)」の付いた理由の文献。"""
+    cands, recs = screen_data(cqid); out = []
+    for cd in cands:
+        rs = recs.get(cd["pmid"], []); r = next((x for x in (stage_result(cd, rs, "s2"), stage_result(cd, rs, "s1")) if x.get("decision")), {})
+        if r.get("decision") == "除外" and r.get("reason") in COMMENTARY_REASONS: out.append((cd, r["reason"]))
+    return out
+
+
+def commentary_studies(cqid):
+    """解説に記載する研究(commentary_marks)に、書誌と抄録を付ける。戻り値: [{pmid, title, authors, journal, year, reason, abstract}]。解説文案の AI下書きに渡す。"""
+    return [{**{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "reason": why, "abstract": str((get("ABS", f"{cqid}#{cd['pmid']}") or {}).get("abstract") or "")}
+            for cd, why in commentary_marks(cqid)]
 
 
 def make_etd_draft(cqid, c, draft45, basis=None):
@@ -2011,7 +2027,7 @@ def make_etd_draft(cqid, c, draft45, basis=None):
     if refs23:   # 2023年版が引用した文献の書誌(引用文献の表記と、「Oki ら」の照合に使う)。PubMed から取れないときは、PMID だけで進める
         try: bib = {k: {x: v.get(x, "") for x in ("authors", "journal", "year", "title")} for k, v in pubmed_meta([x for x in refs23 if x not in view]).items()}
         except Exception as ex: print("make_etd_draft: pubmed_meta", type(ex).__name__, str(ex)[:200])
-    out = draft45.draft_etd({**c, "pico": pico_of(c)}, sr8, rows, list(view.values()), gl, biblio=bib)
+    out = draft45.draft_etd({**c, "pico": pico_of(c)}, sr8, rows, list(view.values()), gl, biblio=bib, commentary=commentary_studies(cqid))
     return {**out, "status": "下書き", "model": draft45.model_id(), "at": now(), "sig": sig,
             "based_on": {"sr8": len(sr8), "sr8_drafts": sum(1 for r in sr8 if r["state"] == "AI下書き"), "f45_final": sum(1 for r in rows if r["state"] == "確定"), "f45_drafts": sum(1 for r in rows if r["state"] == "AI下書き"), "gl2023": bool(gl)}}
 
@@ -2430,8 +2446,12 @@ def docs(method, parts, body, user):
 # ---------- 検索の記録、スクリーニング(2名独立の可否)、文献選択の流れ図 ----------
 SCREEN_REASONS = ["18歳未満が対象", "がん患者でない", "英語でない", "国内で施行できない方法・薬物", "研究デザインが対象外(総説・症例報告など)", "CIPNに関する研究でない", "本CQの介入を評価していない",
                   "予防・治療の目的が本CQと異なる", "対象の化学療法が本CQと異なる", "重複", "計画書のみ", "副次解析", "主要評価が本CQのアウトカムでない", "全文が入手できない", "その他(備考に記載)"]
+# 統括委員長の決定(2026-12-17): がん患者と、がん以外の患者の両方を含む研究は、解説に記載する。RCT が 1件以上ある項目は、観察研究を採用しない。重要な観察研究は、解説に記載する。「介入試験がある」の判定は、二次スクリーニングの時に、SR委員が行う
+R_MIXED = "がん患者と、がん以外の患者の両方が対象(解説に記載)"; R_OBS = "観察研究(RCT が 1件以上ある項目)"; R_OBS_NOTE = "重要な観察研究(RCT が 1件以上ある項目。解説に記載)"
+COMMENTARY_REASONS = (R_MIXED, R_OBS_NOTE)   # この理由で除外した文献は、推奨の根拠に数えない研究として、解説文案の AI下書きに渡す(解説に記載する研究)
+SCREEN_REASONS[SCREEN_REASONS.index("その他(備考に記載)"):SCREEN_REASONS.index("その他(備考に記載)")] = [R_MIXED, R_OBS, R_OBS_NOTE]
 SCREEN_REASONS += [r_ for r_ in __import__("title_filter").TITLE["除外基準"] if r_ not in SCREEN_REASONS]   # タイトルスクリーニングの除外基準(統括委員長の指示 2026-11-30)  # 前回Scopeの選択基準に対応
-S2_ONLY_REASONS = ["主要評価が本CQのアウトカムでない", "副次解析", "全文が入手できない"]   # 全文を読んで決める理由。一次(タイトル・抄録)では使わない(Minds 第4章: 一次ではアウトカムを考慮せず、抄録で判断できないものは残す)
+S2_ONLY_REASONS = ["主要評価が本CQのアウトカムでない", "副次解析", "全文が入手できない", R_OBS, R_OBS_NOTE]   # 全文を読んで決める理由。一次(タイトル・抄録)では使わない(Minds 第4章: 一次ではアウトカムを考慮せず、抄録で判断できないものは残す)
 SCREEN_SOURCES = ["検索(PubMed)", "更新検索", "既存ガイドラインの引用文献", "ハンドサーチ", "作成委員のサーベイランス", "その他"]
 DB_SOURCES = {"検索(PubMed)", "更新検索"}  # データベース検索。他は「その他の情報源」
 S1_DEC = ["採用", "除外", "保留"]; S2_DEC = ["採用", "除外"]
@@ -2651,7 +2671,7 @@ def prepare_round(cqid, user):
                 else: from_abs = True
                 for o in need: jobs.append((pmid, o, paras, from_abs))
             def one(job):
-                try: return job, draft45.draft(c["title"], P_["P"], P_["I"], job[1], job[2]), None
+                try: return job, draft45.draft(c["title"], P_["P"], P_["I"], job[1], job[2], comparator=P_["C"]), None
                 except Exception as ex: return job, None, ex
             for (pmid, o, paras, from_abs), out, err in run(jobs, one):
                 key = f45_key(cqid, pmid, o, "AI")

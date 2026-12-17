@@ -445,19 +445,19 @@ def test_sr5_drafts_are_redone_when_the_criteria_change(env, monkeypatch):
         for o in (o1, o2): H.put("F45", H.f45_key("P1", pm, o, "AI"), {"cq": "P1", "pmid": pm, "outcome": o, "reviewer": "AI", "status": "下書き", "items": its(0), "basis": "抄録", "mark": "以前"})   # 版の記録がない下書き(以前の版)
     H.put("F45", H.f45_key("P1", "41000001", o2, "確定"), {"cq": "P1", "pmid": "41000001", "outcome": o2, "reviewer": "確定", "status": "確定", "items": its(0)})
     calls = []
-    def fake(cq_title, population, intervention, outcome, paras, model_id=None):
+    def fake(cq_title, population, intervention, outcome, paras, model_id=None, comparator=None):
         calls.append((paras[0]["id"][:8], outcome))
         if paras[0]["id"].startswith("41000002") and outcome == o2: raise ValueError("応答が JSON でない")
         return {"items": its(-1), "design": "RCT", "counts": {}, "effect": {}, "numbers": {}, "study": {}}
     monkeypatch.setattr(draft45, "draft", fake)
     monkeypatch.setattr(draft45, "draft_sr8", lambda c_, o_, rows, papers, cert, model_id=None: draft45.normalize_sr8({"rob": -1, "certainty": "C"}, cert))
-    monkeypatch.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None: {"rec_draft": "案", "considerations": {}, "narrative": "", "changes_from_2023": ""})
+    monkeypatch.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None, commentary=None: {"rec_draft": "案", "considerations": {}, "narrative": "", "changes_from_2023": ""})
     assert call("GET", "/admin/sr-status")[1]["P1"]["prep_left"] == 2
     for _ in range(12):
         c, r = call("POST", "/admin/prepare", {"cq": "P1"}); assert c == 200
         if r["status"] != "途中": break
     a = lambda pm, o: H.get("F45", H.f45_key("P1", pm, o, "AI")); assert r["status"] == "完了"
-    assert a("41000001", o1)["criteria"] == draft45.CRITERIA == "LLM_ROB minds2017 r4" and "mark" not in a("41000001", o1) and a("41000001", o1)["items"]["itt"]["v"] == -1 and a("41000002", o1)["criteria"] == draft45.CRITERIA   # 作り直した
+    assert a("41000001", o1)["criteria"] == draft45.CRITERIA == "LLM_ROB minds2017 r5" and "mark" not in a("41000001", o1) and a("41000001", o1)["items"]["itt"]["v"] == -1 and a("41000002", o1)["criteria"] == draft45.CRITERIA   # 作り直した
     assert a("41000001", o2)["mark"] == "以前" and ("41000001", o2) not in calls                                                    # 確定した記録があるアウトカムは、作り直さない
     bad = a("41000002", o2); assert (bad["status"], bad["mark"], bad["redo_tries"]) == ("下書き", "以前", H.PREP_TRIES) and "JSON" in bad["redo_error"] and bad["items"]["itt"]["v"] == 0   # 作り直せないときは、以前の下書きを残す
     n = len(calls); assert call("POST", "/admin/prepare", {"cq": "P1"})[1]["status"] == "完了" and len(calls) == n and calls.count(("41000002", o2)) == H.PREP_TRIES   # 済んだ後は、AI を呼ばない
@@ -1024,9 +1024,9 @@ def test_check_site_detects_cors_problems(tmp_path, monkeypatch, capsys):
 
 
 def test_home_is_per_user_and_cq_has_fixed_pico(env):
-    """ホームは利用者ごとに、自分の担当 CQ の未判定・未提出の件数を返す。P・C は全 CQ で固定(がん化学療法を受ける患者・無治療)、I は CQ の名称、O は CIPN。承認済みの文言は出さない。論文の一覧に著者・雑誌・発行年を添える。"""
+    """ホームは利用者ごとに、自分の担当 CQ の未判定・未提出の件数を返す。P・C は全 CQ で固定(がん化学療法を受ける患者・無治療。偽薬と通常のケアを含む。統括委員長の決定 2026-12-17)、I は CQ の名称、O は CIPN。承認済みの文言は出さない。論文の一覧に著者・雑誌・発行年を添える。"""
     cqs = call("GET", "/cq")[1]; n1 = next(c for c in cqs if c["id"] == "N1")
-    assert n1["title"] == "冷却・圧迫療法による予防" and n1["pico"] == {"P": "がん化学療法を受ける患者", "I": "冷却・圧迫療法", "C": "無治療", "O": "CIPN"} and all("approved" not in c for c in cqs) and all(c["pico"]["P"] == n1["pico"]["P"] and c["pico"]["C"] == "無治療" for c in cqs)
+    assert n1["title"] == "冷却・圧迫療法による予防" and n1["pico"] == {"P": "がん化学療法を受ける患者", "I": "冷却・圧迫療法", "C": "無治療(偽薬、通常のケアを含む)", "O": "CIPN"} and all("approved" not in c for c in cqs) and all(c["pico"]["P"] == n1["pico"]["P"] and c["pico"]["C"] == "無治療(偽薬、通常のケアを含む)" for c in cqs)
     assert call("PUT", "/cq/N1", {"pico": {"P": "別の対象"}}, CHAIR)[0] == 200 and call("GET", "/cq/N1")[1]["pico"]["P"] == "がん化学療法を受ける患者"   # PICO は編集できない(固定)
     # スクリーニングの未判定: R1(元雄良治・P1 担当)と R2(菊池健・P1 担当)
     for i in (1, 2, 3):
@@ -1110,7 +1110,7 @@ def test_sr5_sheet_lists_all_studies_of_an_outcome_for_edit_and_approval(env):
     H.put("CAND", "P1#51000003", {"cq": "P1", "pmid": "51000003", "title": "T", "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}})                                             # 判定の前(AI 採用候補)
     H.put("CAND", "P1#51000004", {"cq": "P1", "pmid": "51000004", "title": "T", "source": "検索(PubMed)", "final": {"s1": {"decision": "除外", "reason": "がん患者でない"}}})          # 委員の結果が除外
     H.put("CAND", "P1#51000005", {"cq": "P1", "pmid": "51000005", "title": "T", "source": "検索(PubMed)", "final": {"s1": {"decision": "採用"}, "s2": {"decision": "採用"}}})          # 二次で採用(PDF の登録の前)
-    c, d = call("GET", "/f45/P1", who=R1); assert c == 200 and d["outcome"] == o and d["title"] == "牛車腎気丸による予防" and d["pico"] == {"P": "がん化学療法を受ける患者", "I": "牛車腎気丸", "C": "無治療", "O": "、".join(outs)} and d["outcomes"] == outs and d["can_edit"] and not d["lead"]
+    c, d = call("GET", "/f45/P1", who=R1); assert c == 200 and d["outcome"] == o and d["title"] == "牛車腎気丸による予防" and d["pico"] == {"P": "がん化学療法を受ける患者", "I": "牛車腎気丸", "C": "無治療(偽薬、通常のケアを含む)", "O": "、".join(outs)} and d["outcomes"] == outs and d["can_edit"] and not d["lead"]
     rows = {r["pmid"]: r for r in d["rows"]}; assert list(rows) == ["51000001", "51000002", "51000003", "51000005", "51000006"]                                         # 全ての研究。委員の結果が除外の文献(51000004)は、入れない
     assert [r["stage3"] for r in d["rows"]] == [True, True, False, True, False] and rows["51000003"]["screen"]["ai"] == "採用候補" and rows["51000005"]["screen"]["s2"] == "採用"   # 時期③の対象: 登録した論文と、二次で採用の文献
     r1 = rows["51000001"]; assert r1["code"] == "Kono 2013" and r1["design"] == "RCT" and r1["ai"]["items"]["randomization"] == {"v": 0, "evidence": ["x-a001"], "quote": "引用の文"} and r1["ai"]["counts"]["ctrl_den"] == 58 and r1["ai"]["instrument"] == "CTCAE" and r1["basis"] == "抄録"
@@ -1227,7 +1227,7 @@ def test_docs_missing_list_and_setup_verify(env):
     import draft45; RS = importlib.import_module("run_search"); kinds = []
     from _pytest.monkeypatch import MonkeyPatch
     mp = MonkeyPatch()
-    mp.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None: kinds.append(cq["kind"]) or {"rec_draft": "2023年版の記述を踏襲する", "considerations": {}, "narrative": "", "changes_from_2023": "新しい研究なし"})
+    mp.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None, commentary=None: kinds.append(cq["kind"]) or {"rec_draft": "2023年版の記述を踏襲する", "considerations": {}, "narrative": "", "changes_from_2023": "新しい研究なし"})
     try: assert RS.prepare_in_portal(Tok(), sleep=lambda s_: None) == []
     finally: mp.undo()
     assert sorted(kinds) == ["FRQ"] * 5 + ["SR"] * 10 and H.get("ETD", "F1")["ai_draft"]["based_on"] == {"sr8": 0, "sr8_drafts": 0, "f45_final": 0, "f45_drafts": 0, "gl2023": True}
@@ -1285,7 +1285,7 @@ def test_scope_documents_follow_minds_forms_and_decisions():
     assert a33("ガバペンチノイド(プレガバリン、ミロガバリン)による治療").startswith("CIPNを呈している患者に対して、CIPNの治療として、ガバペンチノイド(プレガバリン、ミロガバリン)は")
     for it in its:
         f = [x for x in files if x == f"SC-4_{it['名称']}.xlsx"]; assert len(f) == 1, it["id"]; ws = wbs[f[0]].worksheets[0]; t = text(f[0])
-        assert ws["A17"].value == re.sub(r"による(予防|治療)$", "", it["名称"]) != it["名称"] and ws["E17"].value == "無治療" and ws["B11"].value == "指定なし" and ws["B14"].value == "なし" and "18歳以上" in str(ws["D12"].value)
+        assert ws["A17"].value == re.sub(r"による(予防|治療)$", "", it["名称"]) != it["名称"] and ws["E17"].value == "無治療(偽薬、通常のケアを含む)" and ws["B11"].value == "指定なし" and ws["B14"].value == "なし" and "18歳以上" in str(ws["D12"].value)
         assert "男性・女性を含む。がん種によって" in ws["B15"].value and ws["B22"].value == "CIPN(症状の有無で評価する)" and ws["F22"].value == "益" and ws["G22"].value == "評価しない" and ws["J22"].value == "○" and "推奨されるか" in ws["A33"].value
         assert "【SC-4" in t and any("指定なし,男性,女性" in str(dv.formula1) for dv in ws.data_validations.dataValidation) and any(str(dv.formula1) == '"益,害"' for dv in ws.data_validations.dataValidation)   # テンプレートの入力規則を保つ
     allt = "\n".join(text(f) for f in files)
@@ -1466,10 +1466,10 @@ def test_member_manuals_state_only_decided_facts():
     op = docs["1_操作マニュアル.docx"]; assert "4. 作業の順番" in op and "3. 統括委員長からのお知らせ(メール)" in op and "ポータルの一覧(1時間ごとに、記録から作成)を確かめて、自分のメールソフトから送ります" in op and "ポータルは、次のときに" not in op and "1時間ごとにまとめて 1通" not in op and "投票する" not in op and "AI 採用候補" not in op and all(f"時期{m}" in op for m in "①②③④⑤⑥") and "残りがある最初の時期の作業が出ます" in op
     assert "担当の先生 2名の判定が同じとき、その判定が結果になります" in PD[1] and "担当の先生 2名の判定が同じとき、その判定が結果になります" in PD[2] and "担当の先生 2名の承認の内容が同じとき、確定します" in PD[3] and "担当の先生 2名の承認の内容が同じとき、確定します" in PD[4] and "0 と -1 の 2段階で評価します" in PD[3]
     lens = {1: len(PD[1].split("\n4.2 AI の一次スクリーニングの規則\n")[0]), **{i: len(PD[i]) for i in range(2, 7)}}
-    assert all(lens[i] < lim for i, lim in {1: 2900, 2: 2300, 3: 2500, 4: 1200, 5: 1200, 6: 1600}.items()), lens   # 長くしない(時期①は、規則の表(4.2。語の一覧)を除いて数える。時期⑤は、2026-12-10 に「3. 共同で作成するとき」を加えた)
+    assert all(lens[i] < lim for i, lim in {1: 3200, 2: 2650, 3: 2500, 4: 1200, 5: 1400, 6: 1600}.items()), lens   # 長くしない(時期①は、規則の表(4.2。語の一覧)を除いて数える。時期⑤は、2026-12-10 に「3. 共同で作成するとき」を加えた。時期①②⑤は、2026-12-17 の決定の文(適格基準の 6文、除外理由、解説に記載する内容、PDF の注意書き)を加えた)
     # 統括委員長の指示(2026-11-29): 文献の検索と登録は、統括委員長の作業ではない。SR委員の仕事は、一次・二次スクリーニングの確認と、ハンドサーチの追加。Minds にない運用は、論文 PDF の取り寄せの依頼だけ
     assert "AI が、一次スクリーニングの下書き(採用候補、判定なし、除外)を付けて" in sr and "採用語の欠如または除外語の出現のみを根拠とした除外は行わない" in sr and "allodynia" in sr and "Charcot-Marie-Tooth" in sr and "その確認と修正をお願いします" in sr and "AI の結果は下書きです" in sr and "(A または (B かつ C)) かつ D" in sr
-    assert "「PDF の用意の前」と出ている文献は、統括委員長(華井明子)が PDF を用意した後に、判定します" in PD[2] and "文献の行の「PDF を開く」を押し、全文を読みます(PDF は、統括委員長が用意します)" in PD[2] and "ハンドサーチで見つけた文献も、この時期に追加します" in PD[2]
+    assert "「PDF の用意の前」と出ている文献は、必要になった時に、統括委員長(華井明子)が購入する論文です。全文が必要なときは、統括委員長(華井明子)に連絡してください。" in PD[2] and "文献の行の「PDF を開く」を押し、全文を読みます(PDF は、統括委員長が用意します)" in PD[2] and "ハンドサーチで見つけた文献も、この時期に追加します" in PD[2]
     for n, t in members.items():
         for ng in ("統括委員長が行い", "検索を実行", "推奨文案と解説の下書き", "タイトルの選別", "タイトルフィルタ", "COI 申告書", "メールでお知らせ", "状況を聞き", "アウトカムを理由に"): assert ng not in t, (n, ng)   # 根拠のない記載を書かない
     assert "SR-5" not in docs["3_SR委員長の業務手順.docx"] and "第三者としてのご意見" in docs["3_SR委員長の業務手順.docx"]
@@ -2337,7 +2337,7 @@ def test_title_screening_gives_ai_the_scope_criteria_and_rescreens_when_the_rule
     タイトルから明確な文献を、除外の下書きにする。予防か治療かの違い、観察研究であることは、除外の理由にしない。規則の版が変わったときは、以前の版で判定した文献を、判定し直す。"""
     import draft45, title_filter, boto3 as B, json as J
     T = title_filter.TITLE; R = title_filter.RULES
-    assert T["版"] == "2026-12-10" and len(T["適格基準"]) == 7 and len(T["AI への指示"]) == 3
+    assert T["版"] == "2026-12-17" and len(T["適格基準"]) == 13 and len(T["AI への指示"]) == 8   # 統括委員長の決定(2026-12-17)で、適格基準と指示を加えた
     assert T["AI への指示"][0].startswith("症例報告、ケースシリーズ、総説であることがタイトルから明確な文献は、除外基準 5 に当たるとして除外する") and "システマティックレビューとメタアナリシスは、総説として除外しない。" in T["AI への指示"][0]
     assert T["AI への指示"][1].startswith("予防か治療かの違いを理由に、除外しない") and T["AI への指示"][2].startswith("観察研究(コホート研究、症例対照研究、横断研究)であることを理由に、除外しない")
     assert not any("総説、症例報告、ケースシリーズであることを理由に、除外しない" in t for t in T["AI への指示"])                      # 2026-12-01 の読み違いの指示を、残さない
@@ -2555,7 +2555,7 @@ def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, c
     assert [(x["id"], x["section"]) for x in ps] == [("41000001-a001", "abstract"), ("41000001-a002", "methods"), ("41000001-a003", "results"), ("41000001-a004", "abstract")] and ps[1]["text"].startswith("METHODS: Randomized")
     assert [x["text"] for x in H.abstract_paragraphs("1", "We studied 10 patients. Pain fell by 2 points. No harm was seen.")] == ["We studied 10 patients.", "Pain fell by 2 points.", "No harm was seen."] and H.abstract_paragraphs("1", " ") == []
     calls = []
-    def fake(cq_title, population, intervention, outcome, paras, model_id=None):
+    def fake(cq_title, population, intervention, outcome, paras, model_id=None, comparator=None):
         calls.append((outcome, paras[0]["id"])); assert draft45._CFG.get("read_timeout") == H.PREP_READ_TIMEOUT == 135   # 書類の用意の間は、AI の応答を待つ時間を短くする(再試行を含めて、関数の上限 300秒より短い)
         if paras[0]["id"].startswith("41000002") and outcome == "QOL": raise ValueError("応答が JSON でない")
         return {"items": {k: {"v": 0, "evidence": [paras[1]["id"]], "quote": "Randomized"} for k in H.ITEM_KEYS}, "design": "RCT", "counts": {"ctrl_num": 21, "ctrl_den": 58, "int_num": 12, "int_den": 60}, "effect": {"measure": "RR", "value": 0.55}, "numbers": {},
@@ -2566,7 +2566,7 @@ def test_documents_are_prepared_in_advance_for_ai_candidates(env, monkeypatch, c
         calls.append(("SR-8 " + o_, ",".join(f"{r['pmid']}:{r['state']}" for r in rows)))
         chars = {p["pmid"]: p.get("chars") or {} for p in papers}; assert all(chars[r["pmid"]].get("design") == "RCT" and chars[r["pmid"]].get("chemo_class") == "白金製剤" for r in rows)   # 研究特性は、AI下書きの内容を渡す
         return draft45.normalize_sr8({"rob": 0, "inconsistency": 0, "imprecision": -1, "indirectness": 0, "publication_bias": 0, "upgrade": 0, "certainty": "B", "effect_summary": "発生が少ない", "reasons": {"imprecision": "症例数が少ない(PMID 41000001)"}}, cert)
-    def fake_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None):
+    def fake_etd(cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None, commentary=None):
         calls.append(("推奨文案", ",".join(f"{r['outcome']}:{r['state']}" for r in sr8_rows) + f" / SR-5 {len(finals)}"))
         assert all(p.get("authors") == "Kono T, Hata T" and p.get("year") == "2024" for p in papers)   # 書誌(解説の「Kono ら」と、引用文献の表記に使う)を渡す
         return {"rec_draft": "白金製剤を受ける大腸癌患者に対する予防として、提案する", "considerations": {k: {"text": "x", "evidence": []} for k in ("benefit_harm", "certainty", "values", "cost")}, "narrative": "解説", "changes_from_2023": "新しい研究 2件"}
@@ -2718,13 +2718,13 @@ def test_documents_are_prepared_after_member_actions(env, monkeypatch):
         if ab: H.put("ABS", f"P1#{pm}", {"abstract": ab})
     cand("41000001", "判定なし"); cand("41000002", "採用候補")
     made = []
-    def fake(cq_title, population, intervention, outcome, paras, model_id=None):
+    def fake(cq_title, population, intervention, outcome, paras, model_id=None, comparator=None):
         made.append(("SR-5", paras[0]["id"].split("-")[0]))
         if "FAIL" in paras[0]["text"]: raise ValueError("応答が JSON でない")
         return {"items": {k: {"v": 0, "evidence": [paras[0]["id"]], "quote": "x"} for k in H.ITEM_KEYS}, "design": "RCT", "counts": {}, "effect": {}, "numbers": {}, "study": {"cancer": "大腸癌", "chemo_class": "白金製剤", "n_total": 120, "n_int": 60, "intervention_detail": "牛車腎気丸", "comparator_detail": "プラセボ", "followup": "8週"}}
     monkeypatch.setattr(draft45, "draft", fake)
     monkeypatch.setattr(draft45, "draft_sr8", lambda c_, o_, rows, papers, cert, model_id=None: made.append(("SR-8", ",".join(sorted(r["pmid"] for r in rows)))) or draft45.normalize_sr8({"rob": 0, "certainty": "B"}, cert))
-    monkeypatch.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None: made.append(("推奨文案", len(finals))) or {"rec_draft": "案", "considerations": {}, "narrative": "解説", "changes_from_2023": "", "rev": draft45.ETD_REV})
+    monkeypatch.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None, commentary=None: made.append(("推奨文案", len(finals))) or {"rec_draft": "案", "considerations": {}, "narrative": "解説", "changes_from_2023": "", "rev": draft45.ETD_REV})
     sent = []
     class FakeLambda:
         def invoke(self, **k): sent.append(json.loads(k["Payload"]))
@@ -2812,7 +2812,7 @@ def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_ca
         H.put("CAND", f"P1#{pm}", {"cq": "P1", "pmid": pm, "title": "T" + pm, "authors": "Kono T, Hata T", "journal": "J", "year": "2024", "source": "検索(PubMed)", "ai_s1": {"decision": ai} if ai else {}, "has_abstract": True, "meta_fetched": "x"}); H.put("ABS", f"P1#{pm}", {"abstract": ab})
     cand("41000001"); cand("41000002", AB + " NOSTUDY"); cand("41000003", AB + " NOSTUDY NOINFO")
     seen = []
-    def fake(cq_title, population, intervention, outcome, paras, model_id=None):
+    def fake(cq_title, population, intervention, outcome, paras, model_id=None, comparator=None):
         txt = " ".join(p["text"] for p in paras)
         return {"items": {k: {"v": 0, "evidence": [paras[0]["id"]], "quote": "x"} for k in H.ITEM_KEYS}, "design": None if "NOSTUDY" in txt else "open-label, randomized phase II study", "counts": {}, "effect": {}, "numbers": {},
                 "study": {} if "NOSTUDY" in txt else {"cancer": "肺癌", "chemo_class": "タキサン", "chemo_drugs": "paclitaxel", "n_total": 65, "n_int": 32, "intervention_detail": "牛車腎気丸", "comparator_detail": None, "followup": "null"}}
@@ -2822,7 +2822,7 @@ def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_ca
         return draft45.normalize_info({"design": {"v": "randomized trial", "evidence": [paras[1]["id"]], "quote": "were randomized"}, "cancer": {"v": "肺癌"}, "n_total": {"v": "65 patients", "evidence": f"[{paras[1]['id']}]", "quote": "Sixty-five patients"}}, paras)
     monkeypatch.setattr(draft45, "draft", fake); monkeypatch.setattr(draft45, "extract_info", fake_info); basis = {}
     monkeypatch.setattr(draft45, "draft_sr8", lambda c_, o_, rows, papers, cert, model_id=None: basis.update({p["pmid"]: p.get("chars") for p in papers}) or draft45.normalize_sr8({"rob": 0, "certainty": "B"}, cert))
-    monkeypatch.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None: {"rec_draft": "案", "considerations": {}, "narrative": "解説", "changes_from_2023": "", "rev": draft45.ETD_REV})
+    monkeypatch.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None, commentary=None: {"rec_draft": "案", "considerations": {}, "narrative": "解説", "changes_from_2023": "", "rev": draft45.ETD_REV})
     phases = []
     def prepare():
         for _ in range(20):
@@ -2884,7 +2884,7 @@ def test_paper_information_is_extracted_can_be_edited_and_registration_can_be_ca
     call("PUT", "/papers/P1/41000003", {"chars": full}, R1)
     c, r = call("DELETE", "/papers/P1/41000003", None, R1); p3 = H.get("PAPER", "P1#41000003"); assert c == 200 and r["kept"] is True and p3["prepared"] is True and p3["s3_key"] == "" and "text_key" not in p3 and "chars_ok" not in p3 and "info" not in p3
     with pytest.raises(Exception): H.s3().get_object(Bucket=H.BUCKET, Key="papers/P1/41000003.pdf")
-    monkeypatch.setattr(draft45, "draft", lambda cq_title, population, intervention, outcome, paras, model_id=None: fake(cq_title, population, intervention, outcome, [{**x, "text": x["text"].replace("NOSTUDY", "").replace("NOINFO", "")} for x in paras]))
+    monkeypatch.setattr(draft45, "draft", lambda cq_title, population, intervention, outcome, paras, model_id=None, comparator=None: fake(cq_title, population, intervention, outcome, [{**x, "text": x["text"].replace("NOSTUDY", "").replace("NOINFO", "")} for x in paras]))
     prepare(); a3 = H.get("F45", H.f45_key("P1", "41000003", o, "AI")); assert a3["status"] == "下書き" and a3["basis"] == "抄録" and rows()["41000003"]["ai_state"] == "あり" and rows()["41000003"]["info_basis"] == "抄録"
     # 取り消せない場合: 確定した SR-5 がある文献。ほかの委員の記録がある文献は、SR委員長・統括委員会だけ
     for pm in ("43000002", "43000003"): assert call("POST", f"/papers/P1/{pm}/upload-url", {"title": ""}, R1)[0] == 200
@@ -3051,7 +3051,7 @@ def test_assigned_members_write_one_etd_manuscript_jointly(env):
     root = os.path.join(HERE, "..", ".."); plan = json.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
     assert any("基本SR実施者2名で共同で解説文も作成するように" in d and "その項目の SR を行った担当の委員が、共同で作成する" in d and "もう 1名の確認を、提出の条件にするかは、決めていない" in d for d in dec)
     doc = lambda n: _re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, "manuals", "out", n)).read("word/document.xml").decode("utf-8"))
-    m5 = doc("4_手順書_時期5_EtD.docx"); assert "SR を行った担当の先生が、共同で作成します。原稿は、項目ごとに 1つです。" in m5 and "3. 共同で作成するとき" in m5 and "押したボタンの上に、その版が出ます" in m5 and "「下書きとして記録する」または「提出として記録する」を押します" in m5 and "2026年12月10日 改訂" in m5
+    m5 = doc("4_手順書_時期5_EtD.docx"); assert "SR を行った担当の先生が、共同で作成します。原稿は、項目ごとに 1つです。" in m5 and "3. 共同で作成するとき" in m5 and "押したボタンの上に、その版が出ます" in m5 and "「下書きとして記録する」または「提出として記録する」を押します" in m5 and "2026年12月17日 改訂" in m5   # 時期⑤は、2026-12-17 に、解説に記載する内容の段落を加えた
     # 共同の作業は、担当の 2名が、Zoom やメールで協議しながら行う(統括委員長の決定 2026-12-10)。提出に、担当の全員の確認の操作は置かない(検討事項の一覧から除いた)
     assert any("基本二人でZoomやメールで協議しながら共同編集でいいと思う" in d for d in dec) and "担当の先生どうしで、Zoom やメールで協議しながら、同じ原稿を、順に直します" in m5
     assert not os.path.exists(os.path.join(root, "manuals", "out", "2_統括委員会の検討事項.docx"))   # 決定を待つ事項の一覧の文書は、全ての事項の決定(2026-12-10)で除いた
@@ -3792,3 +3792,81 @@ def test_pdfs_are_supplied_centrally_and_the_rest_is_listed(env, monkeypatch, tm
     assert any(a["action"] == "論文の登録" and "統括委員長が用意した PDF で登録" in a["detail"] for a in call("GET", "/audit")[1]) and H.get("PAPER", "P1#61000004")["prepared"] is True
     assert "PDF の用意の前" in open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert 'data-pdf="${esc(p.pmid)}">PDF を開く</button>' in js and "sync_pdfs.run(tok, Layout(drive).top(sync_pdfs.FOLDER)" in open(os.path.join(HERE, "..", "scripts", "sync_drive.py"), encoding="utf-8").read()
+
+
+def test_eligibility_decision_of_december_17_is_reflected(env, monkeypatch):
+    """統括委員長の決定(2026-12-17。委員の先生のコメントへの回答):「I の内容(用量、方法、期間)は解説に記載、C に偽薬・通常のケアを含む、O の評価尺度と評価時点は解説に記載、重み付けは変更なし、
+    非がん両方を含む研究は解説に記載、前回同様RCTが1件以上ある場合は観察研究を採用しないが重要な観察研究がある場合には解説に記載、「介入試験がある」は二次スクリーニング時にSR委員が判定…というルールで、AIに反映して。」
+    反映する先: AI のタイトルスクリーニングの適格基準と指示、SR-5 の AI下書きの指示文(対照)、解説文案の AI下書き(解説に記載する研究)、スクリーニングの除外理由、PICO の対照、Scope、手順書。
+    取得できなかった PDF の注意書き(同日の指示): PDF がない文献の行と手順書に、「全文が必要なときは、統括委員長に連絡」と示す。"""
+    import draft45, title_filter, openpyxl, zipfile
+    root = os.path.join(HERE, "..", ".."); T = title_filter.TITLE; C = "無治療(偽薬、通常のケアを含む)"
+    # (1) 決定の記録: 統括委員長の文を、そのまま載せる
+    plan = json.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
+    d104 = next(x for x in dec if x.startswith("文献を選ぶ基準と、PICO の補足")); d105 = next(x for x in dec if x.startswith("取得できなかった論文 PDF の扱い"))
+    assert "I の内容(用量、方法、期間)は解説に記載、C に偽薬・通常のケアを含む、O の評価尺度と評価時点は解説に記載、重み付けは変更なし" in d104 and "「急性神経障害」は除外するが化学療法期間中に発症する「Acute CIPN」は包含する（急性判定発症時期は抗がん薬投与期間中）" in d104
+    assert "下記についてPDFが必要な場合は委員長に連絡するように、という注意書きを加えて" in d105 and "実装での扱い(統括委員長の確認を受けていない)" in d104 and "実装での扱い(統括委員長の確認を受けていない)" in d105
+    # (2) AI のタイトルスクリーニング: 適格基準に、決定の文を加える。指示に、決定に関わる文献を、タイトルだけで除外しないことを加える。版を改める(以前の版で判定したタイトルを、判定し直す)
+    decided = ["介入の内容(用量、方法、期間)は、解説に記載する。", "対照は、無治療とし、偽薬と通常のケアを含む。", "評価尺度と評価時点は、解説に記載する。", "がん患者と、がん以外の患者の両方を含む研究は、解説に記載する。",
+               "「介入試験がある」の判定は、二次スクリーニングの時に、SR委員が行う。", "急性神経障害は、除外する。化学療法の期間中に発症する CIPN(Acute CIPN)は、対象に含める。急性の判定の発症時期は、抗がん薬の投与期間中とする。",
+               "神経障害性疼痛の全般を対象とし、抄録に CIPN の患者を含むと記載がある研究は、対象に含める。", "CIPN を対象とし、糖尿病などの合併例を含む研究は、対象に含める。"]
+    crit = "".join(T["適格基準"]); assert all(t in crit for t in decided) and all(t in d104 for t in decided) and T["版"] == "2026-12-17"
+    ins = T["AI への指示"]; assert ins[3].startswith("介入の用量、方法、期間の違い、対照の種類(無治療、偽薬、通常のケア)、評価尺度、評価時点を理由に、除外しない") and ins[4].startswith("神経障害性疼痛の全般を対象とした研究であることを理由に、除外しない")
+    assert ins[5].startswith("急性(acute)の語があることを理由に、除外しない") and ins[6].startswith("糖尿病などの合併例を含むことを理由に、除外しない") and ins[7].startswith("がん患者と、がん以外の患者の両方を含む研究であることを理由に、除外しない")
+    assert "一次スクリーニングは、観察研究を残す。" in crit and ins[2].startswith("観察研究(コホート研究、症例対照研究、横断研究)であることを理由に、除外しない")   # 一次で、観察研究を除外しない
+    # (3) PICO の対照(全ての CQ・FRQ で同じ)。SR-5 の AI下書きに、対照を渡す。判定基準の版を改める(以前の版の下書きを、作り直す)
+    assert H.FIXED_C == draft45.COMPARATOR == C and all(c["pico"]["C"] == C for c in call("GET", "/cq")[1]) and draft45.CRITERIA == "LLM_ROB minds2017 r5"
+    seen = {}
+    monkeypatch.setattr(draft45, "converse", lambda system, prompt, max_tokens, model_id=None, **k: seen.update(p=prompt) or json.dumps({"design": "RCT", "items": {"itt": {"v": 0, "evidence": ["1-a001"], "quote": "intention-to-treat"}}}))
+    draft45.draft("牛車腎気丸による予防", H.FIXED_P, "牛車腎気丸", "CIPN", [{"id": "1-a001", "section": "Methods", "page": 1, "text": "intention-to-treat analysis"}])
+    assert f"対照(C): {C}" in seen["p"] and "対照(C)は、無治療、偽薬、通常のケアのいずれも、本CQ の対照に一致する" in seen["p"]
+    # (4) 除外理由: 3件を加える。観察研究の 2件は、二次(全文)で使う(「介入試験がある」の判定は、二次スクリーニングの時に、SR委員が行う)
+    d = call("GET", "/screening/P1", who=R1)[1]; rs = d["reasons"]; i = rs.index("その他(備考に記載)")
+    assert rs[i - 3:i] == [H.R_MIXED, H.R_OBS, H.R_OBS_NOTE] == ["がん患者と、がん以外の患者の両方が対象(解説に記載)", "観察研究(RCT が 1件以上ある項目)", "重要な観察研究(RCT が 1件以上ある項目。解説に記載)"]
+    assert H.R_OBS in d["reasons_s2_only"] and H.R_OBS_NOTE in d["reasons_s2_only"] and H.R_MIXED not in d["reasons_s2_only"] and H.COMMENTARY_REASONS == (H.R_MIXED, H.R_OBS_NOTE)
+    for n, ti in ((1, "Duloxetine for neuropathic pain in patients with and without cancer"), (2, "Cohort study of goshajinkigan"), (3, "Cross-sectional study of goshajinkigan"), (4, "Mixed population trial"), (5, "Randomized trial of goshajinkigan")):
+        H.put("CAND", f"P1#5200000{n}", {"cq": "P1", "pmid": f"5200000{n}", "title": ti, "authors": "Sato A, Abe K", "journal": "J Test", "year": "2025", "source": "検索(PubMed)"}); H.put("ABS", f"P1#5200000{n}", {"abstract": f"Abstract {n}: patients with CIPN."})
+    put = lambda who, pm, st, dec_, reason=None: call("PUT", f"/screening/P1/{pm}", {"stage": st, "decision": dec_, **({"reason": reason} if reason else {})}, who)
+    c, r = put(R1, "52000002", "s1", "除外", H.R_OBS); assert c == 400 and "二次(全文)で使う除外理由です" in r["error"]                              # 一次スクリーニングは、観察研究を除外しない
+    for who in (R1, R2):
+        assert put(who, "52000001", "s1", "除外", H.R_MIXED)[0] == 200                                                                      # がん患者と、がん以外の患者の両方を含む研究(解説に記載)
+        for pm in ("52000002", "52000003", "52000005"): assert put(who, pm, "s1", "採用")[0] == 200
+        assert put(who, "52000002", "s2", "除外", H.R_OBS_NOTE)[0] == 200 and put(who, "52000003", "s2", "除外", H.R_OBS)[0] == 200         # 重要な観察研究(解説に記載)と、観察研究(解説に記載の対象の外)
+    assert put(R1, "52000004", "s1", "除外", H.R_MIXED)[0] == 200                                                                          # 1名だけの判定(結果の前)は、解説に記載する研究に入れない
+    notes = H.commentary_studies("P1")
+    assert [(x["pmid"], x["reason"], x["abstract"]) for x in notes] == [("52000001", H.R_MIXED, "Abstract 1: patients with CIPN."), ("52000002", H.R_OBS_NOTE, "Abstract 2: patients with CIPN.")] and notes[0]["authors"] == "Sato A, Abe K"
+    # (5) 解説文案の AI下書き: 解説に記載する研究を、推奨の根拠に数えない研究として渡す。本文で引用できる。介入の内容、評価尺度、評価時点を、解説に書く
+    reply = json.dumps({"rec_draft": "投与しないことを提案する。", "considerations": {}, "narrative": "RCT は 1 件ある [PMID:52000005]。\n\n推奨の根拠に数えない研究として、がん患者とがん以外の患者の両方を含む試験がある [PMID:52000001]。重要な観察研究がある [PMID:52000002]。観察研究 [PMID:52000003] は書かない。\n\n以上より、提案する。", "changes_from_2023": ""}, ensure_ascii=False)
+    monkeypatch.setattr(draft45, "converse", lambda system, prompt, max_tokens, model_id=None, **k: seen.update(e=prompt) or reply)
+    item = lambda v: {"v": v, "evidence": [], "quote": ""}; f = {"pmid": "52000005", "outcome": "CIPN", "state": "AI下書き", "items": {x: item(0) for x in H.ITEM_KEYS}}
+    paper = {"pmid": "52000005", "title": "Randomized trial of goshajinkigan", "authors": "Oki E, Emi Y", "journal": "Int J Clin Oncol", "year": "2015", "chars": {"design": "RCT"}}
+    out = draft45.draft_etd({"title": "牛車腎気丸による予防", "kind": "SR", "pico": {"P": H.FIXED_P, "I": "牛車腎気丸", "C": C, "O": "CIPN"}}, [], [f], [paper], None, commentary=notes + [{"pmid": "52000005", "title": "dup", "reason": H.R_MIXED}])
+    p = seen["e"]; sec = p.split("--- 解説に記載する研究")[1].split("--- エビデンス総体の評価")[0]
+    assert "PMID 52000001 | Sato ら(2025) | Duloxetine for neuropathic pain in patients with and without cancer | 解説に記載する理由: " + H.R_MIXED + " | 抄録: Abstract 1: patients with CIPN." in sec and "PMID 52000002" in sec and "52000005" not in sec and "52000003" not in sec   # 採用した研究は、この欄に入れない
+    assert f"C: {C}" in p and "介入の内容(用量、方法、期間)と対照、評価尺度と評価時点" in p and "「解説に記載する研究」の欄に文献があるときは、「以上より、」の段落の前に、段落を分けて" in p and "PMID 52000001: Sato ら(2025)" in p.split("--- 引用できる文献 ---")[1]
+    assert out["commentary"] == ["52000001", "52000002"] and out["counted"] == ["52000005"] and out["rev"] == draft45.ETD_REV == "解説 3"
+    assert out["narrative"] == "RCT は 1 件ある1)。\n\n推奨の根拠に数えない研究として、がん患者とがん以外の患者の両方を含む試験がある2)。重要な観察研究がある3)。観察研究は書かない。\n\n以上より、提案する。" and [x["pmid"] for x in out["refs"]] == ["52000005", "52000001", "52000002"]
+    draft45.draft_etd({"title": "牛車腎気丸による予防", "kind": "SR", "pico": {"P": "p", "I": "i", "C": C, "O": "CIPN"}}, [], [f], [paper], None); assert seen["e"].split("--- 解説に記載する研究")[1].split("\n")[1] == "(なし)"
+    # ポータルの中での作成: 推奨文案の下書きに、解説に記載する研究を渡し、画面に PMID を示す。解説に記載する研究が変わると、下書きを作り直す(根拠の印が変わる)
+    got = {}
+    monkeypatch.setattr(draft45, "draft_etd", lambda cq, sr8_rows, finals, papers, gl2023, model_id=None, biblio=None, commentary=None: got.update(c=commentary, pico=cq["pico"]) or {"rec_draft": "案", "considerations": {}, "narrative": "解説", "changes_from_2023": "", "commentary": [x["pmid"] for x in commentary], "rev": draft45.ETD_REV})
+    assert call("POST", "/gl2023", {"items": [{"plan_id": "P1", "title": "牛車腎気丸", "rec": "投与しないことを提案する。", "strength": "2", "certainty": "C", "narrative": "RCT は 5 件ある。", "pmids": []}]})[0] == 200
+    sig1 = H.etd_basis("P1", H.get("CQ", "P1"))[4]; assert "-n2." in sig1 and sig1.endswith(draft45.ETD_REV)
+    assert call("POST", "/etd/P1/draft", {}, R1)[0] in (200, 202); ad = call("GET", "/etd/P1", who=R1)[1]["etd"]["ai_draft"]
+    assert ad["status"] == "下書き" and ad["commentary"] == ["52000001", "52000002"] and [x["pmid"] for x in got["c"]] == ["52000001", "52000002"] and got["pico"]["C"] == C and ad["sig"] == sig1
+    assert put(R2, "52000004", "s1", "除外", H.R_MIXED)[0] == 200 and "-n3." in H.etd_basis("P1", H.get("CQ", "P1"))[4]
+    # (6) 画面: PDF がない文献の行と、手順の下に、注意書きを出す。解説に記載する研究を、AI下書きの下に示す
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    assert "PDF の用意の前。全文が必要なときは、統括委員長に連絡してください。" in js and "「PDF の用意の前」と出ている文献は、必要になった時に、統括委員長が購入する論文です。全文が必要なときは、統括委員長に連絡してください。" in js
+    assert "解説に記載する研究(スクリーニングで「(解説に記載)」の除外理由を選んだ文献)" in js and "e.ai_draft.commentary" in js
+    # (7) 手順書と Scope: 適格基準の文は、AI に渡す文と同じ。PDF の注意書き。Scope(SC-3)に、決定の文を加える。SC-4 の対照
+    doc = lambda n: re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, "manuals", "out", n)).read("word/document.xml").decode("utf-8"))
+    m1 = doc("4_手順書_時期1_一次スクリーニング.docx"); m2 = doc("4_手順書_時期2_二次スクリーニング・ハンドサーチ.docx"); m5 = doc("4_手順書_時期5_EtD.docx"); m7 = doc("7_論文PDFの入手と登録の手順.docx")
+    assert all(t in m1 and t in m2 for t in T["適格基準"]) and all("2026年12月17日 改訂" in m for m in (m1, m2, m5, m7)) and "2023年版の基準に、補足(2026年12月17日)を加えた基準です。" in m1
+    assert "除外理由「観察研究(RCT が 1件以上ある項目)」を選んで、除外してください。重要な観察研究は、除外理由「重要な観察研究(RCT が 1件以上ある項目。解説に記載)」を選んでください。" in m2 and "除外理由「がん患者と、がん以外の患者の両方が対象(解説に記載)」を選んで、除外してください。" in m1
+    assert "「PDF の用意の前」と出ている文献は、必要になった時に、統括委員長(華井明子)が購入する論文です。全文が必要なときは、統括委員長(華井明子)に連絡してください。統括委員長(華井明子)が、PDF を購入して、ポータルに付けます。" in m2
+    assert "必要になった時に、統括委員長が購入する論文です。全文が必要なときは、統括委員長に連絡してください。" in m7 and "解説には、採用した研究の、介入の内容(用量、方法、期間)、評価尺度、評価時点を記載します。" in m5 and "(解説に記載)」の除外理由を選んだ研究" in m5
+    ws = openpyxl.load_workbook(os.path.join(root, "scope", "out", "minds", "SC-3_スコープ.xlsx")).worksheets[0]; f25, f61 = str(ws["F25"].value), str(ws["F61"].value)
+    assert "化学療法の期間中に発症する CIPN(Acute CIPN)は、対象に含める(急性の判定の発症時期は、抗がん薬の投与期間中とする)。CIPN を対象とし、糖尿病などの合併例を含む研究は、対象に含める(統括委員長の決定 2026年12月17日)。" in f25 and "カバーしない範囲: 急性神経障害、神経疾患の合併例。" in f25
+    assert "統括委員長の決定(2026年12月17日): 介入の内容(用量、方法、期間)は、解説に記載する。対照は、無治療とし、偽薬と通常のケアを含む。" in f61 and "RCT が 1件以上ある項目は、観察研究を採用しない。重要な観察研究は、解説に記載する。" in f61 and f61.count("統括委員長の決定(2026年12月17日)") == 1 and "選択の手順: 一次スクリーニング(タイトル・抄録)" in f61
+    assert openpyxl.load_workbook(os.path.join(root, "scope", "out", "minds", "SC-4_牛車腎気丸による予防.xlsx")).worksheets[0]["E17"].value == C
