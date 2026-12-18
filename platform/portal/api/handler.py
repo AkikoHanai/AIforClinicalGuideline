@@ -2888,14 +2888,19 @@ def pdf_attach_copy(src_cq, dst_cq, pmid, user):
 def pdf_targets(user=None, share=False, fill=0):
     """PDF を用意する文献の一覧。戻り値: {"targets": [PDF を入手する論文(PMID ごと)], "remain": 対象の文献の数, "with_pdf": PDF がある文献の数, "shared": 今回、ほかの項目から写した数, "by_cq": 項目ごとの件数, "pmcid_left": PMC の番号を確かめる前の文献の数, "share_left": ほかの項目から写す PDF の残り, "done": [PDF がある文献の書誌]}
     share: 同じ文献の PDF が、ほかの項目にあるとき、置き場の中で写す。fill: PMC の番号の記録がない文献を、PubMed に問い合わせる件数の上限。"""
-    rows = {}; by_cq = []; pmc = {x["sk"]: x for x in query("PMCID")}; auto = {x["sk"]: x for x in query("PDFAUTO")}; titles = {}
+    rows = {}; by_cq = []; dropped = []; pmc = {x["sk"]: x for x in query("PMCID")}; auto = {x["sk"]: x for x in query("PDFAUTO")}; titles = {}
     for c in in_plan_order(query("CQ")):
         cid = c["id"]; titles[cid] = c["title"]; cands, recs = screen_data(cid); papers = {p["pmid"]: p for p in query("PAPER", f"{cid}#")}; keys = pdf_keys(cid); keep = {}
         has = lambda p: bool(p and p.get("s3_key")) and (keys is None or p["s3_key"] in keys)
         for cd in cands:
             rs = recs.get(cd["pmid"], []); ai = (cd.get("ai_s1") or {}).get("decision", ""); r1 = stage_result(cd, rs, "s1")["decision"]; r2 = stage_result(cd, rs, "s2")["decision"]
             if "除外" in (r1, r2): continue   # 委員の結果が除外
-            if ai == "除外" and not cd.get("direct") and not any((r.get(st) or {}).get("decision") in ("採用", "保留") for r in rs for st in ("s1", "s2")): continue   # AI の除外(委員が採用・保留と判定した文献は、残す)
+            if ai == "除外" and not cd.get("direct") and not any((r.get(st) or {}).get("decision") in ("採用", "保留") for r in rs for st in ("s1", "s2")):   # AI の除外(委員が採用・保留と判定した文献は、残す)
+                if has(papers.get(cd["pmid"])):   # PDF を付けた後に、AI の一次スクリーニング(下書き)が除外になった文献(規則の版を改めて、タイトルを判定し直したときに生じる)。統括委員長が、一覧で確かめる
+                    a1 = cd.get("ai_s1") or {}; t_ = cd.get("ai_title") or {}
+                    dropped.append({"cq": cid, "cq_title": c["title"], **{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "reason": str(a1.get("reason") or ""), "basis": str(a1.get("basis") or ""),
+                                    "by": "タイトルの介入語の規則" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング", "rule": str(t_.get("rule") or ""), "at": str(t_.get("at") or "")})
+                continue
             keep[cd["pmid"]] = (cd, ai or "AI の結果の記録前")
         for pm, p_ in papers.items():
             if not p_.get("prepared") and pm not in keep: keep[pm] = (p_, "「論文」に登録")
@@ -2931,7 +2936,11 @@ def pdf_targets(user=None, share=False, fill=0):
     # done: PDF がある文献(書誌だけ)。fetch.sh が、フォルダに残った PDF を、「PDF の登録済みの論文と同じ論文の PDF(重複)」か「対象の文献にない論文の PDF」かに、見分けるために使う
     return {"targets": out, "remain": len(rows), "with_pdf": sum(1 for r in rows.values() if not r["need"]), "shared": shared, "by_cq": by_cq, "pmcid_left": len(todo),
             "share_left": sum(len(r["need"]) for r in rows.values() if r["have"] and r["need"]),
-            "done": [{k: r[k] for k in ("pmid", "title", "authors", "journal", "year", "doi")} for r in rows.values() if not r["need"]]}
+            "done": [{k: r[k] for k in ("pmid", "title", "authors", "journal", "year", "doi")} for r in rows.values() if not r["need"]],
+            "ai_excluded_with_pdf": sorted(dropped, key=lambda x: (order.get(x["cq"], 99), int(x["pmid"])))}
+
+
+PDF_EXCLUDED_SHEET = "PDFがありAIが除外とした文献"   # 「PDFを入手する論文の一覧」のシートの名前(統括委員長の選択 2026-12-18「一覧を作る」)
 
 
 def pdf_list_xlsx(d):
@@ -2960,6 +2969,17 @@ def pdf_list_xlsx(d):
     w2.append(["合計(同じ文献が 2つの項目にあるときは、項目ごとに数える)", sum(x["remain"] for x in d["by_cq"]), sum(x["with_pdf"] for x in d["by_cq"]), sum(x["need"] for x in d["by_cq"])])
     w2.column_dimensions["A"].width = 60
     for col in "BCD": w2.column_dimensions[col].width = 20
+    ex = d.get("ai_excluded_with_pdf") or []; w3 = wb.create_sheet(PDF_EXCLUDED_SHEET)
+    w3.append([f"統括委員長が PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: {len(ex)}件(同じ文献が 2つの項目にあるときは、項目ごとに数える。PMID の重複を除くと {len({x['pmid'] for x in ex})}件)。担当の委員は、「スクリーニング・流れ図」の「AI 除外」で、採用または保留を選べます。"])
+    w3.append(["番号", "CQ・FRQ", "PMID", "著者", "発行年", "雑誌", "タイトル", "AI の除外理由", "根拠の語句", "判定の方法", "規則の版", "判定の日時", "PubMed"])
+    for c in w3[2]: c.font = Font(bold=True)
+    for i, x in enumerate(ex, 1):
+        w3.append([i, x["cq_title"], x["pmid"], x["authors"], x["year"], x["journal"], x["title"], x["reason"], x["basis"], x["by"], x["rule"], x["at"][:16].replace("T", " "), f"https://pubmed.ncbi.nlm.nih.gov/{x['pmid']}/"])
+        c = w3.cell(row=w3.max_row, column=13); c.hyperlink = c.value; c.font = Font(underline="single")
+    for col, w in zip("ABCDEFGHIJKLM", (6, 30, 11, 24, 8, 22, 60, 34, 30, 24, 12, 17, 34)): w3.column_dimensions[col].width = w
+    for row in w3.iter_rows(min_row=3):
+        for c in row: c.alignment = Alignment(vertical="top", wrap_text=c.column in (2, 7, 8, 9))
+    w3.freeze_panes = "A3"
     buf = io.BytesIO(); wb.save(buf); return buf.getvalue()
 
 

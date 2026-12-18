@@ -3878,3 +3878,50 @@ def test_eligibility_decision_of_december_17_is_reflected(env, monkeypatch):
     assert "一次スクリーニングでは、観察研究を残します。「介入試験がある」の判定は、二次スクリーニングの時に、担当の先生が行います。" in step(m1, "手順1 一次スクリーニング(タイトルと抄録)")
     s2 = step(m2, "手順1 二次スクリーニング(全文)"); assert "「介入試験がある」の判定(RCT が 1件以上あるかの判定)は、この時期に、担当の先生が行います。RCT が 1件以上ある項目の観察研究は、除外理由「観察研究(RCT が 1件以上ある項目)」を選んで、除外してください。" in s2
     assert m2.count("除外理由「観察研究(RCT が 1件以上ある項目)」を選んで") == 1 and "除外理由「観察研究(RCT が 1件以上ある項目)」" not in m1   # 観察研究の除外理由は、二次スクリーニングの手順にだけ書く
+
+
+def test_pdf_attached_papers_that_ai_now_excludes_are_listed_for_the_chair(env, tmp_path):
+    """統括委員長の選択(2026-12-18)「一覧を作る」。規則の版を改めると、AI が全てのタイトルを判定し直し、統括委員長が PDF を付けた文献が、AI の除外になって、PDF の対象から外れることがある
+    (本番の出力 2026-12-18: 対象 472件 → 484件、PDF がある文献 414件 → 381件、PDF を入手する論文 58件 → 103件)。
+    ポータルは、PDF があり、AI の一次スクリーニング(下書き)が除外の文献を、項目・書誌・除外理由・根拠の語句つきで返す。fetch.sh が、件数と 1件ずつの行を表示し、一覧(Excel)にシートを加える。"""
+    import importlib, io, openpyxl; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SPDF = importlib.import_module("sync_pdfs")
+    def cand(cq, pm, title): H.put("CAND", f"{cq}#{pm}", {"cq": cq, "pmid": pm, "title": title, "authors": "Sato A, Abe K, Ono C", "journal": "Support Care Cancer", "year": "2025", "doi": "10.1/y" + pm, "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}, "ai_title": {"decision": "抄録へ", "rule": "2026-12-10"}})
+    def attach(cq, pm):
+        c, r = call("POST", f"/papers/{cq}/{pm}/upload-url", {"attach": True, "source": "統括委員長が用意"}); assert c == 200
+        boto3.client("s3").put_object(Bucket=H.BUCKET, Key=r["key"], Body=make_pdf(), ContentType="application/pdf")
+    def rejudge(cq, pm, reason, basis, by=None):   # 規則の版を改めた後の、AI の判定し直し(除外)
+        cd = H.get("CAND", f"{cq}#{pm}"); t = {"decision": "除外", "reason": reason, "basis": basis, "rule": "2026-12-17", "at": "2026-12-18T09:00:00+09:00", **({"by": by} if by else {})}
+        H.put("CAND", f"{cq}#{pm}", {**{k: v for k, v in cd.items() if k not in ("pk", "sk", "updated_at")}, "ai_title": t, "ai_s1": {"decision": "除外", "reason": reason, "stage": "タイトル", "basis": basis, "matched": {}}})
+    A, B, C, D, E = "62000001", "62000002", "62000003", "62000004", "62000005"
+    cand("P1", A, "Goshajinkigan for oxaliplatin neuropathy: a randomized trial"); cand("P1", B, "Goshajinkigan for acute oxaliplatin-induced neuropathy"); cand("N1", B, "Goshajinkigan for acute oxaliplatin-induced neuropathy")
+    cand("P1", C, "Goshajinkigan in diabetic neuropathy"); cand("P1", D, "Goshajinkigan for neuropathic pain"); cand("P1", E, "Goshajinkigan and frozen gloves")
+    for cq, pm in (("P1", A), ("P1", B), ("N1", B), ("P1", D), ("P1", E)): attach(cq, pm)                     # C は、PDF を付けていない
+    d0 = call("GET", "/admin/pdf-targets")[1]; assert d0["ai_excluded_with_pdf"] == [] and d0["with_pdf"] == 4 and d0["remain"] == 5
+    R = "CIPNに関する研究でない"
+    rejudge("P1", B, R, "acute"); rejudge("N1", B, R, "acute"); rejudge("P1", C, R, "diabetic neuropathy"); rejudge("P1", D, R, "neuropathic pain"); rejudge("P1", E, "本CQの介入を評価していない", "タイトルにある検索式の介入語(goshajinkigan): 0件", by="介入語の規則")
+    assert call("PUT", f"/screening/P1/{D}", {"stage": "s1", "decision": "保留"}, R1)[0] == 200                  # 委員が保留と判定した文献は、対象に残る
+    assert call("GET", "/admin/pdf-targets", who=R1)[0] == 403
+    c, d = call("GET", "/admin/pdf-targets"); ex = d["ai_excluded_with_pdf"]
+    assert c == 200 and [(x["cq"], x["pmid"]) for x in ex] == [("P1", B), ("P1", E), ("N1", B)] and d["remain"] == 2 and d["with_pdf"] == 2      # PDF を付けた 4件のうち、2件(B、E)が、対象から外れた。C は、PDF がない文献
+    assert ex[0] == {"cq": "P1", "cq_title": "牛車腎気丸による予防", "pmid": B, "title": "Goshajinkigan for acute oxaliplatin-induced neuropathy", "authors": "Sato A, Abe K, Ono C", "journal": "Support Care Cancer", "year": "2025",
+                     "reason": R, "basis": "acute", "by": "AI のタイトルスクリーニング", "rule": "2026-12-17", "at": "2026-12-18T09:00:00+09:00"} and ex[1]["by"] == "タイトルの介入語の規則"
+    # 一覧(Excel): シートを加える
+    wb = openpyxl.load_workbook(io.BytesIO(H.pdf_list_xlsx(d))); assert wb.sheetnames == ["PDFを入手する論文", "項目ごとの件数", H.PDF_EXCLUDED_SHEET]; w3 = wb[H.PDF_EXCLUDED_SHEET]
+    assert w3["A1"].value.startswith("統括委員長が PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 3件(同じ文献が 2つの項目にあるときは、項目ごとに数える。PMID の重複を除くと 2件)。")
+    assert [c_.value for c_ in w3[3]][1:11] == ["牛車腎気丸による予防", B, "Sato A, Abe K, Ono C", "2025", "Support Care Cancer", "Goshajinkigan for acute oxaliplatin-induced neuropathy", R, "acute", "AI のタイトルスクリーニング", "2026-12-17"] and w3.max_row == 5
+    # fetch.sh の表示: 件数と、1件ずつの行。同じ文献・同じ理由の行は、項目をまとめる
+    lines = []; SPDF.excluded_report(ex, lines.append)
+    assert lines[0] == "PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 2件(項目ごとに数えると 3件)。一覧: 「PDFを入手する論文の一覧.xlsx」のシート「PDFがありAIが除外とした文献」" and len(lines) == 4
+    assert lines[2] == f"  [確認] PMID {B}(Sato A, Abe K 2025 Support Care Cancer)「Goshajinkigan for acute oxaliplatin-induced neuropathy」 項目: 牛車腎気丸による予防、冷却・圧迫療法による予防。除外理由: {R}。根拠の語句: acute(AI のタイトルスクリーニング、規則の版 2026-12-17)"
+    assert lines[3].startswith(f"  [確認] PMID {E}(") and "(タイトルの介入語の規則、規則の版 2026-12-17)" in lines[3]
+    l0 = []; SPDF.excluded_report([], l0.append); assert l0 == ["PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 0件(項目ごとに数えると 0件)"]
+    l1 = []; SPDF.excluded_report(None, l1.append); assert l1 == []                                             # 以前の版のポータル(一覧を返さない)では、表示しない
+    # fetch.sh の実行(sync_pdfs.run)の出力に、入る
+    class Tok:
+        email = "chair@example.org"
+        def call(self, method, path, data=None): return call(method, path, data)[1]
+    folder = tmp_path / "論文PDF"; folder.mkdir(); out = []
+    SPDF.run(Tok(), str(folder), get=lambda url, timeout=30: (_ for _ in ()).throw(OSError("接続できない")), put=lambda url, data: boto3.client("s3").put_object(Bucket=H.BUCKET, Key="x", Body=data),
+             fetch=lambda url: H.pdf_list_xlsx(call("GET", "/admin/pdf-targets")[1]), sleep=lambda s: None, out=out.append)
+    assert any(x.startswith("PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 2件") for x in out) and sum(1 for x in out if x.startswith("  [確認] PMID 6200000")) == 2, out
+    assert H.PDF_EXCLUDED_SHEET in openpyxl.load_workbook(str(folder / "PDFを入手する論文の一覧.xlsx")).sheetnames
