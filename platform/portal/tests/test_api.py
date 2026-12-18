@@ -3878,6 +3878,10 @@ def test_eligibility_decision_of_december_17_is_reflected(env, monkeypatch):
     assert "一次スクリーニングでは、観察研究を残します。「介入試験がある」の判定は、二次スクリーニングの時に、担当の先生が行います。" in step(m1, "手順1 一次スクリーニング(タイトルと抄録)")
     s2 = step(m2, "手順1 二次スクリーニング(全文)"); assert "「介入試験がある」の判定(RCT が 1件以上あるかの判定)は、この時期に、担当の先生が行います。RCT が 1件以上ある項目の観察研究は、除外理由「観察研究(RCT が 1件以上ある項目)」を選んで、除外してください。" in s2
     assert m2.count("除外理由「観察研究(RCT が 1件以上ある項目)」を選んで") == 1 and "除外理由「観察研究(RCT が 1件以上ある項目)」" not in m1   # 観察研究の除外理由は、二次スクリーニングの手順にだけ書く
+    # (9) 適格基準は固定(統括委員長の決定 2026-12-18)。適格基準、AI への指示、規則の版を変えると、AI が全てのタイトルを判定し直し、対象の文献が入れ替わる。変えるときは、統括委員長の決定が要る
+    import hashlib
+    assert hashlib.sha256(json.dumps([T["版"], T["適格基準"], T["AI への指示"]], ensure_ascii=False).encode()).hexdigest() == "0fa4c00ecd25692547856c5765dde288278984f1aab478084acf4b649769f6ed", "適格基準は固定(統括委員長の決定 2026-12-18)。変えるときは、統括委員長の決定が要る"
+    assert any(x.startswith("適格基準は固定する(統括委員長の決定 2026-12-18「適格基準は固定」)") for x in dec) and "16. **文献の適格基準は固定する(統括委員長の決定 2026年12月18日)。**" in open(os.path.join(root, "..", "CLAUDE.md"), encoding="utf-8").read()
 
 
 def test_pdf_attached_papers_that_ai_now_excludes_are_listed_for_the_chair(env, tmp_path):
