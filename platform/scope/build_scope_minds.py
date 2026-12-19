@@ -147,7 +147,7 @@ def cq_list():
 def sc3(template):
     wb, ws = load(template, "SC-3　テンプレート", "SC-3")
     for c in "IJK": ws.column_dimensions[c].width = 24
-    ws["D3"].value = "第1版"; ws["C4"].value = "2026年11月25日"; ws["C5"].value = "ガイドライン統括委員会 委員長 華井明子"
+    ws["D3"].value = SC3_VERSION; ws["C4"].value = SC3_DATE; ws["C5"].value = "ガイドライン統括委員会 委員長 華井明子"
     cq = cq_list()
     V = {  # アンカー: (本文, 先頭行, 末尾行, 先頭列, 末尾列)
       "F7": (TITLE + "(日本がんサポーティブケア学会 編)", 7, 9),
@@ -218,6 +218,8 @@ F61_1217 = ("統括委員長の決定(2026年12月17日): 介入の内容(用量
 # 統括委員長の指示(2026-12-18「文献決定の手順に一部追記」。箇所は、Scope の「選択の手順」と手順書の「手順」。追記する文は、手順に関わる決定の 2文): 「選択の手順」の段に加える文
 F61_PROC_1217 = "RCT が 1件以上ある項目は、観察研究を採用しない。重要な観察研究は、解説に記載する。「介入試験がある」の判定は、二次スクリーニングの時に、SR委員が行う。一次スクリーニングは、観察研究を除外しない(統括委員長の決定 2026年12月17日)。"
 SC4_C = "無治療(偽薬、通常のケアを含む)"
+# SC-3 の版の表示(バージョン、作成日)。統括委員長の選択(2026-12-19)「第2版に改める」: 第1版(2026年11月25日)に、統括委員長の決定(2026年12月17日)の文を加えた版を、第2版(2026年12月18日)とする
+SC3_VERSION = "第2版"; SC3_DATE = "2026年12月18日"
 
 def safe(s):
     return re.sub(r'[\\/:*?"<>|\n\r]', "_", s).strip()
@@ -257,6 +259,8 @@ def update_existing():
                 if isinstance(c_.value, str) and old_ in c_.value: c_.value = c_.value.replace(old_, new_)
             if isinstance(c_.value, str) and "一次スクリーニング(" + "題" + "名・抄録)" in c_.value: c_.value = c_.value.replace("一次スクリーニング(" + "題" + "名・抄録)", "一次スクリーニング(タイトル・抄録)")   # 論文の Title は「タイトル」と書く(統括委員長の指摘 2026-12-01)
     ws3 = wb.worksheets[0]   # 統括委員長の決定(2026-12-17): カバーする範囲(F25)と適格基準(F61)に、決定の文を加える(加えた後のファイルには、加えない)
+    if str(ws3["A3"].value or "").startswith("バージョン") and str(ws3["A4"].value or "").startswith("作成日"): ws3["D3"].value = SC3_VERSION; ws3["C4"].value = SC3_DATE   # 版の表示(統括委員長の選択 2026-12-19)
+    else: sys.exit("SC-3 の版の表示の枠(A3、A4)の内容が、出力済みのファイルと違います。テンプレートから作り直してください")
     v = str(ws3["F25"].value or "")
     if F25_1217 not in v:
         if v.count("地理的要件はない。") != 1: sys.exit("SC-3 の枠(F25)の内容が、出力済みのファイルと違います。テンプレートから作り直してください")

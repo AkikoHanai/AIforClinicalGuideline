@@ -1278,7 +1278,7 @@ def test_scope_documents_follow_minds_forms_and_decisions():
     assert not re.search(r"2023年版 総論|総論[A-N][-0-9]*\)|[（(](表|図)\s*\d|\(SC-\d", sc1 + sc2), "出典・図表・他の様式への参照の表記を付けない"
     assert all(h in sc3 for h in ("【SC-3", "診療ガイドラインがカバーする視点", "既存の診療ガイドラインとの関係", "実施スケジュール", "エビデンスの検索", "推奨作成の基本方針", "外部評価の具体的方法", "公開の予定"))   # テンプレートの項目名
     assert "Individual perspective" in sc3 and wbs[files[2]].worksheets[0]["F52"].value == "記載しない" and plan["タイトル"] in sc3 and "PubMed" in sc3 and "患者代表は含めない" in sc3 and "男性・女性を含む" in sc3 and "地理的要件はない" in sc3
-    assert all(f"・{i['名称']}" in sc3 for i in its) and wbs[files[2]].worksheets[0]["D3"].value == "第1版" and "鍼灸(予防)" not in sc3 and not re.search(r"\((予防|治療|統合)\)", sc3.split("【SR項目(CQ)】")[1].split("【FRQ】")[0]) and "ガバペンチノイド(プレガバリン)\n" not in sc3
+    assert all(f"・{i['名称']}" in sc3 for i in its) and (wbs[files[2]].worksheets[0]["D3"].value, wbs[files[2]].worksheets[0]["C4"].value) == ("第2版", "2026年12月18日") and "鍼灸(予防)" not in sc3 and not re.search(r"\((予防|治療|統合)\)", sc3.split("【SR項目(CQ)】")[1].split("【FRQ】")[0]) and "ガバペンチノイド(プレガバリン)\n" not in sc3
     assert sc3.index("【FRQ】") < sc3.index("・鍼灸による予防") and sc3.index("・鍼灸による治療") < sc3.index("【FRQ】") and len(plan["SR項目"]) == 10 and len(plan["FRQ項目"]) == 5
     a33 = lambda n: wbs[f"SC-4_{n}.xlsx"].worksheets[0]["A33"].value
     assert a33("鍼灸による予防") == "がん化学療法を受ける患者に対して、CIPNの予防として、鍼灸は推奨されるか。" and a33("ガバペンチノイド(プレガバリン、ミロガバリン)による予防") == "がん化学療法を受ける患者に対して、CIPNの予防として、ガバペンチノイド(プレガバリン、ミロガバリン)は推奨されるか。"
