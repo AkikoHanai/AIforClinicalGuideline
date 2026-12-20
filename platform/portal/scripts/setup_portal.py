@@ -53,7 +53,9 @@ def verify(tok):
     # 登録がないと、画面に氏名が出ず、推奨の投票の投票者に入らない。登録は、統括委員長が「利用者」の画面で行う(プログラムは、登録しない)
     me = tok.call("GET", "/me"); me = me if isinstance(me, dict) else {}
     if me.get("name") and me.get("pid") and me.get("pid") != me.get("uid"): out.append((True, f"この設定を実行したアカウント: 委員の記録「{me['name']}」に登録済み"))
-    else: out.append(("確認", "この設定を実行したアカウント: 委員の記録への登録は 0件です。「利用者」の画面で、ご自分の氏名の行の「変更」を押し、「アカウントを登録する」に、ログインのメールアドレスを入力して、「保存」を押してください(画面の氏名の表示と、推奨の投票に使います)"))
+    else:   # アカウントは、ログインできて、役割がある(統括委員会)。委員の記録に、このアカウントの登録がない。2つは別の事実であり、分けて示す(統括委員長の指摘 2026-12-20:「私のメールアドレスは…登録済みだが」)
+        out.append(("確認", f"この設定を実行したアカウント({me.get('email', '')}): ログインと操作は、できます(役割 {'・'.join(me.get('groups') or []) or 'なし'})。委員の記録への、このアカウントの登録は 0件です"
+                            f"(推奨の投票の投票者と、作業の記録の氏名に、委員の記録を使います)。次を、1回実行してください: ./member.sh <ご自分の氏名> {me.get('email', '')}"))
     # 検索と文献の登録(記録された件数): 検索計画の全ての検索に記録があり、検索の件数 = 登録 + 重複 で、タイトルスクリーニングの残りがないこと
     sr = tok.call("GET", "/admin/sr-status"); sr = sr if isinstance(sr, dict) and "error" not in sr else {}
     for v in sr.values():
@@ -140,11 +142,11 @@ def main(email=None):
     except Exception as e:
         if offline(e): return stop("ポータルに登録された内容")
         raise
-    for ok, msg in res: print(("[途中] " if ok is None else "[確認] " if ok == "確認" else "[OK] " if ok else "[NG] ") + msg)   # [確認]: 統括委員長の、画面での操作が要る(もう一度実行しても、変わらない)
+    for ok, msg in res: print(("[途中] " if ok is None else "[確認] " if ok == "確認" else "[OK] " if ok else "[NG] ") + msg)   # [確認]: 統括委員長の操作が要る(その行に、操作を示す。もう一度実行しても、変わらない)
     bad = [m for ok, m in res if ok is False] + [f"{n}: {m}" for n, m in failed]; rest = [m for ok, m in res if ok is None]; ask = [m for ok, m in res if ok == "確認"]
     print("\n" + ("登録されていないものがあります。上の [NG] の行を確認してください。" if bad else
                   "登録は、全て済んでいます。AI の下書き(上の [途中] の行)に、残りがあります。もう一度 ./setup_portal.sh を実行してください(続きから行います)。" if rest else "全て登録されています。")
-          + ("\n上の [確認] の行は、ポータルの画面での操作をお願いします。" if ask else ""))
+          + ("\n上の [確認] の行に示した操作を、お願いします。" if ask else ""))
     return 1 if bad or rest else 0
 
 

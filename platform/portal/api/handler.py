@@ -687,7 +687,7 @@ def route(method, parts, body, user):
     if head == "admin" and parts[1:2] in (["pdf-targets"], ["pdf-results"], ["pdf-list"]):
         return pdf_admin(method, parts, body, user)
     if head == "admin" and parts[1:2] == ["title-rule-check"] and method == "GET":
-        # GET /admin/title-rule-check/<CQ>  タイトルに CIPN の語があり、タイトルの介入語の規則で除外になった文献(統括委員会。fetch.sh が、項目ごとに呼ぶ)
+        # GET /admin/title-rule-check/<CQ>  タイトルに CIPN の語があり、タイトルに介入語がない文献と、AI の一次スクリーニングの結果(統括委員会。fetch.sh が、項目ごとに呼ぶ)
         require(user, ROLE_ADMIN); c_ = get("CQ", parts[2]) if len(parts) > 2 else None
         if not c_: return resp(404, {"error": "CQ・FRQ の記録は 0件です"})
         return resp(200, title_rule_check(c_))
@@ -2993,23 +2993,27 @@ TRIAL_WORDS = ["random*", "trial*", "controlled", "pilot", "phase"]   # タイ�
 
 
 def title_rule_check(c):
-    """タイトルに CIPN の語(規則の「採用する語」)があり、タイトルの介入語の規則(統括委員長の決定 2026-12-10)で除外になった文献の一覧(1つの項目。統括委員長の選択 2026-12-20「一覧を作る」)。
-    本番の一覧(2026-12-20)に、CIPN に対する鍼治療の RCT(PMID 34390283。タイトルに介入語がない)があったため、同じ規則で除外になった文献を、統括委員長が確かめる。
+    """タイトルに CIPN の語(規則の「採用する語」)があり、タイトルに介入語(D 群)がない文献と、AI の一次スクリーニングの結果(下書き)の一覧(1つの項目)。
+    介入が、検索式の語と別の語で書かれた可能性がある文献である(例: 運動の項目の resistance training)。AI が、タイトルスクリーニングで判定する(title_filter.lacks_intervention)。
+    統括委員長が、AI の結果(採用候補、判定なし、除外と、その理由)を確かめる(統括委員長の選択 2026-12-20「一覧を作る」、指摘「人が決定するプロセスのすべてをAIが下書きしておくように指示したはず」)。
     入れない文献: 委員が採用または保留と判定した文献、委員が直接加えた文献、「論文」に登録した文献(いずれも、対象に残っている)。表示だけで、AI の結果も、委員の判定も、変えない。
-    戻り値: {"cq", "title", "d": 介入語の表示, "rows": [{pmid, title, authors, journal, year, title_words: タイトルの CIPN の語, abstract_words: 抄録にある介入語, has_abstract, trial_words: タイトルの試験の語, animal_words: タイトルの除外する語}]}"""
+    戻り値: {"cq", "title", "d": 介入語の表示, "rows": [{pmid, title, authors, journal, year, title_words: タイトルの CIPN の語, abstract_words: 抄録にある介入語, has_abstract, trial_words: タイトルの試験の語,
+            animal_words: タイトルの除外する語, ai: AI の結果(採用候補 / 判定なし / 除外), reason: 除外理由, basis: 根拠の語句, by: 判定の方法}]}"""
     import title_filter as tf
     cid = c["id"]; cands, recs = screen_data(cid); reg = {p["pmid"] for p in query("PAPER", f"{cid}#") if not p.get("prepared")}; d = (tf.RULES.get("D") or {}).get(cid) or []; hit = []
     for cd in cands:
-        if cd.get("direct") or cd["pmid"] in reg or not tf.lacks_intervention(cid, cd.get("title", "")): continue
+        if not d or cd.get("direct") or cd["pmid"] in reg or tf.hits_d(d, cd.get("title", "")): continue
         words = tf.hits(tf.TITLE["採用する語"], cd.get("title", ""))
         if not words or any((r.get(st) or {}).get("decision") in ("採用", "保留") for r in recs.get(cd["pmid"], []) for st in ("s1", "s2")): continue
         hit.append((cd, words))
     absd = ({a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cid}#")} if len(hit) > 25 else {cd["pmid"]: (get("ABS", f"{cid}#{cd['pmid']}") or {}).get("abstract", "") for cd, _ in hit})
     rows = []
     for cd, words in hit:
-        ab = str(absd.get(cd["pmid"]) or "")
+        ab = str(absd.get(cd["pmid"]) or ""); a1 = cd.get("ai_s1") or {}; t_ = cd.get("ai_title") or {}
         rows.append({**{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "title_words": words, "abstract_words": tf.hits_d(d, ab), "has_abstract": bool(ab.strip()),
-                     "trial_words": tf.hits(TRIAL_WORDS, cd.get("title", "")), "animal_words": tf.hits(tf.TITLE["除外する語"], cd.get("title", ""))})
+                     "trial_words": tf.hits(TRIAL_WORDS, cd.get("title", "")), "animal_words": tf.hits(tf.TITLE["除外する語"], cd.get("title", "")),
+                     "ai": str(a1.get("decision") or ""), "reason": str(a1.get("reason") or ""), "basis": str(a1.get("basis") or ""),
+                     "by": "" if a1.get("decision") != "除外" else "タイトルの介入語の規則(AI の判定の前)" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング"})
     return {"cq": cid, "title": c["title"], "d": (tf.RULES.get("D_表示") or {}).get(cid) or "、".join(w.rstrip("*") for w in d[:4]), "rows": rows}
 
 
@@ -3116,7 +3120,7 @@ def ai_model_select(user, candidates, discover=False):
 
 
 def ai_screen(cqid, m, ai_title=None):
-    """AI の一次スクリーニングの結果(下書き)。タイトルスクリーニングで除外(タイトルに検索式の介入語がない、または、タイトルから適格基準外が明確)なら「除外」。それ以外は、タイトルと抄録が論理式に当たれば「採用候補」、当たらなければ「判定なし」。
+    """AI の一次スクリーニングの結果(下書き)。タイトルスクリーニングで除外(タイトルに検索式の介入語も CIPN の語もない、または、タイトルから適格基準外が明確)なら「除外」。それ以外は、タイトルと抄録が論理式に当たれば「採用候補」、当たらなければ「判定なし」。
     判定の記録は、委員が行う。"""
     import title_filter
     dx = title_filter.lacks_intervention(cqid, m.get("title", ""))   # 介入語の規則は、現在の D 群で照合する(記録した結果でなく)
@@ -3133,7 +3137,7 @@ TITLE_BATCH = 40   # 1回の AI の呼び出しで判定するタイトルの数
 def title_todo(cqid):
     """タイトルスクリーニング(AI)がまだの文献。規則の版(title_filter.json の「版」)が変わったときは、以前の版で判定した文献も、判定し直す。"""
     tf = __import__("title_filter"); ver = tf.TITLE.get("版", "")
-    stale = lambda c: c["ai_title"].get("by") == "介入語の規則" and not tf.lacks_intervention(cqid, c["title"])   # 介入語の規則で除外した文献のうち、いまの D 群ではタイトルに介入語がある文献(D 群の語が変わった): AI が判定する
+    stale = lambda c: c["ai_title"].get("by") == "介入語の規則" and not tf.lacks_intervention(cqid, c["title"])   # 介入語の規則で除外した記録がある文献のうち、いまの規則では除外の対象の外の文献(D 群の語、照合の方法、CIPN の語の扱いが変わった): AI が判定する
     return [c for c in query("CAND", f"{cqid}#") if c.get("source") in DB_SOURCES and c.get("title") and (not c.get("ai_title") or (c["ai_title"].get("rule", "") != ver) or stale(c))]
 
 
@@ -3154,7 +3158,7 @@ def title_round(cqid, user):
             single = bool(st.get("single")) and st.get("status") == "途中"; busy = int(st.get("busy", 0)) if st.get("status") == "途中" else 0
             par = 1 if single else min(TITLE_PARALLEL, 1 if len(todo) <= TITLE_BATCH * 4 else 2 if len(todo) <= TITLE_BATCH * 10 else TITLE_PARALLEL)
             batches = [todo[k:k + TITLE_BATCH] for k in range(0, len(todo), TITLE_BATCH)][:par]; t0 = time.time()
-            def one(batch):   # タイトルに検索式の介入語(D 群)がある文献だけを、AI が判定する(ない文献は、介入語の規則で除外。AI のモデルを呼ばない)
+            def one(batch):   # タイトルに、検索式の介入語(D 群)、または CIPN の語がある文献を、AI が判定する(どちらもない文献は、介入語の規則で除外。AI のモデルを呼ばない)
                 ask = [cd for cd in batch if not title_filter.lacks_intervention(cqid, cd["title"])]
                 try: return batch, (draft45.screen_titles(intervention_of(c["title"]), title_filter.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "terms": title_filter.title_terms(cd["title"])} for cd in ask]) if ask else {}), None
                 except Exception as ex: return batch, None, ex

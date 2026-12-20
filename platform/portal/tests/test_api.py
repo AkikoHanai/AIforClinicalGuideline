@@ -952,8 +952,19 @@ def test_admin_user_resolves_email_and_lists_pool_users(tmp_path, monkeypatch, c
         assert "nobody@example.org" in str(e.value) and "akiko@example.ac.jp" in str(e.value)
         assert "akiko@example.ac.jp" in AU.users_help() and "統括委員会" in AU.users_help()
         # --users は、アカウントごとに、ログインのどこまで進んだかと、次に誰が何をするかを出す(統括委員長の指示 2026-12-11「まず入れないとクレームきてるので至急対応を」)
-        h = AU.users_help(); assert "状態: 登録済み(ログインすると、画面が開く)" in h and AU.user_state({"status": "CONFIRMED", "groups": []}).startswith("氏名の登録の前 → 統括委員長が、ポータルの「利用者」で、その委員の行の「変更」を押し、「アカウントを登録する」に") and "パスワードは、12文字以上で、英大文字・英小文字・数字を、それぞれ 1字以上" in h
+        h = AU.users_help(); assert "状態: ログインできる(ログインすると、画面が開く)" in h and "登録済み" not in h and AU.user_state({"status": "CONFIRMED", "groups": []}).startswith("氏名の登録の前 → 統括委員長が、ポータルの「利用者」で、その委員の行の「変更」を押し、「アカウントを登録する」に") and "パスワードは、12文字以上で、英大文字・英小文字・数字を、それぞれ 1字以上" in h
         assert AU.user_state({"status": "UNCONFIRMED", "groups": []}).startswith("確認コードの入力の前 → 本人が、メール(差出人 no-reply@verificationemail.com)") and AU.user_state({"status": "FORCE_CHANGE_PASSWORD", "groups": ["SR委員"]}).startswith("パスワードの設定の前")
+        # 一覧は、アカウントの状態(ログインできる)と、委員の記録への登録の有無を、分けて出す(統括委員長の指摘 2026-12-20「私のメールアドレスは…登録済みだが」。
+        # 一覧は「登録済み」、設定の確認は「委員の記録への登録は 0件」と、別の事実に同じ語を使っていた)
+        us = {u["email"]: u for u in AU.pool_users()}; chair_u = us["akiko@example.ac.jp"]; assert chair_u["uid"] and all(u["uid"] for u in us.values())
+        ms = [{"id": "M001", "name": "華井明子", "accounts": [{"uid": chair_u["uid"], "email": "akiko@example.ac.jp"}]}, {"id": "M002", "name": "吉田陽一郎", "accounts": []}]
+        assert AU.member_state(chair_u, ms) == "委員の記録: 華井明子 に登録済み" and AU.member_state(chair_u, None) == ""
+        assert AU.member_state(us["second@example.org"], ms) == "委員の記録への登録の前 → 統括委員長が、./member.sh <その委員の氏名> second@example.org を実行する(推奨の投票の投票者と、作業の記録の氏名に、委員の記録を使うため)"
+        h2 = AU.users_help(ms); assert "  akiko@example.ac.jp  華井明子  統括委員会\n      状態: ログインできる(ログインすると、画面が開く)\n      委員の記録: 華井明子 に登録済み" in h2
+        for u in us.values():   # どのアカウントにも、状態の行の下に、委員の記録の行が出る(確認コードの入力の前のアカウントを除く)
+            if u["status"] != "UNCONFIRMED": assert f"  {u['email']}  {u['name']}  {'・'.join(u['groups']) or '(グループなし)'}\n      状態: {AU.user_state(u)}\n      {AU.member_state(u, ms)}" in h2, u
+        assert "委員の記録" not in AU.users_help() and h2.count("\n      委員の記録") == len([u for u in us.values() if u["status"] != "UNCONFIRMED"])
+        src_au = open(os.path.join(HERE, "..", "scripts", "admin_user.py"), encoding="utf-8").read(); assert 'ms = Tok().call("GET", "/users")' in src_au and "print(users_help(ms))" in src_au   # --users は、ポータルの委員の記録を読んで、一覧に出す
         # 設定した直後のログイン試験、大文字・小文字の違い、無効・未確認・メール未確認の利用者
         cl = cog.create_user_pool_client(UserPoolId=pool, ClientName="c", ExplicitAuthFlows=["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"])["UserPoolClient"]["ClientId"]; AU.OUT["ClientId"] = cl
         assert AU.login_test("akiko@example.ac.jp", "Abcdefghijkl1")[0] is True and AU.login_test("akiko@example.ac.jp", "Wrong-password1")[0] is False
@@ -1242,8 +1253,8 @@ def test_docs_missing_list_and_setup_verify(env):
     assert (True, "この設定を実行したアカウント: 委員の記録「華井明子」に登録済み") in res
     class Tok2:
         def call(self, method, path, body=None): return call(method, path, body, dict(email="unregistered-chair@example.org", groups=("統括委員会",)))[1]
-    o2, m2 = next((o, m) for o, m in SP.verify(Tok2()) if m.startswith("この設定を実行したアカウント")); assert o2 == "確認" and "委員の記録への登録は 0件です" in m2 and "「アカウントを登録する」に、ログインのメールアドレスを入力して、「保存」を押してください" in m2
-    src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[確認] " if ok == "確認"' in src and "上の [確認] の行は、ポータルの画面での操作をお願いします。" in src
+    o2, m2 = next((o, m) for o, m in SP.verify(Tok2()) if m.startswith("この設定を実行したアカウント")); assert o2 == "確認" and m2 == "この設定を実行したアカウント(unregistered-chair@example.org): ログインと操作は、できます(役割 統括委員会)。委員の記録への、このアカウントの登録は 0件です(推奨の投票の投票者と、作業の記録の氏名に、委員の記録を使います)。次を、1回実行してください: ./member.sh <ご自分の氏名> unregistered-chair@example.org"
+    src = open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read(); assert '"[確認] " if ok == "確認"' in src and "上の [確認] の行に示した操作を、お願いします。" in src
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read(); assert "<th>アカウントを登録する</th>" in js and "委員のメールアドレス(アカウントの作成の前でもよい)" in js   # 設定の表示が示す操作の欄が、「利用者」の画面にある
 
 
@@ -2004,7 +2015,7 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
     plan = [{"id": "P1-M1", "query": "q", "full_query": "q", "start": "2021/07/01", "end": "2026/10/01", "confirmed": True, "proposal": False, "formula_kind": "共通+介入成分名"}]
     assert call("POST", "/search/P1/reference", {"formula": [], "prior": [], "last_search_end_2023": [], "notes": [], "plan": plan})[0] == 200
     recs = {"41000001": ("Goshajinkigan for oxaliplatin-induced peripheral neuropathy", "A randomized trial."), "41000002": ("Goshajinkigan in diabetic neuropathy", "Patients with diabetes."),
-            "41000003": ("Duloxetine for CIPN", "Duloxetine versus placebo."), "41000004": ("Goshajinkigan and cancer", ""), "41000005": ("Chemotherapy-induced peripheral neuropathy: a review", "Goshajinkigan was studied."),
+            "41000003": ("Duloxetine for CIPN", "Duloxetine versus placebo."), "41000004": ("Goshajinkigan and cancer", ""), "41000005": ("Quality of life after chemotherapy: a review", "Goshajinkigan was studied."),
             "41000006": ("Goshajinkigan prevents oxaliplatin neurotoxicity in mice", "Mice were given oxaliplatin.")}
     monkeypatch.setattr(pubmed, "esearch", lambda term, retstart=0, retmax=0: {"count": len(recs), "ids": list(recs)[retstart:retstart + retmax], "translation": "", "warnings": {}})
     monkeypatch.setattr(pubmed, "fetch", lambda pm: {i: {"title": recs[i][0], "authors": "A", "authors_all": "A", "journal": "J", "year": "2024", "doi": "", "abstract": recs[i][1]} for i in pm})
@@ -2019,33 +2030,35 @@ def test_ai_primary_screening_by_rule_and_member_confirmation(env, monkeypatch):
         return out
     monkeypatch.setattr(draft45, "screen_titles", fake_ai)
     assert call("POST", "/search/P1/run", {})[1]["status"] == "完了"
-    d = call("GET", "/screening/P1", who=R1)[1]; assert d["flow"]["ai"] == {"採用候補": 2, "判定なし": 2, "除外": 2} and not asked            # 検索の時は、介入語の規則(タイトルに D 群がない 2件は除外)と、論理式の印だけ。AI のタイトルスクリーニングは、まだ
+    d = call("GET", "/screening/P1", who=R1)[1]; assert d["flow"]["ai"] == {"採用候補": 2, "判定なし": 3, "除外": 1} and not asked            # 検索の時は、介入語の規則(タイトルに D 群も CIPN の語もない 1件は除外)と、論理式の印だけ。AI のタイトルスクリーニングは、まだ
     assert call("POST", "/admin/ai-screen", {}, R1)[0] == 403 and call("GET", "/admin/ai-screen", who=R1)[0] == 403
     r = call("POST", "/admin/ai-screen", {})[1]; assert r["P1"]["title_pending"] == 6 and len(asked) == 1 and asked[0][0] == "牛車腎気丸" and asked[0][1] is title_filter.TITLE
     assert next(it for it in asked[0][2] if it["pmid"] == "41000006")["terms"] == {"採用する語": ["neurotox*"], "除外する語": ["mice"]}
-    st = call("GET", "/admin/ai-screen")[1]["P1"]; assert st["status"] == "完了" and st["left"] == 0 and (st["採用候補"], st["判定なし"], st["除外"]) == (1, 1, 4)
+    st = call("GET", "/admin/ai-screen")[1]["P1"]; assert st["status"] == "完了" and st["left"] == 0 and (st["採用候補"], st["判定なし"], st["除外"]) == (1, 2, 3)
     d = call("GET", "/screening/P1", who=R1)[1]; ai = {x["pmid"]: x["ai"] for x in d["candidates"]}
-    assert {k: v["decision"] for k, v in ai.items()} == {"41000001": "採用候補", "41000002": "除外", "41000003": "除外", "41000004": "判定なし", "41000005": "除外", "41000006": "除外"}
-    # タイトルに、検索式の介入語(D 群。P1 は goshajinkigan)がない文献は、タイトルスクリーニングで除外(統括委員長の決定 2026-12-10)。AI のモデルには、介入語がある 4件だけを送る
-    assert ai["41000003"] == {"decision": "除外", "reason": "本CQの介入を評価していない", "stage": "タイトル", "basis": "タイトルにある検索式の介入語(goshajinkigan): 0件"} and ai["41000005"]["reason"] == "本CQの介入を評価していない" and sorted(it["pmid"] for it in asked[0][2]) == ["41000001", "41000002", "41000004", "41000006"]
+    assert {k: v["decision"] for k, v in ai.items()} == {"41000001": "採用候補", "41000002": "除外", "41000003": "判定なし", "41000004": "判定なし", "41000005": "除外", "41000006": "除外"}
+    # タイトルに、検索式の介入語(D 群。P1 は goshajinkigan)も、CIPN の語もない文献は、タイトルスクリーニングで除外(統括委員長の決定 2026-12-10)。
+    # タイトルに CIPN の語がある文献(41000003 Duloxetine for CIPN)は、介入語がなくても、AI が判定する(統括委員長の指摘 2026-12-20)。AI のモデルには、介入語、または CIPN の語がある 5件を送る
+    assert ai["41000005"] == {"decision": "除外", "reason": "本CQの介入を評価していない", "stage": "タイトル", "basis": "タイトルにある検索式の介入語(goshajinkigan): 0件"} and sorted(it["pmid"] for it in asked[0][2]) == ["41000001", "41000002", "41000003", "41000004", "41000006"]
+    assert H.get("CAND", "P1#41000003")["ai_title"]["decision"] == "抄録へ" and H.get("CAND", "P1#41000003")["ai_title"].get("by") != "介入語の規則"   # タイトルにない語句(pregabalin)を根拠にした除外は、認めない(抄録へ)
     assert ai["41000006"] == {"decision": "除外", "reason": "動物実験、細胞実験などの非臨床研究", "stage": "タイトル", "basis": "in mice"} and ai["41000002"]["reason"] == "化学療法以外の原因による末梢神経障害を対象とした研究"
-    f = d["flow"]; assert f["ai"] == {"採用候補": 1, "判定なし": 1, "除外": 4} and f["cands"] == 6 and f["s1_exclude"] == 0 and f["s1_open"] == 6            # AI の結果は、判定の記録ではない
+    f = d["flow"]; assert f["ai"] == {"採用候補": 1, "判定なし": 2, "除外": 3} and f["cands"] == 6 and f["s1_exclude"] == 0 and f["s1_open"] == 6            # AI の結果は、判定の記録ではない
     assert call("POST", "/admin/ai-screen", {})[1]["P1"]["title_pending"] == 0 and len(asked) == 1                                    # 判定済みのタイトルを、もう一度 AI に送らない
     assert call("POST", "/screening/P1/ai-confirm", {})[0] == 403                                                                    # 記録するのは、担当の委員
     assert call("PUT", "/screening/P1/41000002", {"stage": "s1", "decision": "保留"}, R2)[0] == 200                                   # 修正: AI が除外とした文献を、委員が保留にする
-    assert call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 4} and call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 0}
+    assert call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 3} and call("POST", "/screening/P1/ai-confirm", {}, R1)[1] == {"recorded": 0}
     assert call("GET", "/screening/P1", who=R1)[1]["flow"]["s1_exclude"] == 0                                                        # 1名の確認では、結果にならない
-    assert call("POST", "/screening/P1/ai-confirm", {}, R2)[1] == {"recorded": 3}
+    assert call("POST", "/screening/P1/ai-confirm", {}, R2)[1] == {"recorded": 2}
     d = call("GET", "/screening/P1", who=R1)[1]; row = {x["pmid"]: x for x in d["candidates"]}
-    assert d["flow"]["s1_exclude"] == 3 and row["41000006"]["s1"]["decision"] == "除外" and row["41000006"]["s1"]["by"] == "2名の一致" and row["41000006"]["s1"]["reason"] == "動物実験、細胞実験などの非臨床研究"
+    assert d["flow"]["s1_exclude"] == 2 and row["41000006"]["s1"]["decision"] == "除外" and row["41000006"]["s1"]["by"] == "2名の一致" and row["41000006"]["s1"]["reason"] == "動物実験、細胞実験などの非臨床研究"
     assert row["41000002"]["s1"]["state"] == "不一致" and d["flow"]["s1_conflict"] == 1                                               # 確認(除外)と修正(保留)が分かれた文献は、協議する
-    assert any(a["action"] == "AI のタイトルスクリーニング" and "判定 6件、うちタイトルから除外とした文献 4件" in a["detail"] for a in call("GET", "/audit")[1])
+    assert any(a["action"] == "AI のタイトルスクリーニング" and "判定 6件、うちタイトルから除外とした文献 3件" in a["detail"] for a in call("GET", "/audit")[1])
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import run_search as RS
     class Tok:
         def call(self, m, p, b=None): return call(m, p, b)[1]
     assert RS.run_in_portal(Tok(), sleep=lambda s_: None) == [] and "search_step" in open(os.path.join(HERE, "..", "scripts", "setup_portal.py"), encoding="utf-8").read()   # setup_portal.sh が、検索と AI の一次スクリーニングを行う
     monkeypatch.setitem(title_filter.RULES["D"], "P1", ["goshajinkigan", "duloxetine"])                                              # 規則を変える(D 群に語を加える)
-    r = call("POST", "/admin/ai-screen", {})[1]; assert (r["P1"]["採用候補"], r["P1"]["判定なし"], r["P1"]["除外"], r["P1"]["changed"]) == (2, 1, 3, 1)   # 41000003(Duloxetine for CIPN)は、介入語の規則の除外から外れ、論理式で採用候補になる
+    r = call("POST", "/admin/ai-screen", {})[1]; assert (r["P1"]["採用候補"], r["P1"]["判定なし"], r["P1"]["除外"], r["P1"]["changed"]) == (2, 1, 3, 1)   # 41000003(Duloxetine for CIPN)は、タイトルに介入語がある文献になり、論理式で採用候補になる
     assert {x["pmid"]: x for x in call("GET", "/screening/P1", who=R1)[1]["candidates"]}["41000006"]["s1"]["decision"] == "除外"       # 付け直しは、委員の判定の記録を変えない
     def boom(*a, **k): raise RuntimeError("model unavailable")                                                                       # AI が使えないとき: 除外にしない。失敗として表示する
     monkeypatch.setattr(draft45, "screen_titles", boom)
@@ -3063,7 +3076,8 @@ def test_decisions_of_2026_12_10_are_implemented(env):
     import title_filter, meta, json as J, zipfile, glob, openpyxl
     root = os.path.join(HERE, "..", "..")
     # 1. タイトルに、検索式の介入語(D 群)がない文献は、タイトルスクリーニングで除外する
-    x = title_filter.lacks_intervention("N1", "Frozen gloves for paclitaxel-induced neuropathy")
+    x = title_filter.lacks_intervention("N1", "Frozen gloves and nail toxicity during paclitaxel")
+    assert title_filter.lacks_intervention("N1", "Frozen gloves for paclitaxel-induced neuropathy") is None   # タイトルに CIPN の語がある文献は、介入語がなくても、AI が判定する(統括委員長の指摘 2026-12-20)
     assert x["decision"] == "除外" and x["reason"] == "本CQの介入を評価していない" and x["reason"] in H.SCREEN_REASONS and x["basis"] == "タイトルにある検索式の介入語(cryotherapy、compression): 0件"
     for cq, ti in (("N1", "Cryotherapy for neuropathy"), ("N2", "Exercises and neuropathy"), ("F1", "Vitamin B12 for CIPN"), ("P1", "Gosha-jinki-gan trial"), ("F3", "Opioids in cancer pain"), ("F2", "Nonsteroidal anti-inflammatory drugs")):
         assert title_filter.lacks_intervention(cq, ti) is None, (cq, ti)
@@ -3934,58 +3948,76 @@ def test_pdf_attached_papers_that_ai_now_excludes_are_listed_for_the_chair(env, 
     d2 = call("GET", "/admin/pdf-targets")[1]; assert [(x["cq"], x["pmid"]) for x in d2["ai_excluded_with_pdf"]] == [("P1", E), ("N1", B)] and d2["remain"] == 3 and d2["with_pdf"] == 3 and B in {x["pmid"] for x in d2["done"]}
 
 
-def test_cipn_titled_papers_excluded_by_the_intervention_word_rule_are_listed_for_the_chair(env, tmp_path):
-    """統括委員長の選択(2026-12-20)「一覧を作る」。本番の一覧に、CIPN に対する鍼治療の RCT(PMID 34390283。タイトルに acupuncture の語がない)が、
-    タイトルの介入語の規則(統括委員長の決定 2026-12-10)で除外になっていた。同じ規則で除外になった、タイトルに CIPN の語がある文献を、項目ごとに一覧にする。
+def test_cipn_titled_papers_without_the_intervention_word_are_judged_by_ai_and_listed_for_the_chair(env, tmp_path):
+    """統括委員長の選択(2026-12-20)「一覧を作る」と、指摘(2026-12-20)「人が決定するプロセスのすべてをAIが下書きしておくように指示したはずだが。」
+    本番の一覧に、CIPN に対する鍼治療の RCT(PMID 34390283。タイトルに acupuncture の語がない)が、タイトルの介入語の規則(統括委員長の決定 2026-12-10)で除外になっていた。
+    タイトルに CIPN の語があり、タイトルに介入語がない文献は、AI が、タイトルスクリーニングで判定する。一覧は、この文献と、AI の結果(採用候補、判定なし、除外と、その理由)を、項目ごとに示す。
     委員が採用・保留と判定した文献、「論文」に登録した文献は、対象に残っているため、入れない。一覧は表示だけで、AI の結果と委員の判定を変えない。"""
     import importlib, csv; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SPDF = importlib.import_module("sync_pdfs")
-    def cand(cq, pm, title, ab=""):
-        H.put("CAND", f"{cq}#{pm}", {"cq": cq, "pmid": pm, "title": title, "authors": "Bao T, Baser R, Chen C", "journal": "Oncologist", "year": "2021", "source": "検索(PubMed)", "ai_s1": {"decision": "除外"}})
+    RULE = {"decision": "除外", "reason": "本CQの介入を評価していない", "basis": "タイトルにある検索式の介入語(acupuncture): 0件"}
+    def cand(cq, pm, title, ab="", s1=None, ti=None):
+        H.put("CAND", f"{cq}#{pm}", {"cq": cq, "pmid": pm, "title": title, "authors": "Bao T, Baser R, Chen C", "journal": "Oncologist", "year": "2021", "source": "検索(PubMed)", "ai_s1": s1 or dict(RULE), "ai_title": ti or {**RULE, "by": "介入語の規則"}})
         if ab: H.put("ABS", f"{cq}#{pm}", {"abstract": ab})
     A, B, C, D, E, F, G = (f"6300000{i}" for i in range(1, 8)); T1 = "Health-Related Quality of Life in Cancer Survivors with Chemotherapy-Induced Peripheral Neuropathy: A Randomized Clinical Trial."
-    AB = "Survivors with persistent CIPN were randomized to real acupuncture versus sham acupuncture versus usual care."
-    cand("N5", A, T1, AB); cand("N3", A, T1, AB)                                                                        # CIPN の語があり、介入語がない。抄録に介入語がある
-    cand("N5", B, "Duloxetine for chemotherapy-induced peripheral neuropathy: a randomized trial", "Duloxetine versus placebo.")   # 抄録に介入語がない
-    cand("N5", C, "Acupuncture for chemotherapy-induced peripheral neuropathy: a pilot trial", AB)                      # タイトルに介入語がある(規則の除外の外)
-    cand("N5", D, "Yoga in cancer survivors: a randomized trial", AB)                                                   # タイトルに CIPN の語がない
-    cand("N5", E, "Oxaliplatin neurotoxicity in mice: a controlled experiment", "Electroacupuncture, acupuncture in mice.")   # 動物実験の語がある
+    AB = "Survivors with persistent CIPN were randomized to real acupuncture versus sham acupuncture versus usual care."; R5 = "各CQ・FRQで規定された対象者、介入、研究デザインの適格基準外であることが明確な研究"
+    cand("N5", A, T1, AB, {"decision": "採用候補", "matched": {"A": ["neuropath*"], "D": ["acupunctur*"]}}, {"decision": "抄録へ"})   # CIPN の語があり、介入語がない。抄録に介入語がある。AI が判定した(抄録へ → 採用候補)
+    cand("N3", A, T1, AB)                                                                                               # 同じ文献の、別の項目。AI の判定の前(以前の、介入語の規則による除外の記録のまま)
+    cand("N5", B, "Duloxetine for chemotherapy-induced peripheral neuropathy: a randomized trial", "Duloxetine versus placebo.", {"decision": "除外", "reason": R5, "basis": "Duloxetine"}, {"decision": "除外", "criterion": 5, "reason": R5, "basis": "Duloxetine"})   # AI が、タイトルから除外とした
+    cand("N5", C, "Acupuncture for chemotherapy-induced peripheral neuropathy: a pilot trial", AB)                      # タイトルに介入語がある(一覧の外)
+    cand("N5", D, "Yoga in cancer survivors: a randomized trial", AB)                                                   # タイトルに CIPN の語がない(一覧の外。介入語の規則で除外)
+    cand("N5", E, "Oxaliplatin neurotoxicity in mice: a controlled experiment", "Electroacupuncture, acupuncture in mice.", {"decision": "除外", "reason": "動物実験、細胞実験などの非臨床研究", "basis": "in mice"}, {"decision": "除外", "criterion": 1, "basis": "in mice"})
     cand("N5", F, "Numbness after chemotherapy: a randomized trial", AB); H.put("SCR", f"N5#{F}#u1", {"cq": "N5", "pmid": F, "reviewer": "u1", "s1": {"decision": "保留"}})   # 委員が保留と判定
     cand("N5", G, "Tingling after paclitaxel: a phase II trial", AB); H.put("PAPER", f"N5#{G}", {"cq": "N5", "pmid": G, "title": "x", "s3_key": "", "registered_by": "元雄良治"})   # 「論文」に登録
     assert call("GET", "/admin/title-rule-check/N5", who=R1)[0] == 403 and call("GET", "/admin/title-rule-check/ZZ")[0] == 404
     c, r = call("GET", "/admin/title-rule-check/N5"); rows = {x["pmid"]: x for x in r["rows"]}
     assert c == 200 and (r["cq"], r["title"], r["d"]) == ("N5", "鍼灸による治療", "acupuncture") and sorted(rows) == [A, B, E]
-    assert rows[A] == {"pmid": A, "title": T1, "authors": "Bao T, Baser R, Chen C", "journal": "Oncologist", "year": "2021", "title_words": ["neuropath*"], "abstract_words": ["acupunctur*"], "has_abstract": True, "trial_words": ["random*", "trial*"], "animal_words": []}
-    assert rows[B]["abstract_words"] == [] and rows[E]["animal_words"] == ["mice"] and rows[E]["title_words"] == ["neurotox*"]
-    assert H.get("CAND", f"N5#{A}")["ai_s1"] == {"decision": "除外"}                                                    # 表示だけ(記録を変えない)
+    assert rows[A] == {"pmid": A, "title": T1, "authors": "Bao T, Baser R, Chen C", "journal": "Oncologist", "year": "2021", "title_words": ["neuropath*"], "abstract_words": ["acupunctur*"], "has_abstract": True, "trial_words": ["random*", "trial*"], "animal_words": [],
+                       "ai": "採用候補", "reason": "", "basis": "", "by": ""}
+    assert (rows[B]["abstract_words"], rows[B]["ai"], rows[B]["reason"], rows[B]["basis"], rows[B]["by"]) == ([], "除外", R5, "Duloxetine", "AI のタイトルスクリーニング") and rows[E]["animal_words"] == ["mice"] and rows[E]["title_words"] == ["neurotox*"]
+    r3 = call("GET", "/admin/title-rule-check/N3")[1]["rows"]; assert [(x["pmid"], x["ai"], x["by"]) for x in r3] == [(A, "除外", "タイトルの介入語の規則(AI の判定の前)")]
+    assert H.get("CAND", f"N3#{A}")["ai_s1"] == RULE                                                                    # 表示だけ(記録を変えない)
     # fetch.sh の表示と、一覧のファイル(CSV)
     class Tok:
         def call(self, method, path, data=None): return call(method, path, data)[1]
-    folder = tmp_path / "論文PDF"; folder.mkdir(); out = []; SPDF.title_rule_report(Tok(), str(folder), out.append)
-    assert out[0].startswith("タイトルに CIPN の語があり、タイトルの介入語の規則で除外になった文献: 3件(項目ごとに数えると 4件)。うち、抄録にその項目の介入語がある文献 2件。一覧: ") and out[0].endswith("CIPNの語があり介入語の規則で除外になった文献.csv")
-    assert out[1] == "  項目ごと(件数。かっこ内は、抄録に介入語がある件数): 鍼灸による治療 3(2)、鍼灸による予防 1(1)" and "文献 1件です。" in out[2] and len(out) == 4
-    assert out[3] == f"  [確認] PMID {A}(Bao T, Baser R 2021 Oncologist)「{T1}」 項目: 鍼灸による治療、鍼灸による予防。抄録にある介入語: acupunctur"
-    got = list(csv.reader(open(folder / "CIPNの語があり介入語の規則で除外になった文献.csv", encoding="utf-8-sig")))
-    assert got[0][:3] == ["CQ・FRQ", "PMID", "著者"] and len(got) == 5 and [x[1] for x in got[1:]] == [A, B, E, A] and got[1][6:11] == ["neuropath", "acupunctur", "あり", "random、trial", ""] and got[3][10] == "mice" and got[1][11] == f"https://pubmed.ncbi.nlm.nih.gov/{A}/"
+    folder = tmp_path / "論文PDF"; folder.mkdir(); open(folder / "CIPNの語があり介入語の規則で除外になった文献.csv", "w").write("old"); out = []; SPDF.title_rule_report(Tok(), str(folder), out.append)
+    assert out[0].startswith("タイトルに CIPN の語があり、タイトルに介入語がない文献: 3件(項目ごとに数えると 4件)。AI の一次スクリーニング(下書き。項目ごと): 採用候補 1件、判定なし 0件、除外 3件。一覧: ") and out[0].endswith("CIPNの語がありタイトルに介入語がない文献.csv")
+    assert out[1] == "  [確認] AI の判定の前の文献(以前の、タイトルの介入語の規則による除外のまま): 1件。./setup_portal.sh を実行すると、AI が判定します。"
+    assert out[2] == "  項目ごと(件数。かっこ内は、採用候補・判定なし・除外): 鍼灸による治療 3(1・0・2)、鍼灸による予防 1(0・0・1)"
+    assert out[3] == "  抄録に介入語があり、タイトルに試験の語(random、trial、controlled、pilot、phase)がある文献 1件のうち、AI の結果が、採用候補と別の項目がある文献: 1件(下に、項目ごとの AI の結果)。採否は、担当の委員が、「スクリーニング・流れ図」で判定します。" and len(out) == 5
+    assert out[4] == f"  [確認] PMID {A}(Bao T, Baser R 2021 Oncologist)「{T1}」 AI の結果: 鍼灸による治療: 採用候補、鍼灸による予防: 除外(タイトルの介入語の規則(AI の判定の前)。本CQの介入を評価していない。根拠の語句: タイトルにある検索式の介入語(acupuncture): 0件)"
+    assert sorted(os.listdir(folder)) == ["CIPNの語がありタイトルに介入語がない文献.csv"]                              # 以前の名前の一覧のファイルを、除く
+    got = list(csv.reader(open(folder / "CIPNの語がありタイトルに介入語がない文献.csv", encoding="utf-8-sig")))
+    assert got[0] == ["CQ・FRQ", "PMID", "著者", "発行年", "雑誌", "タイトル", "AI の一次スクリーニング", "AI の除外理由", "根拠の語句", "判定の方法", "タイトルの CIPN の語", "抄録にある介入語", "抄録の有無", "タイトルの試験の語", "タイトルの動物実験などの語", "PubMed"]
+    assert len(got) == 5 and [x[1] for x in got[1:]] == [A, B, E, A] and got[1][6:15] == ["採用候補", "", "", "", "neuropath", "acupunctur", "あり", "random、trial", ""] and got[2][6:10] == ["除外", R5, "Duloxetine", "AI のタイトルスクリーニング"] and got[3][14] == "mice" and got[1][15] == f"https://pubmed.ncbi.nlm.nih.gov/{A}/"
+    # AI が全て判定した後(N3 の記録も、AI の判定になる): [確認] の行は、出ない。採用候補だけの文献は、下に並べない
+    H.put("CAND", f"N3#{A}", {**H.get("CAND", f"N3#{A}"), "ai_s1": {"decision": "採用候補"}, "ai_title": {"decision": "抄録へ"}}); o4 = []; SPDF.title_rule_report(Tok(), str(folder), o4.append)
+    assert len(o4) == 3 and "採用候補 2件、判定なし 0件、除外 2件" in o4[0] and o4[2] == "  抄録に介入語があり、タイトルに試験の語(random、trial、controlled、pilot、phase)がある文献 1件のうち、AI の結果が、採用候補と別の項目がある文献: 0件。採否は、担当の委員が、「スクリーニング・流れ図」で判定します。"
     # 以前の版のポータル(この一覧を返さない)では、何も表示しない。表示だけの実行(dry)では、ファイルを置かない
     class Old:
         def call(self, method, path, data=None): return call("GET", "/cq")[1] if path == "/cq" else {"error": "方法が不正です"}
     o2 = []; SPDF.title_rule_report(Old(), str(folder), o2.append); assert o2 == []
-    f2 = tmp_path / "dry"; f2.mkdir(); o3 = []; SPDF.title_rule_report(Tok(), str(f2), o3.append, dry=True); assert os.listdir(f2) == [] and "一覧: " not in o3[0] and len(o3) == 4
+    f2 = tmp_path / "dry"; f2.mkdir(); o3 = []; SPDF.title_rule_report(Tok(), str(f2), o3.append, dry=True); assert os.listdir(f2) == [] and "一覧: " not in o3[0] and len(o3) == 3
 
 
 def test_intervention_words_match_inside_compound_words(env, monkeypatch):
     """統括委員長の選択(2026-12-20)「照合を改める」。本番の一覧で、電気鍼(electroacupuncture)と cryocompression の RCT が、タイトルの介入語の規則で除外になっていた
     (PMID 36325677、40828899、37883997)。D 群(検索式の介入語)は、語の途中から始まる場合も当たりにする。適格基準、AI への指示、規則の版は、変えない。
-    新しく当たる文献だけを、AI がタイトルスクリーニングで判定する(全てのタイトルの判定し直しは、起こらない)。言い換えで書かれた文献は、これまでどおり、担当の委員が確かめる。"""
+    新しく当たる文献だけを、AI がタイトルスクリーニングで判定する(全てのタイトルの判定し直しは、起こらない)。
+    介入が、検索式の語と別の語で書かれた文献(言い換え。タイトルに CIPN の語がある文献)も、AI が判定する(統括委員長の指摘 2026-12-20「人が決定するプロセスのすべてをAIが下書きしておくように指示したはずだが。」)。"""
     import draft45, title_filter as tf, zipfile
     EA = "Efficacy and safety of electroacupuncture for oxaliplatin-induced peripheral neuropathy in colorectal cancer patients: a single-blinded, randomized, sham-controlled trial."
     BAO = "Health-Related Quality of Life in Cancer Survivors with Chemotherapy-Induced Peripheral Neuropathy: A Randomized Clinical Trial."
     # (1) タイトルの介入語の規則: 複合語の中の介入語が当たる
     assert tf.lacks_intervention("N5", EA) is None and tf.lacks_intervention("N3", "Electroacupuncture frequency for chemotherapy-induced neuropathy in breast cancer: a randomized controlled trial.") is None
     assert tf.lacks_intervention("N1", "Cryocompression to Reduce Peripheral Neuropathy in Gynecologic Cancer: A Randomized Controlled Trial.") is None
-    # 言い換えのタイトルと、介入語がないタイトルは、これまでどおり除外
-    assert tf.lacks_intervention("N2", "Effects of a resistance training program on chemotherapy-induced peripheral neuropathy: a pilot randomized controlled trial.")["by"] == "介入語の規則"
-    assert tf.lacks_intervention("N5", BAO) == {"decision": "除外", "criterion": 0, "reason": "本CQの介入を評価していない", "basis": "タイトルにある検索式の介入語(acupuncture): 0件", "by": "介入語の規則"}
+    # 言い換えのタイトル(タイトルに CIPN の語があり、介入語がない)は、規則の除外の外。AI が判定する(統括委員長の指摘 2026-12-20)
+    assert tf.lacks_intervention("N2", "Effects of a resistance training program on chemotherapy-induced peripheral neuropathy: a pilot randomized controlled trial.") is None and tf.lacks_intervention("N5", BAO) is None
+    assert tf.lacks_intervention("T1", "Numbness and tingling after taxanes: a cohort study") is None and tf.lacks_intervention("P1", "Kampo medicine for oxaliplatin-induced neurotoxicity") is None
+    # タイトルに、介入語も CIPN の語もない文献は、これまでどおり、規則で除外(統括委員長の決定 2026-12-10)
+    YOGA = "Yoga in cancer survivors: a randomized trial"
+    assert tf.lacks_intervention("N2", "Quality of life in breast cancer survivors: a randomized trial")["by"] == "介入語の規則"
+    assert tf.lacks_intervention("N5", YOGA) == {"decision": "除外", "criterion": 0, "reason": "本CQの介入を評価していない", "basis": "タイトルにある検索式の介入語(acupuncture): 0件", "by": "介入語の規則"}
+    assert "タイトルに CIPN の語(採用する語)がある文献は、介入語がなくても、この規則の除外の対象の外とし、AI が、タイトルスクリーニングで判定する" in tf.TITLE["介入語の規則"] and "介入語、または CIPN の語がある文献は、AI(ポータルの AI下書きと同じモデル)が、" in tf.TITLE["プログラムの扱い"]
     # (2) A・B・C 群、採用する語、除外する語は、語の先頭の一致のまま。D 群の語の末尾の規則(* の有無)も、変えない
     assert tf.hits(tf.RULES["C"], "cisplatinum") == [] and tf.hits(["neuropath*"], "polyneuropathy") == [] and tf.hits(["neuropath*"], "neuropathic pain") == ["neuropath*"]
     assert tf.hits_d(["acupunctur*"], "electroacupuncture (EA)") == ["acupunctur*"] and tf.hits_d(["aspirin"], "aspirins") == [] and tf.hits_d(["aspirin"], "nitroaspirin") == ["aspirin"]
@@ -3995,20 +4027,22 @@ def test_intervention_words_match_inside_compound_words(env, monkeypatch):
     assert any(x.startswith("D 群(検索式の介入語)は、語の途中から始まる場合も当たり(複合語。例: acupunctur* は electroacupuncture に、compress* は cryocompression に当たる") for x in tf.RULES["照合の方法"]) and len(tf.RULES["照合の方法"]) == 5 and tf.TITLE["版"] == "2026-12-17"
     m1 = re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(HERE, "..", "..", "manuals", "out", "4_手順書_時期1_一次スクリーニング.docx")).read("word/document.xml").decode("utf-8"))
     assert "D群の語は、語の途中から始まる場合も当たりです(例: acupunctur* は electroacupuncture に、compress* は cryocompression に当たります)。" in m1
-    # (5) 本番の流れ: 介入語の規則で除外した記録がある文献のうち、新しく当たる文献だけを、AI が判定する
+    assert "タイトルスクリーニング: AI は、タイトルに、その項目の検索式の介入語(D群)、または CIPN の語(下の表の「採用する語」)がある文献を判定します。" in m1
+    # (5) 本番の流れ: 介入語の規則で除外した記録がある文献のうち、新しく AI の判定の対象になる文献(複合語、CIPN の語があるタイトル)だけを、AI が判定する
     asked = []
     monkeypatch.setattr(draft45, "screen_titles", lambda cq_title, rule, items, model_id=None: asked.append([it["pmid"] for it in items]) or {it["pmid"]: {"pmid": it["pmid"], "decision": "抄録へ"} for it in items})
     old = {"decision": "除外", "criterion": 0, "reason": "本CQの介入を評価していない", "basis": "タイトルにある検索式の介入語(acupuncture): 0件", "by": "介入語の規則", "rule": "2026-12-17", "at": "2026-12-18T09:00:00+09:00"}
     ex = {"decision": "除外", "reason": "本CQの介入を評価していない", "stage": "タイトル", "basis": old["basis"], "matched": {}}
     def cand(pm, title, ai_title, s1, ab):
         H.put("CAND", f"N5#{pm}", {"cq": "N5", "pmid": pm, "title": title, "authors": "A", "journal": "J", "year": "2023", "source": "検索(PubMed)", "search_id": "", "ai_title": ai_title, "ai_s1": s1}); H.put("ABS", f"N5#{pm}", {"abstract": ab})
-    X, Y, Z = "64000001", "64000002", "64000003"
+    X, Y, Z, W = "64000001", "64000002", "64000003", "64000004"
     cand(X, EA, old, ex, "Patients undergoing oxaliplatin-based chemotherapy were randomized to EA or sham acupuncture.")
     cand(Y, "Acupuncture for chemotherapy-induced peripheral neuropathy: a randomized trial", {"decision": "抄録へ", "rule": "2026-12-17", "model": "m", "at": "2026-12-18T09:00:00+09:00"}, {"decision": "採用候補", "reason": "", "stage": "抄録", "basis": "", "matched": {}}, "Acupuncture versus usual care.")
-    cand(Z, BAO, old, ex, "Real acupuncture versus sham acupuncture versus usual care.")
-    assert [c["pmid"] for c in H.title_todo("N5")] == [X]                                                              # 判定済みの文献(Y)と、いまも介入語がない文献(Z)は、判定し直さない
-    r = call("POST", "/admin/ai-screen", {})[1]; assert asked == [[X]] and r["N5"]["title_pending"] == 1, (asked, r)
-    x, y, z = (H.get("CAND", f"N5#{p_}") for p_ in (X, Y, Z))
+    cand(Z, BAO, old, ex, "Real acupuncture versus sham acupuncture versus usual care."); cand(W, YOGA, old, ex, "Yoga versus usual care; acupuncture was allowed.")
+    assert [c["pmid"] for c in H.title_todo("N5")] == [X, Z]                                                           # 判定済みの文献(Y)と、いまも介入語も CIPN の語もない文献(W)は、判定し直さない
+    r = call("POST", "/admin/ai-screen", {})[1]; assert asked == [[X, Z]] and r["N5"]["title_pending"] == 2, (asked, r)
+    x, y, z, w = (H.get("CAND", f"N5#{p_}") for p_ in (X, Y, Z, W))
     assert x["ai_title"]["decision"] == "抄録へ" and x["ai_title"].get("by") != "介入語の規則" and x["ai_title"]["rule"] == "2026-12-17" and x["ai_s1"]["decision"] == "採用候補" and x["ai_s1"]["matched"]["D"] == ["acupunctur*"]
-    assert y["ai_title"]["at"] == "2026-12-18T09:00:00+09:00" and y["ai_s1"]["decision"] == "採用候補" and z["ai_s1"] == ex and z["ai_title"]["by"] == "介入語の規則"
-    assert call("POST", "/admin/ai-screen", {})[1]["N5"]["title_pending"] == 0 and asked == [[X]]                       # 2回目は、AI を呼ばない
+    assert y["ai_title"]["at"] == "2026-12-18T09:00:00+09:00" and y["ai_s1"]["decision"] == "採用候補" and w["ai_s1"] == ex and w["ai_title"]["by"] == "介入語の規則"
+    assert z["ai_title"]["decision"] == "抄録へ" and z["ai_title"].get("by") != "介入語の規則" and z["ai_s1"]["decision"] == "採用候補" and z["ai_s1"]["matched"]["D"] == ["acupunctur*"]   # PMID 34390283 と同じ形のタイトル: AI が判定し、抄録の語で採用候補になる
+    assert call("POST", "/admin/ai-screen", {})[1]["N5"]["title_pending"] == 0 and asked == [[X, Z]]                       # 2回目は、AI を呼ばない

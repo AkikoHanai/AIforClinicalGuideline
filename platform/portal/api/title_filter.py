@@ -1,5 +1,5 @@
 """AI の一次スクリーニング(タイトルと抄録)。規則は title_filter.json(統括委員長の指示 2026-11-30、決定 2026-12-10)の語と論理式だけを使う。
-タイトル: 検索式の介入語(D 群)がない文献は、除外。採用候補: (A OR (B AND C)) AND D。結果は下書きであり、判定の記録は委員が行う。"""
+タイトル: 検索式の介入語(D 群)も CIPN の語もない文献は、除外(CIPN の語がある文献は、AI が判定する)。採用候補: (A OR (B AND C)) AND D。結果は下書きであり、判定の記録は委員が行う。"""
 import json, os, re
 
 RULES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "title_filter.json"), encoding="utf-8"))
@@ -34,14 +34,17 @@ def screen(cqid, title, abstract, rules=RULES):
 
 
 TITLE = RULES["タイトルスクリーニング"]
-D_REASON = "本CQの介入を評価していない"   # タイトルに、検索式の介入語(D 群)がない文献の除外理由(スクリーニングの除外理由の選択肢にある文)
+D_REASON = "本CQの介入を評価していない"   # タイトルに、検索式の介入語(D 群)も CIPN の語もない文献の除外理由(スクリーニングの除外理由の選択肢にある文)
 
 
 def lacks_intervention(cqid, title, rules=RULES):
     """タイトルに、その CQ・FRQ の検索式の介入語(D 群)がない文献は、タイトルスクリーニングで除外する(統括委員長の決定 2026-12-10)。
-    戻り値: 除外の結果(介入語がないとき)、または None(介入語がある、または、その項目に D 群の指定がない)。"""
+    ただし、タイトルに CIPN の語(規則の「採用する語」)がある文献は、介入語がなくても、除外しない(AI が、タイトルスクリーニングで判定する)。介入が、検索式の語と別の語で書かれたタイトル
+    (例: 運動の項目の resistance training)を、プログラムの語の照合だけで除外しないため(統括委員長の指摘 2026-12-20:「人が決定するプロセスのすべてをAIが下書きしておくように指示したはず」)。
+    戻り値: 除外の結果(介入語も CIPN の語もないとき)、または None(介入語がある、CIPN の語がある、または、その項目に D 群の指定がない)。"""
     d = (rules.get("D") or {}).get(cqid) or []
     if not d or not str(title or "").strip() or hits_d(d, title): return None
+    if hits((rules.get("タイトルスクリーニング") or {}).get("採用する語") or [], title): return None
     shown = (rules.get("D_表示") or {}).get(cqid) or "、".join(w.rstrip("*") for w in d[:4])
     return {"decision": "除外", "criterion": 0, "reason": D_REASON, "basis": f"タイトルにある検索式の介入語({shown}): 0件", "by": "介入語の規則"}
 

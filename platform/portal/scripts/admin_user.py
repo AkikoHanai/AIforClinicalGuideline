@@ -215,7 +215,7 @@ def pool_users():
         for u in r["Users"]:
             at = {a["Name"]: a["Value"] for a in u.get("Attributes", [])}
             gs = [g["GroupName"] for g in idp.admin_list_groups_for_user(UserPoolId=OUT["UserPoolId"], Username=u["Username"])["Groups"]]
-            out.append({"email": at.get("email", u["Username"]), "name": at.get("name", ""), "groups": gs, "status": u.get("UserStatus", "")})
+            out.append({"email": at.get("email", u["Username"]), "name": at.get("name", ""), "groups": gs, "status": u.get("UserStatus", ""), "uid": at.get("sub", "")})
         if "PaginationToken" not in r: return out
         kw = {"PaginationToken": r["PaginationToken"]}
 
@@ -225,7 +225,17 @@ def user_state(u):
     if u.get("status") == "UNCONFIRMED": return "確認コードの入力の前 → 本人が、メール(差出人 no-reply@verificationemail.com)の確認コードを、Sign up の画面に入力する"
     if u.get("status") in ("FORCE_CHANGE_PASSWORD", "RESET_REQUIRED"): return "パスワードの設定の前 → 本人が、ログインの画面で、パスワードを設定する"
     if not u["groups"]: return "氏名の登録の前 → 統括委員長が、ポータルの「利用者」で、その委員の行の「変更」を押し、「アカウントを登録する」に、このメールアドレスを入れて「保存」を押す(本人が、委員の一覧から氏名を選んでもよい)"
-    return "登録済み(ログインすると、画面が開く)"
+    return "ログインできる(ログインすると、画面が開く)"
+
+
+def member_state(u, members):
+    """このアカウントが、どの委員の記録に登録されているか(ポータルの記録。UID で照合する)。members: ポータルの委員の記録の一覧(GET /users)。None のときは、空(ポータルに問い合わせていない)。
+    本番の出力(2026-12-20)の食い違いへの対応: 一覧は、役割があるアカウントを「登録済み」と表示し、設定の確認は「委員の記録への登録は 0件」と表示していた。2つは、別の事実である
+    (アカウントに役割があること / 委員の記録に、アカウントが登録されていること)。一覧に、両方を出す。"""
+    if members is None: return ""
+    m = next((x for x in members if any(a.get("uid") and a.get("uid") == u.get("uid") for a in x.get("accounts") or [])), None)
+    if m: return f"委員の記録: {m.get('name', '')} に登録済み"
+    return "委員の記録への登録の前 → 統括委員長が、./member.sh <その委員の氏名> " + u["email"] + " を実行する(推奨の投票の投票者と、作業の記録の氏名に、委員の記録を使うため)"
 
 
 def member_lines(m):
@@ -259,9 +269,9 @@ def pre_register(name, addr=None, email=None, tok=None, out=print):
     return m
 
 
-def users_help():
-    us = pool_users()
-    return f"利用者プール {OUT['UserPoolId']} の利用者({len(us)}人):\n" + "\n".join(f"  {u['email']}  {u['name']}  {'・'.join(u['groups']) or '(グループなし)'}\n      状態: {user_state(u)}" for u in us) + \
+def users_help(members=None):
+    us = pool_users(); line = lambda u: (f"  {u['email']}  {u['name']}  {'・'.join(u['groups']) or '(グループなし)'}\n      状態: {user_state(u)}" + (f"\n      {member_state(u, members)}" if members is not None and u.get("status") != "UNCONFIRMED" else ""))
+    return f"利用者プール {OUT['UserPoolId']} の利用者({len(us)}人):\n" + "\n".join(line(u) for u in us) + \
         "\n一覧にメールアドレスがない委員は、Sign up が済んでいません(パスワードは、12文字以上で、英大文字・英小文字・数字を、それぞれ 1字以上)。" if us else \
         f"利用者プール {OUT['UserPoolId']} に、利用者がいません。次で統括委員長の利用者を作ってください:\n  python3 platform/portal/scripts/admin_user.py <メールアドレス> 華井明子"
 
@@ -400,7 +410,9 @@ if __name__ == "__main__":
     elif a[:1] == ["--outcomes"] and len(a) >= 2:
         outcomes(a[1], *(a[2:3]))
     elif a[:1] == ["--users"]:
-        print(users_help())
+        try: ms = Tok().call("GET", "/users"); ms = ms if isinstance(ms, list) else None   # ポータルの委員の記録(アカウントの登録の有無を、一覧に出す)
+        except Exception as e: ms = None; print(f"ポータルの委員の記録を、読めませんでした({type(e).__name__})。アカウントの状態だけを表示します。")
+        print(users_help(ms))
     elif a[:1] == ["--pre"] and len(a) in (2, 3, 4):
         pre_register(a[1], *(a[2:4]))
     elif a[:1] == ["--diagnose"]:
