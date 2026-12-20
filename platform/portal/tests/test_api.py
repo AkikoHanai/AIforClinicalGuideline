@@ -3862,7 +3862,7 @@ def test_eligibility_decision_of_december_17_is_reflected(env, monkeypatch):
     # (7) 手順書と Scope: 適格基準の文は、AI に渡す文と同じ。PDF の注意書き。Scope(SC-3)に、決定の文を加える。SC-4 の対照
     doc = lambda n: re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, "manuals", "out", n)).read("word/document.xml").decode("utf-8"))
     m1 = doc("4_手順書_時期1_一次スクリーニング.docx"); m2 = doc("4_手順書_時期2_二次スクリーニング・ハンドサーチ.docx"); m5 = doc("4_手順書_時期5_EtD.docx"); m7 = doc("7_論文PDFの入手と登録の手順.docx")
-    assert all(t in m1 and t in m2 for t in T["適格基準"]) and all("2026年12月17日 改訂" in m for m in (m1, m2, m5, m7)) and "2023年版の基準に、補足(2026年12月17日)を加えた基準です。" in m1
+    assert all(t in m1 and t in m2 for t in T["適格基準"]) and all("2026年12月17日 改訂" in m for m in (m2, m5, m7)) and "2026年12月20日 改訂" in m1 and "2023年版の基準に、補足(2026年12月17日)を加えた基準です。" in m1
     assert "除外理由「観察研究(RCT が 1件以上ある項目)」を選んで、除外してください。重要な観察研究は、除外理由「重要な観察研究(RCT が 1件以上ある項目。解説に記載)」を選んでください。" in m2 and "除外理由「がん患者と、がん以外の患者の両方が対象(解説に記載)」を選んで、除外してください。" in m1
     assert "「PDF の用意の前」と出ている文献は、必要になった時に、統括委員長(華井明子)が購入する論文です。全文が必要なときは、統括委員長(華井明子)に連絡してください。統括委員長(華井明子)が、PDF を購入して、ポータルに付けます。" in m2
     assert "必要になった時に、統括委員長が購入する論文です。全文が必要なときは、統括委員長に連絡してください。" in m7 and "解説には、採用した研究の、介入の内容(用量、方法、期間)、評価尺度、評価時点を記載します。" in m5 and "(解説に記載)」の除外理由を選んだ研究" in m5
@@ -3971,3 +3971,44 @@ def test_cipn_titled_papers_excluded_by_the_intervention_word_rule_are_listed_fo
         def call(self, method, path, data=None): return call("GET", "/cq")[1] if path == "/cq" else {"error": "方法が不正です"}
     o2 = []; SPDF.title_rule_report(Old(), str(folder), o2.append); assert o2 == []
     f2 = tmp_path / "dry"; f2.mkdir(); o3 = []; SPDF.title_rule_report(Tok(), str(f2), o3.append, dry=True); assert os.listdir(f2) == [] and "一覧: " not in o3[0] and len(o3) == 4
+
+
+def test_intervention_words_match_inside_compound_words(env, monkeypatch):
+    """統括委員長の選択(2026-12-20)「照合を改める」。本番の一覧で、電気鍼(electroacupuncture)と cryocompression の RCT が、タイトルの介入語の規則で除外になっていた
+    (PMID 36325677、40828899、37883997)。D 群(検索式の介入語)は、語の途中から始まる場合も当たりにする。適格基準、AI への指示、規則の版は、変えない。
+    新しく当たる文献だけを、AI がタイトルスクリーニングで判定する(全てのタイトルの判定し直しは、起こらない)。言い換えで書かれた文献は、これまでどおり、担当の委員が確かめる。"""
+    import draft45, title_filter as tf, zipfile
+    EA = "Efficacy and safety of electroacupuncture for oxaliplatin-induced peripheral neuropathy in colorectal cancer patients: a single-blinded, randomized, sham-controlled trial."
+    BAO = "Health-Related Quality of Life in Cancer Survivors with Chemotherapy-Induced Peripheral Neuropathy: A Randomized Clinical Trial."
+    # (1) タイトルの介入語の規則: 複合語の中の介入語が当たる
+    assert tf.lacks_intervention("N5", EA) is None and tf.lacks_intervention("N3", "Electroacupuncture frequency for chemotherapy-induced neuropathy in breast cancer: a randomized controlled trial.") is None
+    assert tf.lacks_intervention("N1", "Cryocompression to Reduce Peripheral Neuropathy in Gynecologic Cancer: A Randomized Controlled Trial.") is None
+    # 言い換えのタイトルと、介入語がないタイトルは、これまでどおり除外
+    assert tf.lacks_intervention("N2", "Effects of a resistance training program on chemotherapy-induced peripheral neuropathy: a pilot randomized controlled trial.")["by"] == "介入語の規則"
+    assert tf.lacks_intervention("N5", BAO) == {"decision": "除外", "criterion": 0, "reason": "本CQの介入を評価していない", "basis": "タイトルにある検索式の介入語(acupuncture): 0件", "by": "介入語の規則"}
+    # (2) A・B・C 群、採用する語、除外する語は、語の先頭の一致のまま。D 群の語の末尾の規則(* の有無)も、変えない
+    assert tf.hits(tf.RULES["C"], "cisplatinum") == [] and tf.hits(["neuropath*"], "polyneuropathy") == [] and tf.hits(["neuropath*"], "neuropathic pain") == ["neuropath*"]
+    assert tf.hits_d(["acupunctur*"], "electroacupuncture (EA)") == ["acupunctur*"] and tf.hits_d(["aspirin"], "aspirins") == [] and tf.hits_d(["aspirin"], "nitroaspirin") == ["aspirin"]
+    # (3) 抄録の論理式((A OR (B AND C)) AND D)の D 群も、同じ照合
+    assert tf.screen("N5", "Electrical stimulation for chemotherapy-induced peripheral neuropathy", "Patients received electroacupuncture.")["decision"] == "採用候補"
+    # (4) 規則の説明と、手順書 時期①。適格基準、AI への指示、規則の版は、変えない
+    assert any(x.startswith("D 群(検索式の介入語)は、語の途中から始まる場合も当たり(複合語。例: acupunctur* は electroacupuncture に、compress* は cryocompression に当たる") for x in tf.RULES["照合の方法"]) and len(tf.RULES["照合の方法"]) == 5 and tf.TITLE["版"] == "2026-12-17"
+    m1 = re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(HERE, "..", "..", "manuals", "out", "4_手順書_時期1_一次スクリーニング.docx")).read("word/document.xml").decode("utf-8"))
+    assert "D群の語は、語の途中から始まる場合も当たりです(例: acupunctur* は electroacupuncture に、compress* は cryocompression に当たります)。" in m1
+    # (5) 本番の流れ: 介入語の規則で除外した記録がある文献のうち、新しく当たる文献だけを、AI が判定する
+    asked = []
+    monkeypatch.setattr(draft45, "screen_titles", lambda cq_title, rule, items, model_id=None: asked.append([it["pmid"] for it in items]) or {it["pmid"]: {"pmid": it["pmid"], "decision": "抄録へ"} for it in items})
+    old = {"decision": "除外", "criterion": 0, "reason": "本CQの介入を評価していない", "basis": "タイトルにある検索式の介入語(acupuncture): 0件", "by": "介入語の規則", "rule": "2026-12-17", "at": "2026-12-18T09:00:00+09:00"}
+    ex = {"decision": "除外", "reason": "本CQの介入を評価していない", "stage": "タイトル", "basis": old["basis"], "matched": {}}
+    def cand(pm, title, ai_title, s1, ab):
+        H.put("CAND", f"N5#{pm}", {"cq": "N5", "pmid": pm, "title": title, "authors": "A", "journal": "J", "year": "2023", "source": "検索(PubMed)", "search_id": "", "ai_title": ai_title, "ai_s1": s1}); H.put("ABS", f"N5#{pm}", {"abstract": ab})
+    X, Y, Z = "64000001", "64000002", "64000003"
+    cand(X, EA, old, ex, "Patients undergoing oxaliplatin-based chemotherapy were randomized to EA or sham acupuncture.")
+    cand(Y, "Acupuncture for chemotherapy-induced peripheral neuropathy: a randomized trial", {"decision": "抄録へ", "rule": "2026-12-17", "model": "m", "at": "2026-12-18T09:00:00+09:00"}, {"decision": "採用候補", "reason": "", "stage": "抄録", "basis": "", "matched": {}}, "Acupuncture versus usual care.")
+    cand(Z, BAO, old, ex, "Real acupuncture versus sham acupuncture versus usual care.")
+    assert [c["pmid"] for c in H.title_todo("N5")] == [X]                                                              # 判定済みの文献(Y)と、いまも介入語がない文献(Z)は、判定し直さない
+    r = call("POST", "/admin/ai-screen", {})[1]; assert asked == [[X]] and r["N5"]["title_pending"] == 1, (asked, r)
+    x, y, z = (H.get("CAND", f"N5#{p_}") for p_ in (X, Y, Z))
+    assert x["ai_title"]["decision"] == "抄録へ" and x["ai_title"].get("by") != "介入語の規則" and x["ai_title"]["rule"] == "2026-12-17" and x["ai_s1"]["decision"] == "採用候補" and x["ai_s1"]["matched"]["D"] == ["acupunctur*"]
+    assert y["ai_title"]["at"] == "2026-12-18T09:00:00+09:00" and y["ai_s1"]["decision"] == "採用候補" and z["ai_s1"] == ex and z["ai_title"]["by"] == "介入語の規則"
+    assert call("POST", "/admin/ai-screen", {})[1]["N5"]["title_pending"] == 0 and asked == [[X]]                       # 2回目は、AI を呼ばない

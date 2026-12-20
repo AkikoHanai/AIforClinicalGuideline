@@ -198,7 +198,8 @@
   "大文字と小文字を区別しない",
   "ハイフンは、空白と同じに扱う",
   "末尾が * の語は、語の先頭が一致すれば当たり(例: neuropath* は neuropathy、neuropathic)",
-  "* のない語は、語の全体が一致したときだけ当たり(例: platinum は platinum-based に当たり、cisplatinum には当たらない)"
+  "* のない語は、語の全体が一致したときだけ当たり(例: platinum は platinum-based に当たり、cisplatinum には当たらない)",
+  "D 群(検索式の介入語)は、語の途中から始まる場合も当たり(複合語。例: acupunctur* は electroacupuncture に、compress* は cryocompression に当たる。統括委員長の決定 2026-12-20)"
  ],
  "結果": {
   "採用候補": "タイトルスクリーニングで除外されず、タイトルと抄録が論理式に当たる",

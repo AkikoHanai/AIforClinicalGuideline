@@ -3008,7 +3008,7 @@ def title_rule_check(c):
     rows = []
     for cd, words in hit:
         ab = str(absd.get(cd["pmid"]) or "")
-        rows.append({**{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "title_words": words, "abstract_words": tf.hits(d, ab), "has_abstract": bool(ab.strip()),
+        rows.append({**{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "title_words": words, "abstract_words": tf.hits_d(d, ab), "has_abstract": bool(ab.strip()),
                      "trial_words": tf.hits(TRIAL_WORDS, cd.get("title", "")), "animal_words": tf.hits(tf.TITLE["除外する語"], cd.get("title", ""))})
     return {"cq": cid, "title": c["title"], "d": (tf.RULES.get("D_表示") or {}).get(cid) or "、".join(w.rstrip("*") for w in d[:4]), "rows": rows}
 
