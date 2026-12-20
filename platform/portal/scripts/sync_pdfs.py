@@ -242,6 +242,38 @@ def excluded_report(rows, out=print):
         out(f"  [確認] PMID {pm}({who})「{x.get('title', '')}」 項目: {'、'.join(y['cq_title'] for y in xs)}。除外理由: {reason or '記録なし'}。根拠の語句: {basis or '記録なし'}({by}{'、規則の版 ' + x['rule'] if x.get('rule') else ''})")
 
 
+RULE_LIST = "CIPNの語があり介入語の規則で除外になった文献.csv"; RULE_SHOW = 100
+
+
+def title_rule_report(tok, folder, out=print, dry=False):
+    """タイトルに CIPN の語があり、タイトルの介入語の規則(タイトルに、その項目の検索式の介入語がない文献は除外)で除外になった文献を、項目ごとにポータルから受け取り、
+    件数と、確かめる順の早い行を表示し、全件を一覧(CSV)に置く(統括委員長の選択 2026-12-20「一覧を作る」)。表示だけで、AI の結果も、委員の判定も、変えない。
+    表示する行: 抄録に、その項目の介入語があり、タイトルに試験の語(random、trial、controlled、pilot、phase)があり、タイトルに動物実験などの語がない文献(RULE_SHOW 件まで)。
+    以前の版のポータル(この一覧を返さない)では、何も表示しない。"""
+    import csv
+    cqs = tok.call("GET", "/cq"); got = []
+    for c in cqs if isinstance(cqs, list) else []:
+        r = tok.call("GET", f"/admin/title-rule-check/{c['id']}")
+        if not isinstance(r, dict) or "rows" not in r: return
+        got.append(r)
+    bare = lambda ws: [str(w).rstrip("*") for w in ws]   # 規則の語の末尾の「*」(前方一致の印)は、表示しない
+    rows = [{**x, "cq_title": r["title"], "d": r.get("d", ""), **{k: bare(x.get(k) or []) for k in ("title_words", "abstract_words", "trial_words", "animal_words")}} for r in got for x in r["rows"]]; n_pm = len({x["pmid"] for x in rows}); in_abs = {x["pmid"] for x in rows if x["abstract_words"]}
+    out(f"タイトルに CIPN の語があり、タイトルの介入語の規則で除外になった文献: {n_pm}件(項目ごとに数えると {len(rows)}件)。うち、抄録にその項目の介入語がある文献 {len(in_abs)}件" + (f"。一覧: {os.path.join(folder, RULE_LIST)}" if rows and not dry else ""))
+    if not rows: return
+    out("  項目ごと(件数。かっこ内は、抄録に介入語がある件数): " + "、".join(f"{r['title']} {len(r['rows'])}({sum(1 for x in r['rows'] if x['abstract_words'])})" for r in got if r["rows"]))
+    if not dry:
+        with open(os.path.join(folder, RULE_LIST), "w", encoding="utf-8-sig", newline="") as fh:
+            w = csv.writer(fh); w.writerow(["CQ・FRQ", "PMID", "著者", "発行年", "雑誌", "タイトル", "タイトルの CIPN の語", "抄録にある介入語", "抄録の有無", "タイトルの試験の語", "タイトルの動物実験などの語", "PubMed"])
+            for x in rows: w.writerow([x["cq_title"], x["pmid"], x["authors"], x["year"], x["journal"], x["title"], "、".join(x["title_words"]), "、".join(x["abstract_words"]), "あり" if x["has_abstract"] else "なし", "、".join(x["trial_words"]), "、".join(x["animal_words"]), f"https://pubmed.ncbi.nlm.nih.gov/{x['pmid']}/"])
+    groups = {}
+    for x in rows:
+        if x["abstract_words"] and x["trial_words"] and not x["animal_words"]: groups.setdefault(x["pmid"], []).append(x)
+    out(f"  担当の委員は、「スクリーニング・流れ図」の「AI 除外」で、採用または保留を選べます。下は、抄録に介入語があり、タイトルに試験の語(random、trial、controlled、pilot、phase)がある文献 {len(groups)}件" + (f"のうち、{RULE_SHOW}件(残りは、一覧のファイル)" if len(groups) > RULE_SHOW else "") + "です。")
+    for pm, xs in list(groups.items())[:RULE_SHOW]:
+        x = xs[0]; who = " ".join(t for t in (", ".join(str(x.get("authors", "")).split(", ")[:2]), str(x.get("year", "")), str(x.get("journal", ""))) if t)
+        out(f"  [確認] PMID {pm}({who})「{x.get('title', '')}」 項目: {'、'.join(y['cq_title'] for y in xs)}。抄録にある介入語: {'、'.join(dict.fromkeys(w for y in xs for w in y['abstract_words']))}")
+
+
 def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=None, sleep=time.sleep, out=print):
     """論文 PDF の用意を、1回分行う。folder: 共有ドライブのフォルダ「論文PDF」。戻り値: 件数の記録(対象の一覧を取得できないときは None)。"""
     import sync_drive
@@ -344,6 +376,7 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     out(f"  一覧の論文の PDF を、フォルダ「{folder}」に保存してください(ファイル名は、保存したときの名前のままでよい)。次の ./fetch.sh が、PDF の中の DOI・タイトルで一覧と照合して、ポータルに付けます。")
     out("  一覧の論文のページを、10件ずつブラウザに開くには: ./pdf_open.sh")
     excluded_report(d.get("ai_excluded_with_pdf"), out)
+    title_rule_report(tok, folder, out, dry)
     for x in odd: out("  [確認] " + x)
     for x in bad[:20]: out("  [NG] " + x)
     return {"remain": remain, "with_pdf": with_pdf, "need": n_need, "placed": placed, "auto": got, "shared": shared, "later": later, "odd": odd, "bad": bad, "list": lst if (r or {}).get("url") else "",

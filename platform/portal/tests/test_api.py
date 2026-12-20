@@ -3932,3 +3932,42 @@ def test_pdf_attached_papers_that_ai_now_excludes_are_listed_for_the_chair(env, 
     # 「論文」に登録した文献(委員の登録)は、AI の結果が除外でも、PDF の対象に残る。対象から外れた文献の一覧には、入れない(本番の出力 2026-12-20 の点検で見つけた: 一覧の定義と、対象の定義を、そろえる)
     p_ = H.get("PAPER", f"P1#{B}"); H.put("PAPER", f"P1#{B}", {**{k_: v for k_, v in p_.items() if k_ not in ("pk", "sk", "updated_at", "prepared")}, "registered_by": "元雄良治"})
     d2 = call("GET", "/admin/pdf-targets")[1]; assert [(x["cq"], x["pmid"]) for x in d2["ai_excluded_with_pdf"]] == [("P1", E), ("N1", B)] and d2["remain"] == 3 and d2["with_pdf"] == 3 and B in {x["pmid"] for x in d2["done"]}
+
+
+def test_cipn_titled_papers_excluded_by_the_intervention_word_rule_are_listed_for_the_chair(env, tmp_path):
+    """統括委員長の選択(2026-12-20)「一覧を作る」。本番の一覧に、CIPN に対する鍼治療の RCT(PMID 34390283。タイトルに acupuncture の語がない)が、
+    タイトルの介入語の規則(統括委員長の決定 2026-12-10)で除外になっていた。同じ規則で除外になった、タイトルに CIPN の語がある文献を、項目ごとに一覧にする。
+    委員が採用・保留と判定した文献、「論文」に登録した文献は、対象に残っているため、入れない。一覧は表示だけで、AI の結果と委員の判定を変えない。"""
+    import importlib, csv; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SPDF = importlib.import_module("sync_pdfs")
+    def cand(cq, pm, title, ab=""):
+        H.put("CAND", f"{cq}#{pm}", {"cq": cq, "pmid": pm, "title": title, "authors": "Bao T, Baser R, Chen C", "journal": "Oncologist", "year": "2021", "source": "検索(PubMed)", "ai_s1": {"decision": "除外"}})
+        if ab: H.put("ABS", f"{cq}#{pm}", {"abstract": ab})
+    A, B, C, D, E, F, G = (f"6300000{i}" for i in range(1, 8)); T1 = "Health-Related Quality of Life in Cancer Survivors with Chemotherapy-Induced Peripheral Neuropathy: A Randomized Clinical Trial."
+    AB = "Survivors with persistent CIPN were randomized to real acupuncture versus sham acupuncture versus usual care."
+    cand("N5", A, T1, AB); cand("N3", A, T1, AB)                                                                        # CIPN の語があり、介入語がない。抄録に介入語がある
+    cand("N5", B, "Duloxetine for chemotherapy-induced peripheral neuropathy: a randomized trial", "Duloxetine versus placebo.")   # 抄録に介入語がない
+    cand("N5", C, "Acupuncture for chemotherapy-induced peripheral neuropathy: a pilot trial", AB)                      # タイトルに介入語がある(規則の除外の外)
+    cand("N5", D, "Yoga in cancer survivors: a randomized trial", AB)                                                   # タイトルに CIPN の語がない
+    cand("N5", E, "Oxaliplatin neurotoxicity in mice: a controlled experiment", "Electroacupuncture, acupuncture in mice.")   # 動物実験の語がある
+    cand("N5", F, "Numbness after chemotherapy: a randomized trial", AB); H.put("SCR", f"N5#{F}#u1", {"cq": "N5", "pmid": F, "reviewer": "u1", "s1": {"decision": "保留"}})   # 委員が保留と判定
+    cand("N5", G, "Tingling after paclitaxel: a phase II trial", AB); H.put("PAPER", f"N5#{G}", {"cq": "N5", "pmid": G, "title": "x", "s3_key": "", "registered_by": "元雄良治"})   # 「論文」に登録
+    assert call("GET", "/admin/title-rule-check/N5", who=R1)[0] == 403 and call("GET", "/admin/title-rule-check/ZZ")[0] == 404
+    c, r = call("GET", "/admin/title-rule-check/N5"); rows = {x["pmid"]: x for x in r["rows"]}
+    assert c == 200 and (r["cq"], r["title"], r["d"]) == ("N5", "鍼灸による治療", "acupuncture") and sorted(rows) == [A, B, E]
+    assert rows[A] == {"pmid": A, "title": T1, "authors": "Bao T, Baser R, Chen C", "journal": "Oncologist", "year": "2021", "title_words": ["neuropath*"], "abstract_words": ["acupunctur*"], "has_abstract": True, "trial_words": ["random*", "trial*"], "animal_words": []}
+    assert rows[B]["abstract_words"] == [] and rows[E]["animal_words"] == ["mice"] and rows[E]["title_words"] == ["neurotox*"]
+    assert H.get("CAND", f"N5#{A}")["ai_s1"] == {"decision": "除外"}                                                    # 表示だけ(記録を変えない)
+    # fetch.sh の表示と、一覧のファイル(CSV)
+    class Tok:
+        def call(self, method, path, data=None): return call(method, path, data)[1]
+    folder = tmp_path / "論文PDF"; folder.mkdir(); out = []; SPDF.title_rule_report(Tok(), str(folder), out.append)
+    assert out[0].startswith("タイトルに CIPN の語があり、タイトルの介入語の規則で除外になった文献: 3件(項目ごとに数えると 4件)。うち、抄録にその項目の介入語がある文献 2件。一覧: ") and out[0].endswith("CIPNの語があり介入語の規則で除外になった文献.csv")
+    assert out[1] == "  項目ごと(件数。かっこ内は、抄録に介入語がある件数): 鍼灸による治療 3(2)、鍼灸による予防 1(1)" and "文献 1件です。" in out[2] and len(out) == 4
+    assert out[3] == f"  [確認] PMID {A}(Bao T, Baser R 2021 Oncologist)「{T1}」 項目: 鍼灸による治療、鍼灸による予防。抄録にある介入語: acupunctur"
+    got = list(csv.reader(open(folder / "CIPNの語があり介入語の規則で除外になった文献.csv", encoding="utf-8-sig")))
+    assert got[0][:3] == ["CQ・FRQ", "PMID", "著者"] and len(got) == 5 and [x[1] for x in got[1:]] == [A, B, E, A] and got[1][6:11] == ["neuropath", "acupunctur", "あり", "random、trial", ""] and got[3][10] == "mice" and got[1][11] == f"https://pubmed.ncbi.nlm.nih.gov/{A}/"
+    # 以前の版のポータル(この一覧を返さない)では、何も表示しない。表示だけの実行(dry)では、ファイルを置かない
+    class Old:
+        def call(self, method, path, data=None): return call("GET", "/cq")[1] if path == "/cq" else {"error": "方法が不正です"}
+    o2 = []; SPDF.title_rule_report(Old(), str(folder), o2.append); assert o2 == []
+    f2 = tmp_path / "dry"; f2.mkdir(); o3 = []; SPDF.title_rule_report(Tok(), str(f2), o3.append, dry=True); assert os.listdir(f2) == [] and "一覧: " not in o3[0] and len(o3) == 4

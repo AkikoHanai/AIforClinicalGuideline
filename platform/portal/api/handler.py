@@ -686,6 +686,11 @@ def route(method, parts, body, user):
         return mail_admin(method, parts, body, user)
     if head == "admin" and parts[1:2] in (["pdf-targets"], ["pdf-results"], ["pdf-list"]):
         return pdf_admin(method, parts, body, user)
+    if head == "admin" and parts[1:2] == ["title-rule-check"] and method == "GET":
+        # GET /admin/title-rule-check/<CQ>  タイトルに CIPN の語があり、タイトルの介入語の規則で除外になった文献(統括委員会。fetch.sh が、項目ごとに呼ぶ)
+        require(user, ROLE_ADMIN); c_ = get("CQ", parts[2]) if len(parts) > 2 else None
+        if not c_: return resp(404, {"error": "CQ・FRQ の記録は 0件です"})
+        return resp(200, title_rule_check(c_))
     if head == "admin" and parts[1:2] == ["seed"] and method == "POST":
         require(user, ROLE_ADMIN); return resp(200, seed(user))
     if head == "admin" and parts[1:2] == ["migrate-users"] and method == "POST":
@@ -2982,6 +2987,30 @@ def pdf_list_xlsx(d):
         for c in row: c.alignment = Alignment(vertical="top", wrap_text=c.column in (2, 7, 8, 9))
     w3.freeze_panes = "A3"
     buf = io.BytesIO(); wb.save(buf); return buf.getvalue()
+
+
+TRIAL_WORDS = ["random*", "trial*", "controlled", "pilot", "phase"]   # タイトルにある、臨床試験を示す語(fetch.sh の表示の順に使う。採否には使わない)
+
+
+def title_rule_check(c):
+    """タイトルに CIPN の語(規則の「採用する語」)があり、タイトルの介入語の規則(統括委員長の決定 2026-12-10)で除外になった文献の一覧(1つの項目。統括委員長の選択 2026-12-20「一覧を作る」)。
+    本番の一覧(2026-12-20)に、CIPN に対する鍼治療の RCT(PMID 34390283。タイトルに介入語がない)があったため、同じ規則で除外になった文献を、統括委員長が確かめる。
+    入れない文献: 委員が採用または保留と判定した文献、委員が直接加えた文献、「論文」に登録した文献(いずれも、対象に残っている)。表示だけで、AI の結果も、委員の判定も、変えない。
+    戻り値: {"cq", "title", "d": 介入語の表示, "rows": [{pmid, title, authors, journal, year, title_words: タイトルの CIPN の語, abstract_words: 抄録にある介入語, has_abstract, trial_words: タイトルの試験の語, animal_words: タイトルの除外する語}]}"""
+    import title_filter as tf
+    cid = c["id"]; cands, recs = screen_data(cid); reg = {p["pmid"] for p in query("PAPER", f"{cid}#") if not p.get("prepared")}; d = (tf.RULES.get("D") or {}).get(cid) or []; hit = []
+    for cd in cands:
+        if cd.get("direct") or cd["pmid"] in reg or not tf.lacks_intervention(cid, cd.get("title", "")): continue
+        words = tf.hits(tf.TITLE["採用する語"], cd.get("title", ""))
+        if not words or any((r.get(st) or {}).get("decision") in ("採用", "保留") for r in recs.get(cd["pmid"], []) for st in ("s1", "s2")): continue
+        hit.append((cd, words))
+    absd = ({a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cid}#")} if len(hit) > 25 else {cd["pmid"]: (get("ABS", f"{cid}#{cd['pmid']}") or {}).get("abstract", "") for cd, _ in hit})
+    rows = []
+    for cd, words in hit:
+        ab = str(absd.get(cd["pmid"]) or "")
+        rows.append({**{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "title_words": words, "abstract_words": tf.hits(d, ab), "has_abstract": bool(ab.strip()),
+                     "trial_words": tf.hits(TRIAL_WORDS, cd.get("title", "")), "animal_words": tf.hits(tf.TITLE["除外する語"], cd.get("title", ""))})
+    return {"cq": cid, "title": c["title"], "d": (tf.RULES.get("D_表示") or {}).get(cid) or "、".join(w.rstrip("*") for w in d[:4]), "rows": rows}
 
 
 def pdf_admin(method, parts, body, user):
