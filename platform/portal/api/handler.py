@@ -2890,7 +2890,7 @@ def pdf_targets(user=None, share=False, fill=0):
     share: 同じ文献の PDF が、ほかの項目にあるとき、置き場の中で写す。fill: PMC の番号の記録がない文献を、PubMed に問い合わせる件数の上限。"""
     rows = {}; by_cq = []; dropped = []; pmc = {x["sk"]: x for x in query("PMCID")}; auto = {x["sk"]: x for x in query("PDFAUTO")}; titles = {}
     for c in in_plan_order(query("CQ")):
-        cid = c["id"]; titles[cid] = c["title"]; cands, recs = screen_data(cid); papers = {p["pmid"]: p for p in query("PAPER", f"{cid}#")}; keys = pdf_keys(cid); keep = {}
+        cid = c["id"]; titles[cid] = c["title"]; cands, recs = screen_data(cid); papers = {p["pmid"]: p for p in query("PAPER", f"{cid}#")}; keys = pdf_keys(cid); keep = {}; out_ = []
         has = lambda p: bool(p and p.get("s3_key")) and (keys is None or p["s3_key"] in keys)
         for cd in cands:
             rs = recs.get(cd["pmid"], []); ai = (cd.get("ai_s1") or {}).get("decision", ""); r1 = stage_result(cd, rs, "s1")["decision"]; r2 = stage_result(cd, rs, "s2")["decision"]
@@ -2898,12 +2898,13 @@ def pdf_targets(user=None, share=False, fill=0):
             if ai == "除外" and not cd.get("direct") and not any((r.get(st) or {}).get("decision") in ("採用", "保留") for r in rs for st in ("s1", "s2")):   # AI の除外(委員が採用・保留と判定した文献は、残す)
                 if has(papers.get(cd["pmid"])):   # PDF を付けた後に、AI の一次スクリーニング(下書き)が除外になった文献(規則の版を改めて、タイトルを判定し直したときに生じる)。統括委員長が、一覧で確かめる
                     a1 = cd.get("ai_s1") or {}; t_ = cd.get("ai_title") or {}
-                    dropped.append({"cq": cid, "cq_title": c["title"], **{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "reason": str(a1.get("reason") or ""), "basis": str(a1.get("basis") or ""),
+                    out_.append({"cq": cid, "cq_title": c["title"], **{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "reason": str(a1.get("reason") or ""), "basis": str(a1.get("basis") or ""),
                                     "by": "タイトルの介入語の規則" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング", "rule": str(t_.get("rule") or ""), "at": str(t_.get("at") or "")})
                 continue
             keep[cd["pmid"]] = (cd, ai or "AI の結果の記録前")
         for pm, p_ in papers.items():
             if not p_.get("prepared") and pm not in keep: keep[pm] = (p_, "「論文」に登録")
+        dropped += [x for x in out_ if x["pmid"] not in keep]   # 「論文」に登録した文献は、AI の結果が除外でも、対象に残る(一覧に入れない)
         n_have = 0
         for pm, (cd, ai) in keep.items():
             r = rows.setdefault(pm, {"pmid": pm, "title": "", "authors": "", "journal": "", "year": "", "doi": "", "pmcid": "", "need": [], "have": [], "ai": []})

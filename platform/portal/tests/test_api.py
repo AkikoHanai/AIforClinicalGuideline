@@ -3929,3 +3929,6 @@ def test_pdf_attached_papers_that_ai_now_excludes_are_listed_for_the_chair(env, 
              fetch=lambda url: H.pdf_list_xlsx(call("GET", "/admin/pdf-targets")[1]), sleep=lambda s: None, out=out.append)
     assert any(x.startswith("PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 2件") for x in out) and sum(1 for x in out if x.startswith("  [確認] PMID 6200000")) == 2, out
     assert H.PDF_EXCLUDED_SHEET in openpyxl.load_workbook(str(folder / "PDFを入手する論文の一覧.xlsx")).sheetnames
+    # 「論文」に登録した文献(委員の登録)は、AI の結果が除外でも、PDF の対象に残る。対象から外れた文献の一覧には、入れない(本番の出力 2026-12-20 の点検で見つけた: 一覧の定義と、対象の定義を、そろえる)
+    p_ = H.get("PAPER", f"P1#{B}"); H.put("PAPER", f"P1#{B}", {**{k_: v for k_, v in p_.items() if k_ not in ("pk", "sk", "updated_at", "prepared")}, "registered_by": "元雄良治"})
+    d2 = call("GET", "/admin/pdf-targets")[1]; assert [(x["cq"], x["pmid"]) for x in d2["ai_excluded_with_pdf"]] == [("P1", E), ("N1", B)] and d2["remain"] == 3 and d2["with_pdf"] == 3 and B in {x["pmid"] for x in d2["done"]}
