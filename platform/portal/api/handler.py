@@ -3231,9 +3231,20 @@ def abs_round(cqid, user):
             single = bool(st.get("single")) and st.get("status") == "途中"; busy = int(st.get("busy", 0)) if st.get("status") == "途中" else 0
             batches = [todo[k:k + ABS_BATCH] for k in range(0, len(todo), ABS_BATCH)][:1 if single else ABS_PARALLEL]; t0 = time.time()
             absd = {cd["pmid"]: str((get("ABS", f"{cqid}#{cd['pmid']}") or {}).get("abstract", "")) for batch in batches for cd in batch}
+            READ = (ValueError, draft45.Truncated)   # AI の応答を読み取れない(形式の誤り、応答が途中で切れた)。AI を使えない誤り(権限、混雑など)とは、分けて扱う
+            ask_ai = lambda items: draft45.screen_abstracts(intervention_of(c["title"]), tf.TITLE, items)
             def one(batch):
-                ask = [cd for cd in batch if absd[cd["pmid"]].strip()]
-                try: return batch, (draft45.screen_abstracts(intervention_of(c["title"]), tf.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "abstract": absd[cd["pmid"]][:ABS_CHARS]} for cd in ask]) if ask else {}), None
+                ask = [{"pmid": cd["pmid"], "title": cd["title"], "abstract": absd[cd["pmid"]][:ABS_CHARS]} for cd in batch if absd[cd["pmid"]].strip()]
+                if not ask: return batch, {}, None
+                try: return batch, ask_ai(ask), None
+                except READ as ex0:   # 応答を読み取れないときは、1件ずつ判定する。それでも読み取れない文献は、「判定なし」として記録する(ABS_TRIES 回まで)。1件の文献のために、項目の全体を失敗にしない(本番の出力 2026-12-21)
+                    if len(ask) == 1: return batch, {ask[0]["pmid"]: {"unreadable": f"{type(ex0).__name__}: {ex0}"[:200]}}, None
+                    out = {}
+                    for it in ask:
+                        try: out.update(ask_ai([it]))
+                        except READ as ex: out[it["pmid"]] = {"unreadable": f"{type(ex).__name__}: {ex}"[:200]}
+                        except Exception as ex: return batch, None, ex
+                    return batch, out, None
                 except Exception as ex: return batch, None, ex
             if len(batches) == 1: results = [one(batches[0])]
             else:

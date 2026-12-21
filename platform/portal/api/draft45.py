@@ -37,6 +37,33 @@ def _json(text):
     return json.loads(m.group(0) if m else text)
 
 
+class Unreadable(ValueError):
+    """AI の応答を、指定の形式(JSON)として読み取れない。"""
+
+
+def _rows(text, key):
+    """AI の応答から、文献ごとの結果の一覧(key の配列)を読み取る。JSON として読めないときは、文献ごとの区切り({"pmid": ...})で分けて、項目を 1つずつ読み取る。
+    2026-12-21 の本番の出力: 抄録の判定の応答が JSON として読めず(JSONDecodeError: Expecting ':' delimiter)、2項目が失敗になった。根拠の語句の中に、引用符(")がそのまま入る応答を、読み取れるようにする。
+    どちらの方法でも 1件も読み取れないときは、Unreadable。"""
+    try:
+        out = _json(text)
+        if isinstance(out, dict) and isinstance(out.get(key), list): return [r for r in out[key] if isinstance(r, dict)]
+    except ValueError: pass
+    rows = []
+    for chunk in re.split(r'(?=\{\s*"pmid"\s*:)', str(text or ""))[1:]:
+        chunk = re.sub(r'[\s,\]\}`]*$', "", chunk) + "}"; r = {}
+        m = re.search(r'"pmid"\s*:\s*"?(\d+)"?', chunk); r["pmid"] = m.group(1) if m else None
+        m = re.search(r'"decision"\s*:\s*"([^"]*)"', chunk)
+        if m: r["decision"] = m.group(1)
+        m = re.search(r'"criterion"\s*:\s*"?(\d+)"?', chunk)
+        if m: r["criterion"] = int(m.group(1))
+        m = re.search(r'"basis"\s*:\s*"(.*?)"\s*(?:,\s*"(?:pmid|decision|criterion)"\s*:|\}\s*$)', chunk, re.S)   # 根拠の語句: 次の項目の名前、または、文献の区切りの直前の引用符まで
+        if m: r["basis"] = m.group(1).replace('\\"', '"').replace("\\n", " ")
+        if r["pmid"]: rows.append(r)
+    if not rows and not re.search(r'"%s"\s*:\s*\[\s*\]' % re.escape(key), str(text or "")): raise Unreadable(f"AI の応答を、指定の形式で読み取れない: {str(text or '')[:120]}")
+    return rows
+
+
 REPAIR = "書式の修復 1"   # 下書きの作り方の版(書式の修復)。変えると、以前に「下書きを作れなかった」文献を、もう一度試みる
 REPAIR_SYSTEM = "あなたは、JSON の書式の誤りだけを直す。値(文、数、ID)は、変えない。"
 
@@ -467,7 +494,9 @@ def screen_titles(cq_title, rule, items, model_id=None, mode=None, region=None):
     prompt = TITLE_PROMPT.format(cq_title=cq_title, inc=", ".join(rule["採用する語"]), inc_rule=rule["採用基準"], exc=", ".join(rule["除外する語"]),
                                  exc_rules="\n".join(f"{i + 1}. {t}" for i, t in enumerate(rule["除外基準"])), policy=rule["選別規則"], items=lines, n=len(rule["除外基準"]),
                                  criteria="\n".join(f"- {t}" for t in rule.get("適格基準") or []), extra="\n".join(f"- {t}" for t in rule.get("AI への指示") or []))
-    out = _json(converse(TITLE_SYSTEM, prompt, 4000, model_id, mode, region, read_timeout=110))
+    text = converse(TITLE_SYSTEM, prompt, 4000, model_id, mode, region, read_timeout=110)
+    try: out = _json(text)
+    except ValueError: out = {"exclude": _rows(text, "exclude")}   # JSON として読めない応答(根拠の語句の中の引用符など)は、文献ごとに読み取る
     res = {str(r.get("pmid")): {**r, "decision": "除外"} for r in (out.get("exclude") or []) if isinstance(r, dict)}
     res.update({str(r.get("pmid")): r for r in (out.get("results") or []) if isinstance(r, dict)})   # 以前の形式(全ての文献を返す)も受け付ける
     return {str(it["pmid"]): res.get(str(it["pmid"])) or {"pmid": str(it["pmid"]), "decision": "抄録へ"} for it in items}   # 返されなかった文献は、抄録へ(除外しない)
@@ -502,8 +531,8 @@ def screen_abstracts(cq_title, rule, items, model_id=None, mode=None, region=Non
     lines = "\n\n".join(f"PMID {it['pmid']}\nタイトル: {it['title']}\n抄録: {it['abstract']}" for it in items)
     prompt = ABS_PROMPT.format(cq_title=cq_title, exc_rules="\n".join(f"{i + 1}. {t}" for i, t in enumerate(rule["除外基準"])), items=lines, n=len(rule["除外基準"]),
                                criteria="\n".join(f"- {t}" for t in rule.get("適格基準") or []), extra="\n".join(f"- {t}" for t in rule.get("AI への指示") or []))
-    out = _json(converse(ABS_SYSTEM, prompt, 4000, model_id, mode, region, read_timeout=170))
-    return {str(r.get("pmid")): r for r in (out.get("results") or []) if isinstance(r, dict) and r.get("pmid") is not None}
+    rows = _rows(converse(ABS_SYSTEM, prompt, 4000, model_id, mode, region, read_timeout=170), "results")
+    return {str(r.get("pmid")): r for r in rows if r.get("pmid") is not None}
 
 
 CHECK_TITLES = [{"pmid": "1", "title": "Check item A: effect of an agent on neuropathy in a rat model"},

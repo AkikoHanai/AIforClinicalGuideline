@@ -82,6 +82,7 @@ def check_abstract_result(title, abstract, r, rule=TITLE):
     """AI の抄録の判定の結果 1件を検める。除外は、除外基準の番号(1〜)と、タイトルまたは抄録にその文字のままある根拠の語句がある場合に限る。
     採用候補は、AI の結果のまま受け取る(根拠の語句は、タイトルまたは抄録にあるものだけを残す)。それ以外(結果なし、検めを通らない除外)は「判定なし」とし、理由(note)を付ける。
     AI が返した語を、プログラムが別の結果に置き換えることは、しない(除外の検めを通らない結果を、採用候補にしない)。"""
+    if r.get("unreadable"): return {"decision": "判定なし", "criterion": 0, "reason": "", "basis": "", "note": f"AI の応答を、読み取れなかった({r['unreadable']})"}
     try: n = int(r.get("criterion") or 0)
     except (TypeError, ValueError): n = 0
     basis = _quote(r.get("basis")); found = len(basis) >= 3 and _norm(basis) in _norm(f"{title} \n {abstract}")

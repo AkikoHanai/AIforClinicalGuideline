@@ -67,6 +67,35 @@ def make_pdf(lines=None):
     buf = io.BytesIO(); w.write(buf); return buf.getvalue()
 
 
+def undefined_names(path):
+    """プログラムの中で参照していて、どこにも定義がない名前(実行すると NameError になる名前)の一覧。"""
+    import symtable, builtins
+    top = symtable.symtable(open(path, encoding="utf-8").read(), path, "exec"); defined = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__builtins__"}
+    def collect(t):
+        for s_ in t.get_symbols():
+            if t.get_type() == "module" and (s_.is_assigned() or s_.is_imported() or s_.is_namespace()): defined.add(s_.get_name())
+            if t.get_type() != "module" and s_.is_declared_global() and s_.is_assigned(): defined.add(s_.get_name())
+        for c_ in t.get_children(): collect(c_)
+    collect(top); bad = set()
+    def walk(t):
+        for s_ in t.get_symbols():
+            ref = s_.is_referenced() and ((s_.is_global() and not s_.is_parameter() and not s_.is_assigned() and not s_.is_imported()) if t.get_type() != "module" else not (s_.is_assigned() or s_.is_imported() or s_.is_namespace()))
+            if ref and s_.get_name() not in defined: bad.add((t.get_name(), s_.get_name()))
+        for c_ in t.get_children(): walk(c_)
+    walk(top); return sorted(bad)
+
+
+def test_programs_have_no_undefined_names(tmp_path):
+    """本番の出力(2026-12-21): ./member.sh が、定義のない名前(Tok)を呼び、委員の記録を読めなかった。ポータルの関数、統括委員長の Mac で動くスクリプト、検査のプログラムの全てで、
+    定義のない名前の参照を、0件にする(実行の経路を通るテストがない行の、書き誤りを見つける)。"""
+    import glob
+    root = os.path.join(HERE, "..", ".."); files = sorted(f for d in ("portal/api", "portal/scripts", "portal/infra", "governance", "scope", "tests", "portal/tests") for f in glob.glob(os.path.join(root, d, "*.py")))
+    assert len(files) >= 40 and any(f.endswith("admin_user.py") for f in files) and any(f.endswith("handler.py") for f in files)
+    bad = {os.path.relpath(f, root): undefined_names(f) for f in files}; assert not {k: v for k, v in bad.items() if v}, {k: v for k, v in bad.items() if v}
+    case = tmp_path / "case.py"; case.write_text("import os\ndef f(x):\n    y = x + 1\n    return zed(y) + os.sep\nclass C:\n    def top(self, name): return self.q + name + missing\nprint(Tok().call())\n", encoding="utf-8")
+    assert undefined_names(str(case)) == [("f", "zed"), ("top", "Tok"), ("top", "missing")]   # 検査が、定義のない名前を見つけること(関数の中、クラスの中、プログラムの直下)
+
+
 import draft45 as _D0; REAL_SCREEN_ABSTRACTS = _D0.screen_abstracts   # env が、結果を返さない模擬に置き換える前の関数(AI に渡す文を確かめるテストで使う)
 
 
@@ -409,7 +438,7 @@ def test_malformed_ai_output_is_repaired_once(monkeypatch, capsys):
     calls.clear(); monkeypatch.setattr(D, "converse", lambda system, prompt, max_tokens, model_id=None, **k: calls.append(system) or broken)
     with pytest.raises(J.JSONDecodeError): D.draft("牛車腎気丸", "p", "i", "CIPN", [{"id": "1-a001", "section": "abstract", "page": 0, "text": "t"}])
     assert calls == [D.SYSTEM, D.REPAIR_SYSTEM]                                                                                               # 直すのは 1回だけ
-    src = open(os.path.join(HERE, "..", "api", "draft45.py"), encoding="utf-8").read(); assert src.count("_ask_json(") == 5 and "_json(converse(TITLE_SYSTEM" in src   # SR-5、論文情報、SR-8、推奨文案の下書きで使う
+    src = open(os.path.join(HERE, "..", "api", "draft45.py"), encoding="utf-8").read(); assert src.count("_ask_json(") == 5 and "text = converse(TITLE_SYSTEM" in src and '_rows(text, "exclude")' in src and '_rows(converse(ABS_SYSTEM' in src   # SR-5、論文情報、SR-8、推奨文案の下書きで使う。タイトルスクリーニングと抄録の判定は、読めない応答を、文献ごとに読み取る(2026-12-21)
     rs = open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read(); assert "下書きを作れなかった文献があります" in rs and 'r.get("transient", True)' in rs and "AI の応答が、決められた形式でない" in rs
 
 
@@ -968,7 +997,19 @@ def test_admin_user_resolves_email_and_lists_pool_users(tmp_path, monkeypatch, c
         for u in us.values():   # どのアカウントにも、状態の行の下に、委員の記録の行が出る(確認コードの入力の前のアカウントを除く)
             if u["status"] != "UNCONFIRMED": assert f"  {u['email']}  {u['name']}  {'・'.join(u['groups']) or '(グループなし)'}\n      状態: {AU.user_state(u)}\n      {AU.member_state(u, ms)}" in h2, u
         assert "委員の記録" not in AU.users_help() and h2.count("\n      委員の記録") == len([u for u in us.values() if u["status"] != "UNCONFIRMED"])
-        src_au = open(os.path.join(HERE, "..", "scripts", "admin_user.py"), encoding="utf-8").read(); assert 'ms = Tok().call("GET", "/users")' in src_au and "print(users_help(ms))" in src_au   # --users は、ポータルの委員の記録を読んで、一覧に出す
+        # --users(./member.sh)は、ポータルの委員の記録を読んで、一覧に出す。処理を、実際に実行して確かめる
+        # (本番の出力 2026-12-21: 定義のない名前を呼び、「読めませんでした(NameError)」と表示した。以前のテストは、プログラムの文字の並びだけを確かめていた)
+        class TokM:
+            def call(self, m, p_, b=None): assert (m, p_) == ("GET", "/users"); return ms
+        class TokE:
+            def call(self, m, p_, b=None): return {"error": "403 統括委員会に限ります"}
+        class TokX:
+            def call(self, m, p_, b=None): raise RuntimeError("API の実行に失敗")
+        got = []; assert AU.users_report(TokM(), got.append) == ms and got == [h2]
+        got = []; assert AU.users_report(TokE(), got.append) is None and got[0] == "ポータルの委員の記録を、読めませんでした(403 統括委員会に限ります)。アカウントの状態だけを表示します。" and got[1] == AU.users_help()
+        got = []; assert AU.users_report(TokX(), got.append) is None and got[0] == "ポータルの委員の記録を、読めませんでした(RuntimeError: API の実行に失敗)。アカウントの状態だけを表示します。" and len(got) == 2
+        monkeypatch.setattr(AU, "token", lambda email=None: TokM()); got = []; AU.users_report(out=got.append); assert got == [h2]   # 指定がないときは、token() で、ポータルに接続する
+        src_au = open(os.path.join(HERE, "..", "scripts", "admin_user.py"), encoding="utf-8").read(); assert '    elif a[:1] == ["--users"]:\n        users_report()\n' in src_au
         # 設定した直後のログイン試験、大文字・小文字の違い、無効・未確認・メール未確認の利用者
         cl = cog.create_user_pool_client(UserPoolId=pool, ClientName="c", ExplicitAuthFlows=["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"])["UserPoolClient"]["ClientId"]; AU.OUT["ClientId"] = cl
         assert AU.login_test("akiko@example.ac.jp", "Abcdefghijkl1")[0] is True and AU.login_test("akiko@example.ac.jp", "Wrong-password1")[0] is False
@@ -4072,6 +4113,16 @@ def test_ai_reads_the_abstract_and_drafts_for_papers_without_a_formula_hit(env, 
     assert sorted(got) == ["1", "2"] and got["1"]["criterion"] == 4 and sent[0][0] == draft45.ABS_SYSTEM and "対象の CQ・FRQ の介入: 運動(" in sent[0][1] and "PMID 3\nタイトル: t3\n抄録: a3" in sent[0][1]
     for x in T["除外基準"] + T["適格基準"] + T["AI への指示"]: assert x in sent[0][1], x
     assert "適格性が不明な場合、迷う場合は、「採用候補」とする(全文を読む委員が判定する)。" in sent[0][1] and "対象の介入が、別の語で書かれている場合(対象の介入の一種、別の呼び方)は、対象の介入として扱う。" in sent[0][1]
+    # (2b) 応答の読み取り(本番の出力 2026-12-21: JSONDecodeError で、2項目が失敗になった)。根拠の語句の中に引用符がそのまま入る応答、前後に説明がある応答を、文献ごとに読み取る
+    raw = '判定の結果です。\n```json\n{"results": [{"pmid": "1", "decision": "除外", "criterion": 5, "basis": "the online intervention "Embrace Pain", "ACT" for survivors"}, {"pmid": "2", "decision": "採用候補", "basis": "painful CIPN"},\n {"pmid": "3", "basis": "a "b" c", "decision": "除外", "criterion": "2"}]}\n```'
+    with pytest.raises(ValueError): J.loads(raw[raw.index("{"):raw.rindex("}") + 1])
+    monkeypatch.setattr(draft45, "converse", lambda *a, **k: raw); got = REAL_SCREEN_ABSTRACTS("運動", T, [{"pmid": str(i), "title": "t", "abstract": "a"} for i in (1, 2, 3)])
+    assert got == {"1": {"pmid": "1", "decision": "除外", "criterion": 5, "basis": 'the online intervention "Embrace Pain", "ACT" for survivors'}, "2": {"pmid": "2", "decision": "採用候補", "basis": "painful CIPN"}, "3": {"pmid": "3", "decision": "除外", "criterion": 2, "basis": 'a "b" c'}}
+    assert draft45._rows('{"results": []}', "results") == [] and draft45._rows('{"exclude": []}', "exclude") == [] and issubclass(draft45.Unreadable, ValueError)
+    for junk in ("判定できません。", "", '{"other": 1}'):
+        with pytest.raises(draft45.Unreadable): draft45._rows(junk, "results")
+    monkeypatch.setattr(draft45, "converse", lambda *a, **k: '{"exclude": [{"pmid": "7", "criterion": 1, "basis": "the "rat" model"}]}')   # タイトルスクリーニングの応答も、同じ読み取り
+    assert draft45.screen_titles("運動", T, [{"pmid": "7", "title": 'Exercise in the "rat" model', "terms": {"採用する語": [], "除外する語": ["rat"]}}, {"pmid": "8", "title": "x", "terms": {"採用する語": [], "除外する語": []}}]) == {"7": {"pmid": "7", "criterion": 1, "basis": 'the "rat" model', "decision": "除外"}, "8": {"pmid": "8", "decision": "抄録へ"}}
     # (3) 結果の検め: 除外は、基準の番号と、タイトルか抄録にある根拠の語句がある場合だけ。検めを通らない除外を、採用候補に置き換えない(判定なし)
     chk = tf.check_abstract_result; TT = "Exercise trial"; AA = "Women were randomized to aerobic exercise. Cancer-related fatigue was the primary outcome."
     assert chk(TT, AA, {"decision": "除外", "criterion": 4, "basis": "“Cancer-related  fatigue was the primary outcome”..."}) == {"decision": "除外", "criterion": 4, "reason": T["除外基準"][3], "basis": "Cancer-related  fatigue was the primary outcome"}
@@ -4147,6 +4198,22 @@ def test_ai_reads_the_abstract_and_drafts_for_papers_without_a_formula_hit(env, 
     monkeypatch.setattr(draft45, "screen_abstracts", boom); x = call("POST", "/admin/abstract-screen", {"cq": "N2"})[1]
     assert (x["status"], x["left"]) == ("失敗", 1) and "model unavailable" in x["error"] and "ai_abs" not in H.get("CAND", f"N2#{K}") and call("GET", "/admin/ai-screen")[1]["N2"]["abs_status"] == "失敗"
     bad = RS.abstract_step(Tok(), sleep=lambda s_: None); assert len(bad) == 1 and bad[0].startswith("AI の抄録の判定 運動による予防: 失敗 RuntimeError: model unavailable(残り 1件)")
+    # (9b) AI の応答を読み取れないとき(形式の誤り、途中で切れた応答): 項目を失敗にせず、1件ずつ判定する。それでも読み取れない文献だけを「判定なし」とする(2回まで)
+    L1, L2, L3 = "64100011", "64100012", "64100013"
+    for pm, ab in ((L1, "Strength was measured; fatigue was the primary outcome."), (L2, "UNREADABLE even alone."), (L3, "Patients performed progressive resistance training.")):
+        cand(pm, f"Exercise study {pm}", ab); H.put("CAND", f"N2#{pm}", {**H.get("CAND", f"N2#{pm}"), "ai_title": {"decision": "抄録へ", "rule": T["版"]}, "ai_s1": {"decision": "判定なし", "reason": "", "stage": "", "basis": "", "matched": {}}})
+    H.table().delete_item(Key={"pk": "CAND", "sk": f"N2#{K}"}); calls = []
+    def flaky(cq_title, rule, items, model_id=None):
+        calls.append([it["pmid"] for it in items])
+        if len(items) > 1: raise J.JSONDecodeError("Expecting ':' delimiter", "x", 187)                       # 3件まとめた応答は、読み取れない
+        if "UNREADABLE" in items[0]["abstract"]: raise draft45.Truncated("応答が、上限の長さで途切れた")          # 1件でも読み取れない文献
+        return fake_abs(cq_title, rule, items)
+    monkeypatch.setattr(draft45, "screen_abstracts", flaky); x = call("POST", "/admin/abstract-screen", {"cq": "N2"})[1]; x2 = call("POST", "/admin/abstract-screen", {"cq": "N2"})[1]
+    assert calls == [[L1, L2, L3], [L1], [L2], [L3], [L2]] and (x["status"], x["left"], x.get("error", "")) == ("途中", 1, "") and x2["status"] == "完了", (calls, x, x2)
+    g = {pm: H.get("CAND", f"N2#{pm}") for pm in (L1, L2, L3)}; assert (g[L1]["ai_s1"]["decision"], g[L3]["ai_s1"]["decision"], g[L2]["ai_s1"]["decision"]) == ("除外", "採用候補", "判定なし")
+    assert g[L2]["ai_abs"]["tries"] == 2 and g[L2]["ai_abs"]["note"] == "AI の応答を、読み取れなかった(Truncated: 応答が、上限の長さで途切れた)" and call("GET", "/admin/ai-screen")[1]["N2"]["abs_status"] == "完了"
+    monkeypatch.setattr(draft45, "screen_abstracts", boom); cand(K, "Exercise and mood in survivors", "Mood was assessed."); H.put("CAND", f"N2#{K}", {**H.get("CAND", f"N2#{K}"), "ai_title": {"decision": "抄録へ", "rule": T["版"]}, "ai_s1": {"decision": "判定なし", "reason": "", "stage": "", "basis": "", "matched": {}}})
+    assert call("POST", "/admin/abstract-screen", {"cq": "N2"})[1]["status"] == "失敗"                          # AI を使えない誤りは、これまでどおり、失敗として記録する((11) は、この状態から始める)
     # (10) 画面: AI の結果の行に、タイトルからか、抄録を読んだ結果かと、根拠の語句を出す
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
     for s_ in ('a.stage === "抄録" ? "AI が抄録を読んだ結果" : "タイトルから"', "(AI が抄録を読んだ結果。根拠の語句: ${esc(a.basis)})", '件、除外 ${f.ai["除外"]}件', "は 0件。担当の委員が判定する文献)"): assert s_ in js, s_
@@ -4155,9 +4222,9 @@ def test_ai_reads_the_abstract_and_drafts_for_papers_without_a_formula_hit(env, 
     o1, m1_ = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("AI の抄録の判定")); assert o1 is False and m1_.startswith("AI の抄録の判定: 失敗した項目 運動による予防(残り 1件)。もう一度 ./setup_portal.sh を実行すると、残りを続けます。")
     monkeypatch.setattr(draft45, "screen_abstracts", fake_abs); assert RS.abstract_step(Tok(), sleep=lambda s_: None) == []
     sr = call("GET", "/admin/sr-status")[1]; tot = {k: sum(v["ai_abs"][k] for v in sr.values()) for k in ("採用候補", "除外")}; none = sum(v["ai"]["判定なし"] for v in sr.values()); noab = sum(v["no_abstract"] for v in sr.values())
-    o2, m2_ = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("AI の抄録の判定")); assert tot == {"採用候補": 1, "除外": 2} and noab == 1 and none >= 2
-    assert o2 is True and m2_ == f"AI の抄録の判定: 残り 0件。AI が抄録を読んで付けた下書き: 採用候補 1件、除外 2件。AI の結果が「判定なし」の文献 {none}件(うち、抄録がない文献 1件)"
-    out = capsys.readouterr().out; assert "。AI: 採用候補 " in out and "(うち、AI が抄録を読んだ結果: 採用候補 1、除外 2。判定なしのうち、抄録がない文献 1)、タイトルスクリーニングの残り 0、抄録の判定の残り 0" in out
+    o2, m2_ = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("AI の抄録の判定")); assert tot == {"採用候補": 2, "除外": 3} and noab == 1 and none >= 3
+    assert o2 is True and m2_ == f"AI の抄録の判定: 残り 0件。AI が抄録を読んで付けた下書き: 採用候補 2件、除外 3件。AI の結果が「判定なし」の文献 {none}件(うち、抄録がない文献 1件)"
+    out = capsys.readouterr().out; assert "。AI: 採用候補 " in out and "(うち、AI が抄録を読んだ結果: 採用候補 2、除外 3。判定なしのうち、抄録がない文献 1)、タイトルスクリーニングの残り 0、抄録の判定の残り 0" in out
     # (12) 手順書 時期①、用語の定義、決定の記録
     import zipfile; root = os.path.join(HERE, "..", ".."); doc = lambda p_: re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, p_)).read("word/document.xml").decode("utf-8"))
     m1 = doc("manuals/out/4_手順書_時期1_一次スクリーニング.docx"); g = doc("procedures/out/6_用語の定義.docx")

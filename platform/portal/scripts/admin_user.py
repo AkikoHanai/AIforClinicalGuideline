@@ -276,6 +276,19 @@ def users_help(members=None):
         f"利用者プール {OUT['UserPoolId']} に、利用者がいません。次で統括委員長の利用者を作ってください:\n  python3 platform/portal/scripts/admin_user.py <メールアドレス> 華井明子"
 
 
+def users_report(tok=None, out=print):
+    """アカウントの一覧(./member.sh)。ポータルの委員の記録(GET /users)を読み、アカウントごとに、状態と、委員の記録への登録の有無を表示する。
+    委員の記録を読めないときは、その理由を示し、アカウントの状態だけを表示する。
+    2026-12-21 の本番の出力: この処理が、定義のない名前(Tok)を呼び、「読めませんでした(NameError)」と表示した(AI の書き誤り。テストは、文字の並びだけを確かめていた)。"""
+    try:
+        ms = (tok or token()).call("GET", "/users")
+        if not isinstance(ms, list): out(f"ポータルの委員の記録を、読めませんでした({(ms or {}).get('error', ms) if isinstance(ms, dict) else ms})。アカウントの状態だけを表示します。"); ms = None
+    except Exception as e:
+        if type(e).__name__ == "Offline": raise
+        ms = None; out(f"ポータルの委員の記録を、読めませんでした({type(e).__name__}: {e})。アカウントの状態だけを表示します。")
+    out(users_help(ms)); return ms
+
+
 def resolve_email(email=None):
     """使う利用者のメールアドレスを決める。指定がなければ、保存済みのもの、なければ統括委員会の唯一の利用者。プールにいなければ、プールの利用者の一覧を示して止まる。"""
     if email is not None and not EMAIL_RE.fullmatch(email): sys.exit(f"メールアドレスの形ではありません: {email}")
@@ -410,9 +423,7 @@ if __name__ == "__main__":
     elif a[:1] == ["--outcomes"] and len(a) >= 2:
         outcomes(a[1], *(a[2:3]))
     elif a[:1] == ["--users"]:
-        try: ms = Tok().call("GET", "/users"); ms = ms if isinstance(ms, list) else None   # ポータルの委員の記録(アカウントの登録の有無を、一覧に出す)
-        except Exception as e: ms = None; print(f"ポータルの委員の記録を、読めませんでした({type(e).__name__})。アカウントの状態だけを表示します。")
-        print(users_help(ms))
+        users_report()
     elif a[:1] == ["--pre"] and len(a) in (2, 3, 4):
         pre_register(a[1], *(a[2:4]))
     elif a[:1] == ["--diagnose"]:
