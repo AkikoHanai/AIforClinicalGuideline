@@ -134,12 +134,37 @@ def run_in_portal(tok, wait=1200, sleep=None, ai_wait=None, workers=4):
             return f"AI のタイトルスクリーニング {title}: 回数の上限まで繰り返しましたが、残りがあります"
         import concurrent.futures as cf
         with cf.ThreadPoolExecutor(max(1, min(workers, len(pend)))) as pool: bad += [x for x in pool.map(work, pend) if x]
+    bad += abstract_step(tok, sleep, workers)
     st = tok.call("GET", "/admin/ai-screen") or {}
     for cq, n in ai.items():
         v = st.get(cq) or n
-        print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、タイトルから除外 {v['除外']}件" + (f"(タイトルスクリーニングの残り {v.get('left')}件)" if v.get("left") else ""))
+        print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、除外 {v['除外']}件" + (f"(タイトルスクリーニングの残り {v.get('left')}件)" if v.get("left") else "") + (f"(抄録の判定の残り {v.get('abs_left')}件)" if v.get("abs_left") else ""))
     if not ai: print("  AI の一次スクリーニング: 対象の文献がありません")
     return bad
+
+
+def abstract_step(tok, sleep, workers=4):
+    """AI の抄録の判定(統括委員長の選択 2026-12-21「下書きを付ける」): タイトルスクリーニングを通り、論理式に当たらない文献(これまで「判定なし」)に、AI が抄録を読んで、採用候補・除外の下書きを付ける。
+    このスクリプトが、項目ごとに、1回分ずつ、残りがなくなるまで呼ぶ(タイトルスクリーニングと同じ作り)。以前の版のポータル(抄録の判定の残りを返さない)では、何もしない。戻り値: 失敗の一覧。"""
+    st = tok.call("GET", "/admin/ai-screen") or {}
+    pend = [(cq, v.get("title", cq), int(v.get("abs_left") or 0)) for cq, v in (st.items() if isinstance(st, dict) else []) if isinstance(v, dict) and v.get("abs_left")]
+    if not pend: return []
+    print(f"  AI の抄録の判定: {len(pend)}項目、{sum(p[2] for p in pend)}件を判定します(同時に {min(workers, len(pend))}項目ずつ)")
+    def work(item):
+        cq, title, n0 = item
+        for _ in range(n0 // 8 * 2 + 10):   # 回数の上限(1回で 8件以上進む。検めを通らない結果の判定し直しと、混雑のときの繰り返しの分を足す)
+            try: r = tok.call("POST", "/admin/abstract-screen", {"cq": cq})
+            except Exception as ex:
+                if type(ex).__name__ == "Offline": raise   # AWS に接続できない(ネットワーク): 項目の失敗として数えず、全体を止める(admin_user.Offline)
+                return f"AI の抄録の判定 {title}: 失敗 {type(ex).__name__}: {ex}"[:400]
+            if not isinstance(r, dict) or not r.get("status"): return f"AI の抄録の判定 {title}: 失敗 {r}"[:400]
+            print(f"  抄録の判定 {title}: 残り {r.get('left', 0)}件(この回 {r.get('sec', 0)}秒、同時 {r.get('parallel', 1)}回)" + (f"。混雑のため、間を置いて続けます({r.get('error')})" if r["status"] == "途中" and r.get("error") else ""))
+            if r["status"] == "完了": return None
+            if r["status"] == "失敗": return f"AI の抄録の判定 {title}: 失敗 {r.get('error', '')}(残り {r.get('left', 0)}件)"
+            if r.get("error"): sleep(20)
+        return f"AI の抄録の判定 {title}: 回数の上限まで繰り返しましたが、残りがあります"
+    import concurrent.futures as cf
+    with cf.ThreadPoolExecutor(max(1, min(workers, len(pend)))) as pool: return [x for x in pool.map(work, pend) if x]
 
 
 def prepare_in_portal(tok, sleep=None, workers=4):

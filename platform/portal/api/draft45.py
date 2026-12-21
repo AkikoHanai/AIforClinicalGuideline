@@ -473,6 +473,39 @@ def screen_titles(cq_title, rule, items, model_id=None, mode=None, region=None):
     return {str(it["pmid"]): res.get(str(it["pmid"])) or {"pmid": str(it["pmid"]), "decision": "抄録へ"} for it in items}   # 返されなかった文献は、抄録へ(除外しない)
 
 
+# ---------- 抄録の判定(統括委員長の選択 2026-12-21「下書きを付ける」。タイトルスクリーニングを通り、論理式に当たらない文献。結果は下書きで、判定は委員が記録する) ----------
+ABS_SYSTEM = "あなたは、診療ガイドラインのシステマティックレビューで、文献のタイトルと抄録による一次スクリーニングの下書きを作る。与えられた規則だけに従う。JSON だけを返す。"
+ABS_PROMPT = """対象の CQ・FRQ の介入: {cq_title}(がん薬物療法に伴う末梢神経障害(CIPN)の予防または治療)
+
+除外基準:
+{exc_rules}
+
+除外基準の「適格基準」(全ての CQ・FRQ に共通。Scope):
+{criteria}
+
+次の各文献について、タイトルと抄録を読み、対象者、介入、効果の指標、研究デザインを、上の適格基準と照らして、「採用候補」または「除外」と判定してください。
+- 除外は、タイトルと抄録から、除外基準のどれか 1つに当たることが明確な場合に限る。
+{extra}
+- 対象の介入が、別の語で書かれている場合(対象の介入の一種、別の呼び方)は、対象の介入として扱う。
+- 適格性が不明な場合、迷う場合は、「採用候補」とする(全文を読む委員が判定する)。
+- 全ての文献に、判定の根拠の語句(basis。タイトルまたは抄録にある文字のまま、1か所、150字以内)を付ける。除外のときは、除外基準の番号(criterion)も付ける。
+
+文献(PMID、タイトル、抄録):
+{items}
+
+全ての文献を、次の形式の JSON で返す: {{"results": [{{"pmid": "...", "decision": "採用候補" または "除外", "criterion": 除外のときだけ 1〜{n}, "basis": "..."}}]}}"""
+
+
+def screen_abstracts(cq_title, rule, items, model_id=None, mode=None, region=None):
+    """items: [{{"pmid", "title", "abstract"}}] → {{pmid: {{"decision", "criterion", "basis"}}}}(AI が返した文献だけ)。検めは title_filter.check_abstract_result で行う。
+    rule: title_filter.TITLE(除外基準、適格基準、AI への指示は、タイトルスクリーニングと同じ文)。"""
+    lines = "\n\n".join(f"PMID {it['pmid']}\nタイトル: {it['title']}\n抄録: {it['abstract']}" for it in items)
+    prompt = ABS_PROMPT.format(cq_title=cq_title, exc_rules="\n".join(f"{i + 1}. {t}" for i, t in enumerate(rule["除外基準"])), items=lines, n=len(rule["除外基準"]),
+                               criteria="\n".join(f"- {t}" for t in rule.get("適格基準") or []), extra="\n".join(f"- {t}" for t in rule.get("AI への指示") or []))
+    out = _json(converse(ABS_SYSTEM, prompt, 4000, model_id, mode, region, read_timeout=170))
+    return {str(r.get("pmid")): r for r in (out.get("results") or []) if isinstance(r, dict) and r.get("pmid") is not None}
+
+
 CHECK_TITLES = [{"pmid": "1", "title": "Check item A: effect of an agent on neuropathy in a rat model"},
                 {"pmid": "2", "title": "Check item B: an agent for chemotherapy-induced peripheral neuropathy in patients with cancer: a randomized controlled trial"}]   # モデルの確認用のタイトル(文献ではない。記録しない)
 

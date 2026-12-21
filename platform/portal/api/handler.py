@@ -709,6 +709,11 @@ def route(method, parts, body, user):
         require(user, ROLE_ADMIN)
         if not get("CQ", str(body.get("cq") or "")): return resp(404, {"error": "該当する記録は 0件です"})
         return resp(200, title_round(str(body["cq"]), user))
+    if head == "admin" and parts[1:2] == ["abstract-screen"] and method == "POST":
+        # POST /admin/abstract-screen {"cq": "P1"}  AI の抄録の判定を、1回分だけ進める(タイトルスクリーニングの後。残りがなくなるまで、setup_portal.sh が繰り返し呼ぶ)
+        require(user, ROLE_ADMIN)
+        if not get("CQ", str(body.get("cq") or "")): return resp(404, {"error": "該当する記録は 0件です"})
+        return resp(200, abs_round(str(body["cq"]), user))
     if head == "admin" and parts[1:2] == ["prepare"] and method == "POST":
         # POST /admin/prepare {"cq": "P1"}  AI 採用候補の書類(「論文」への登録、抄録からの SR-5 の AI下書き)の用意を、1回分だけ進める(残りがなくなるまで、setup_portal.sh が繰り返し呼ぶ)
         require(user, ROLE_ADMIN)
@@ -2904,7 +2909,8 @@ def pdf_targets(user=None, share=False, fill=0):
                 if has(papers.get(cd["pmid"])):   # PDF を付けた後に、AI の一次スクリーニング(下書き)が除外になった文献(規則の版を改めて、タイトルを判定し直したときに生じる)。統括委員長が、一覧で確かめる
                     a1 = cd.get("ai_s1") or {}; t_ = cd.get("ai_title") or {}
                     out_.append({"cq": cid, "cq_title": c["title"], **{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "reason": str(a1.get("reason") or ""), "basis": str(a1.get("basis") or ""),
-                                    "by": "タイトルの介入語の規則" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング", "rule": str(t_.get("rule") or ""), "at": str(t_.get("at") or "")})
+                                    "by": ABS_BY if a1.get("by") == ABS_BY else "タイトルの介入語の規則" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング",
+                                    "rule": str((cd.get("ai_abs") or {}).get("rule") or "") if a1.get("by") == ABS_BY else str(t_.get("rule") or ""), "at": str((cd.get("ai_abs") or {}).get("at") or "") if a1.get("by") == ABS_BY else str(t_.get("at") or "")})
                 continue
             keep[cd["pmid"]] = (cd, ai or "AI の結果の記録前")
         for pm, p_ in papers.items():
@@ -3013,7 +3019,7 @@ def title_rule_check(c):
         rows.append({**{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "title_words": words, "abstract_words": tf.hits_d(d, ab), "has_abstract": bool(ab.strip()),
                      "trial_words": tf.hits(TRIAL_WORDS, cd.get("title", "")), "animal_words": tf.hits(tf.TITLE["除外する語"], cd.get("title", "")),
                      "ai": str(a1.get("decision") or ""), "reason": str(a1.get("reason") or ""), "basis": str(a1.get("basis") or ""),
-                     "by": "" if a1.get("decision") != "除外" else "タイトルの介入語の規則(AI の判定の前)" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング"})
+                     "by": ABS_BY if a1.get("by") == ABS_BY else "" if a1.get("decision") != "除外" else "タイトルの介入語の規則(AI の判定の前)" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング"})
     return {"cq": cid, "title": c["title"], "d": (tf.RULES.get("D_表示") or {}).get(cid) or "、".join(w.rstrip("*") for w in d[:4]), "rows": rows}
 
 
@@ -3119,16 +3125,23 @@ def ai_model_select(user, candidates, discover=False):
     return {"model": "", "tried": tried, "error": "全ての候補で、応答の取得に失敗しました"}
 
 
-def ai_screen(cqid, m, ai_title=None):
-    """AI の一次スクリーニングの結果(下書き)。タイトルスクリーニングで除外(タイトルに検索式の介入語も CIPN の語もない、または、タイトルから適格基準外が明確)なら「除外」。それ以外は、タイトルと抄録が論理式に当たれば「採用候補」、当たらなければ「判定なし」。
-    判定の記録は、委員が行う。"""
+def ai_screen(cqid, m, ai_title=None, ai_abs=None):
+    """AI の一次スクリーニングの結果(下書き)。タイトルスクリーニングで除外(タイトルに検索式の介入語も CIPN の語もない、または、タイトルから適格基準外が明確)なら「除外」。
+    それ以外は、タイトルと抄録が論理式に当たれば「採用候補」。当たらない文献は、AI が抄録を読んだ結果(ai_abs。採用候補 / 除外。統括委員長の選択 2026-12-21「下書きを付ける」)。
+    AI の抄録の判定の記録がない文献(抄録がない文献、AI の判定の前の文献、AI が検めを通る結果を返さなかった文献)は「判定なし」。判定の記録は、委員が行う。"""
     import title_filter
     dx = title_filter.lacks_intervention(cqid, m.get("title", ""))   # 介入語の規則は、現在の D 群で照合する(記録した結果でなく)
     if dx: return {"decision": "除外", "reason": dx["reason"], "stage": "タイトル", "basis": dx["basis"], "matched": {}}
     if (ai_title or {}).get("decision") == "除外" and ai_title.get("by") != "介入語の規則":
         return {"decision": "除外", "reason": ai_title.get("reason", ""), "stage": "タイトル", "basis": ai_title.get("basis", ""), "matched": {}}
-    r = title_filter.screen(cqid, m.get("title", ""), m.get("abstract", ""))
-    return {"decision": r["decision"], "reason": "", "stage": "抄録" if r["decision"] == "採用候補" else "", "basis": "", "matched": {g: v for g, v in r["matched"].items() if v}}
+    r = title_filter.screen(cqid, m.get("title", ""), m.get("abstract", "")); matched = {g: v for g, v in r["matched"].items() if v}
+    a = ai_abs or {}   # AI の抄録の判定は、いまの版の記録で、いまの抄録を読んだ結果だけを使う
+    if r["decision"] != "採用候補" and a.get("decision") in ("採用候補", "除外") and a.get("rule") == title_filter.ABSTRACT.get("版", "") and a.get("abs") == title_filter.abs_key(m.get("abstract", "")):
+        return {"decision": a["decision"], "reason": a.get("reason", ""), "stage": "抄録", "basis": a.get("basis", ""), "matched": matched, "by": ABS_BY}
+    return {"decision": r["decision"], "reason": "", "stage": "抄録" if r["decision"] == "採用候補" else "", "basis": "", "matched": matched}
+
+
+ABS_BY = "AI の抄録の判定"   # ai_s1 の by: AI が抄録を読んで付けた結果(論理式の印と区別する)
 
 
 TITLE_BATCH = 40   # 1回の AI の呼び出しで判定するタイトルの数
@@ -3172,7 +3185,7 @@ def title_round(cqid, user):
                     dx = title_filter.lacks_intervention(cqid, cd["title"])
                     t = {**(dx or title_filter.check_title_result(cd["title"], out.get(cd["pmid"]) or {})), "model": "" if dx else draft45.model_id(), "rule": title_filter.TITLE.get("版", ""), "at": now()}
                     ab = (get("ABS", f"{cqid}#{cd['pmid']}") or {}).get("abstract", "")
-                    table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_title = :t, ai_s1 = :a", ExpressionAttributeValues={":t": t, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": ab}, t)})
+                    table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_title = :t, ai_s1 = :a", ExpressionAttributeValues={":t": t, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": ab}, t, cd.get("ai_abs"))})
                 done += len(batch)
             if done: bump(cqid)
             rec = {"cq": cqid, "status": "途中", "done": prev + done, "left": len(todo) - done, "at": now(), "sec": int(time.time() - t0), "parallel": len(batches), "single": single or bool(errs), "busy": (busy + 1) if errs and not done else 0,
@@ -3187,6 +3200,78 @@ def title_round(cqid, user):
         return put("AISCR", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": prev, "left": len(title_todo(cqid)), "at": now()})
 
 
+ABS_BATCH = 8      # 1回の AI の呼び出しで判定する抄録の数
+ABS_PARALLEL = 4   # 1回の呼び出しで、同時に判定する回数の上限
+ABS_TRIES = 2      # AI が、検めを通る結果を返さなかった文献を、判定する回数の上限(この回数の後は「判定なし」のまま、担当の委員が判定する)
+ABS_CHARS = 6000   # AI に渡す抄録の長さの上限(抄録の記録の上限と同じ)
+
+
+def abs_todo(cqid):
+    """AI の抄録の判定がまだの文献: タイトルスクリーニングを通り(現在の版の記録があり、除外でない)、タイトルと抄録が論理式に当たらず(AI の結果が「判定なし」)、抄録がある文献。
+    AI が、検めを通る結果を ABS_TRIES 回返さなかった文献は、入れない。規則の版(title_filter.json の「抄録の判定」の「版」)が変わったとき、抄録が変わったときは、判定し直す
+    (その記録は、ai_screen が使わず、AI の結果が「判定なし」に戻るため、ここに入る)。"""
+    tf = __import__("title_filter"); tver = tf.TITLE.get("版", ""); ver = tf.ABSTRACT.get("版", "")
+    def need(c):
+        t = c.get("ai_title") or {}; a = c.get("ai_abs") or {}
+        if not t or t.get("rule", "") != tver or t.get("decision") == "除外" or tf.lacks_intervention(cqid, c["title"]): return False   # タイトルスクリーニングの前、または、タイトルから除外
+        if (c.get("ai_s1") or {}).get("decision") != "判定なし" or not c.get("has_abstract"): return False
+        return not (a.get("rule") == ver and a.get("decision") == "判定なし" and int(a.get("tries") or 0) >= ABS_TRIES)
+    return [c for c in query("CAND", f"{cqid}#") if c.get("source") in DB_SOURCES and c.get("title") and need(c)]
+
+
+def abs_round(cqid, user):
+    """AI の抄録の判定を、1回分だけ進める(最大 ABS_PARALLEL 回を同時に判定。各 ABS_BATCH 件)。戻り値: 状態の記録(AIABS。status: 途中 / 完了 / 失敗)。
+    作りは、title_round と同じ(自分自身を呼んで続けることをしない。続きは、setup_portal.sh が、残りがなくなるまで繰り返し呼ぶ。混雑のときは、次から 1回ずつ判定する)。
+    AI の結果は、title_filter.check_abstract_result で検める。結果は下書きで、判定は委員が記録する。"""
+    import title_filter as tf, time, concurrent.futures as cf
+    c = get("CQ", cqid); st = get("AIABS", cqid) or {}; prev = int(st.get("done", 0)); ver = tf.ABSTRACT.get("版", "")
+    try:
+        draft45 = ai_module(); todo = abs_todo(cqid)
+        if todo:
+            single = bool(st.get("single")) and st.get("status") == "途中"; busy = int(st.get("busy", 0)) if st.get("status") == "途中" else 0
+            batches = [todo[k:k + ABS_BATCH] for k in range(0, len(todo), ABS_BATCH)][:1 if single else ABS_PARALLEL]; t0 = time.time()
+            absd = {cd["pmid"]: str((get("ABS", f"{cqid}#{cd['pmid']}") or {}).get("abstract", "")) for batch in batches for cd in batch}
+            def one(batch):
+                ask = [cd for cd in batch if absd[cd["pmid"]].strip()]
+                try: return batch, (draft45.screen_abstracts(intervention_of(c["title"]), tf.TITLE, [{"pmid": cd["pmid"], "title": cd["title"], "abstract": absd[cd["pmid"]][:ABS_CHARS]} for cd in ask]) if ask else {}), None
+                except Exception as ex: return batch, None, ex
+            if len(batches) == 1: results = [one(batches[0])]
+            else:
+                with cf.ThreadPoolExecutor(len(batches)) as pool: results = list(pool.map(one, batches))
+            done = 0; errs = []
+            for batch, out, err in results:
+                if err is not None: errs.append(err); continue
+                for cd in batch:
+                    ab = absd[cd["pmid"]]; key = tf.abs_key(ab); old = cd.get("ai_abs") or {}; same = old.get("rule") == ver and old.get("abs") == key
+                    if ab.strip(): a = {**tf.check_abstract_result(cd["title"], ab, out.get(cd["pmid"]) or {}), "tries": (int(old.get("tries") or 0) if same else 0) + 1}
+                    else: a = {"decision": "判定なし", "criterion": 0, "reason": "", "basis": "", "note": "抄録の記録なし", "tries": ABS_TRIES}
+                    a = {**a, "model": draft45.model_id(), "rule": ver, "abs": key, "at": now()}
+                    table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_abs = :b, ai_s1 = :a", ExpressionAttributeValues={":b": a, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": ab}, cd.get("ai_title"), a)})
+                done += len(batch)
+            if done: bump(cqid)
+            rec = {"cq": cqid, "status": "途中", "done": prev + done, "left": len(abs_todo(cqid)) if done else len(todo), "at": now(), "sec": int(time.time() - t0), "parallel": len(batches), "single": single or bool(errs), "busy": (busy + 1) if errs and not done else 0,
+                   "error": f"{type(errs[0]).__name__}: {errs[0]}"[:300] if errs else ""}
+            if errs and (not all(type(e).__name__ in TRANSIENT for e in errs) or (len(batches) == 1 and rec["busy"] >= 3)): rec["status"] = "失敗"
+            if rec["left"] or rec["status"] == "失敗": return put("AIABS", cqid, rec)
+            st = rec
+        if st.get("done") and st.get("status") != "完了":
+            n = {k: 0 for k in ("採用候補", "除外", "判定なし")}
+            for cd in query("CAND", f"{cqid}#"):
+                a = cd.get("ai_abs") or {}
+                if a.get("rule") == ver and a.get("decision") in n: n[a["decision"]] += 1
+            audit(user, "AI の抄録の判定", cqid, f"AI が抄録を読んだ文献 {sum(n.values())}件: 採用候補 {n['採用候補']}件、除外 {n['除外']}件、判定なし {n['判定なし']}件(下書き。判定は委員が記録する)。モデル {draft45.model_id()}")
+        return put("AIABS", cqid, {"cq": cqid, "status": "完了", "done": int(st.get("done", 0)), "left": 0, "at": now(), "sec": int(st.get("sec") or 0), "parallel": int(st.get("parallel") or 1)})
+    except Exception as ex:
+        return put("AIABS", cqid, {"cq": cqid, "status": "失敗", "error": f"{type(ex).__name__}: {ex}"[:300], "done": prev, "left": len(abs_todo(cqid)), "at": now()})
+
+
+def run_abs_screen(ev):
+    """AI の抄録の判定を、残りがなくなるか、失敗するまで、同じ実行の中で繰り返す(手元の実行とテスト用。AWS では、setup_portal.sh が abs_round を 1回分ずつ呼ぶ)。"""
+    while True:
+        st = abs_round(ev["cq"], ev.get("user") or {"name": "system", "email": ""})
+        if st.get("status") != "途中": return {"ok": True}
+
+
 def run_title_screen(ev):
     """タイトルスクリーニング(AI)を、残りがなくなるか、失敗するまで、同じ実行の中で繰り返す(手元の実行とテスト用。AWS では、setup_portal.sh が title_round を 1回分ずつ呼ぶ)。"""
     while True:
@@ -3196,20 +3281,24 @@ def run_title_screen(ev):
 
 def ai_screen_all(user):
     """登録済みの文献(データベース検索の文献)の AI の一次スクリーニングを、現在の規則でやり直す(検索はやり直さない)。委員の判定の記録は変えない。
-    タイトルスクリーニングがまだの文献の数(title_pending)を返す。AWS では、タイトルスクリーニングを始めない(setup_portal.sh が、POST /admin/title-screen を、残りがなくなるまで繰り返し呼ぶ)。"""
+    タイトルスクリーニングがまだの文献の数(title_pending)と、AI の抄録の判定がまだの文献の数(abs_pending)を返す。AWS では、タイトルスクリーニングと抄録の判定を始めない
+    (setup_portal.sh が、POST /admin/title-screen と POST /admin/abstract-screen を、残りがなくなるまで繰り返し呼ぶ)。"""
     out = {}
     for c in in_plan_order(query("CQ")):
         cqid = c["id"]; absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}; n = {"採用候補": 0, "判定なし": 0, "除外": 0}; changed = 0
         for cd in query("CAND", f"{cqid}#"):
             if cd.get("source") not in DB_SOURCES or not cd.get("title"): continue
-            new = ai_screen(cqid, {"title": cd.get("title", ""), "abstract": absd.get(cd["pmid"], "")}, cd.get("ai_title"))
+            new = ai_screen(cqid, {"title": cd.get("title", ""), "abstract": absd.get(cd["pmid"], "")}, cd.get("ai_title"), cd.get("ai_abs"))
             n[new["decision"]] += 1
             if new != (cd.get("ai_s1") or {}):
                 table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_s1 = :a", ExpressionAttributeValues={":a": new}); changed += 1
         if changed: bump(cqid)
         pending = len(title_todo(cqid))
-        if pending and not FUNCTION: run_title_screen({"cq": cqid, "user": {"name": user.get("name", ""), "email": user.get("email", ""), "groups": list(user.get("groups", []))}})   # 手元の実行とテスト。AWS では、setup_portal.sh が POST /admin/title-screen を繰り返し呼ぶ(関数が自分自身を呼ばない)
-        if sum(n.values()): out[cqid] = {"title": c["title"], **n, "changed": changed, "title_pending": pending}
+        who = {"cq": cqid, "user": {"name": user.get("name", ""), "email": user.get("email", ""), "groups": list(user.get("groups", []))}}
+        if pending and not FUNCTION: run_title_screen(who)   # 手元の実行とテスト。AWS では、setup_portal.sh が POST /admin/title-screen を繰り返し呼ぶ(関数が自分自身を呼ばない)
+        abs_pending = len(abs_todo(cqid))   # AI の抄録の判定がまだの文献(タイトルスクリーニングが済んだ文献のうち)
+        if abs_pending and not FUNCTION: run_abs_screen(who)   # 手元の実行とテスト。AWS では、setup_portal.sh が POST /admin/abstract-screen を繰り返し呼ぶ
+        if sum(n.values()): out[cqid] = {"title": c["title"], **n, "changed": changed, "title_pending": pending, "abs_pending": abs_pending}
     return out
 
 
@@ -3235,7 +3324,7 @@ def redo_sr(user, version, old_queries=None):
         keep = [cd for cd in cands if cd["pmid"] in judged or cd["pmid"] in papers or cd.get("final")]; drop = [cd for cd in cands if cd not in keep]
         imps = [r for r in query("SCRIMP", f"{cqid}#") if r.get("source") in DB_SOURCES and r.get("search_id") not in member_sids]
         tot["member_searches"] += len(member_sids)
-        if not (srch or drop or imps or get("SEARCHRUN", cqid) or get("AISCR", cqid) or get("PREP", cqid)): continue
+        if not (srch or drop or imps or get("SEARCHRUN", cqid) or get("AISCR", cqid) or get("AIABS", cqid) or get("PREP", cqid)): continue
         with table().batch_writer() as bw:
             for r in srch: bw.delete_item(Key={"pk": "SEARCH", "sk": r["sk"]})
             for r in imps: bw.delete_item(Key={"pk": "SCRIMP", "sk": r["sk"]})
@@ -3244,7 +3333,7 @@ def redo_sr(user, version, old_queries=None):
                 if cd["pmid"] in prep:
                     bw.delete_item(Key={"pk": "PAPER", "sk": prep[cd["pmid"]]["sk"]})
                     for o in c.get("outcomes") or []: bw.delete_item(Key={"pk": "F45", "sk": f45_key(cqid, cd["pmid"], o, "AI")})
-            bw.delete_item(Key={"pk": "SEARCHRUN", "sk": cqid}); bw.delete_item(Key={"pk": "AISCR", "sk": cqid}); bw.delete_item(Key={"pk": "PREP", "sk": cqid})
+            bw.delete_item(Key={"pk": "SEARCHRUN", "sk": cqid}); bw.delete_item(Key={"pk": "AISCR", "sk": cqid}); bw.delete_item(Key={"pk": "AIABS", "sk": cqid}); bw.delete_item(Key={"pk": "PREP", "sk": cqid})
         bump(cqid); out[cqid] = {"title": c["title"], "searches": len(srch), "removed": len(drop), "kept": len(keep)}
         for k in ("searches", "removed", "kept"): tot[k] += out[cqid][k]
         audit(user, "SR のやり直し", cqid, f"{version}版。プログラムが登録した検索の記録 {len(srch)}件と、データベース検索の文献 {len(drop)}件を除いた。委員の判定または登録がある文献 {len(keep)}件は残した")
@@ -3253,7 +3342,8 @@ def redo_sr(user, version, old_queries=None):
 
 
 def sr_status():
-    """検索と文献の登録の確認(記録された件数だけ)。項目ごとに、検索計画の検索の記録、検索の件数、登録・重複の件数、以前の検索から残した文献、委員が追加した文献、AI の一次スクリーニングの件数。
+    """検索と文献の登録の確認(記録された件数だけ)。項目ごとに、検索計画の検索の記録、検索の件数、登録・重複の件数、以前の検索から残した文献、委員が追加した文献、AI の一次スクリーニングの件数
+    (ai。うち、AI が抄録を読んで付けた結果 ai_abs、「判定なし」のうち抄録がない文献 no_abstract、タイトルスクリーニングの残り title_left、抄録の判定の残り abs_left)。
     consistent: 検索計画の全ての検索に記録があり、検索の件数の合計 = 登録 + 重複(+ PMID でない行)で、以前の検索から残した文献が、全て、委員の判定または登録がある文献であること。"""
     out = {}
     for c in in_plan_order(query("CQ")):
@@ -3264,25 +3354,28 @@ def sr_status():
         cands = query("CAND", f"{cqid}#"); db = [cd for cd in cands if cd.get("source") in DB_SOURCES]; sr_ids = {r["id"] for r in allsr}
         judged = {r["pmid"] for r in query("SCR", f"{cqid}#")} | {p["pmid"] for p in member_papers(query("PAPER", f"{cqid}#"))}
         kept = [cd for cd in db if cd.get("search_id") not in sr_ids]; kept_bare = [cd["pmid"] for cd in kept if cd["pmid"] not in judged and not cd.get("final")]
-        ai = {k: sum(1 for cd in db if (cd.get("ai_s1") or {}).get("decision") == k) for k in ("採用候補", "判定なし", "除外")}; st = get("AISCR", cqid) or {}
+        ai = {k: sum(1 for cd in db if (cd.get("ai_s1") or {}).get("decision") == k) for k in ("採用候補", "判定なし", "除外")}; st = get("AISCR", cqid) or {}; sa = get("AIABS", cqid) or {}
+        by_abs = {k: sum(1 for cd in db if (cd.get("ai_s1") or {}).get("by") == ABS_BY and cd["ai_s1"].get("decision") == k) for k in ("採用候補", "除外")}   # うち、AI が抄録を読んで付けた結果
         out[cqid] = {"title": c["title"], "plan": len(plan), "searched": len({r.get("plan_id") for r in cur}), "hits": hits, "added": added, "duplicates": dup, "invalid": bad,
                      "db": len(db), "db_current": sum(1 for cd in db if cd.get("search_id") in cur_ids), "db_other_search": sum(1 for cd in db if cd.get("search_id") in sr_ids - cur_ids), "other_searches": len(other_sr),
-                     "kept": len(kept), "kept_without_record": sorted(kept_bare)[:20], "non_db": len(cands) - len(db), "ai": ai, "title_left": len(title_todo(cqid)), "title_status": st.get("status", ""), **prep_counts(cqid, c),
+                     "kept": len(kept), "kept_without_record": sorted(kept_bare)[:20], "non_db": len(cands) - len(db), "ai": ai, "ai_abs": by_abs, "no_abstract": sum(1 for cd in db if (cd.get("ai_s1") or {}).get("decision") == "判定なし" and not cd.get("has_abstract")),
+                     "title_left": len(title_todo(cqid)), "title_status": st.get("status", ""), "abs_left": len(abs_todo(cqid)), "abs_status": sa.get("status", ""), **prep_counts(cqid, c),
                      "consistent": len({r.get("plan_id") for r in cur}) == len(plan) and hits == added + dup + bad and not kept_bare}
     return out
 
 
 def ai_screen_status():
-    """タイトルスクリーニング(AI)の状態と、AI の一次スクリーニングの件数。"""
+    """タイトルスクリーニング(AI)と、AI の抄録の判定の状態と、AI の一次スクリーニングの件数。"""
     out = {}
     for c in in_plan_order(query("CQ")):
-        cqid = c["id"]; st = get("AISCR", cqid)
+        cqid = c["id"]; st = get("AISCR", cqid); sa = get("AIABS", cqid) or {}
         if not st: continue
         n = {"採用候補": 0, "判定なし": 0, "除外": 0}
         for cd in query("CAND", f"{cqid}#"):
             d = (cd.get("ai_s1") or {}).get("decision")
             if d in n: n[d] += 1
-        out[cqid] = {"title": c["title"], "status": st.get("status"), "error": st.get("error", ""), "left": len(title_todo(cqid)), "sec": int(st.get("sec") or 0), "parallel": int(st.get("parallel") or 1), **n}
+        out[cqid] = {"title": c["title"], "status": st.get("status"), "error": st.get("error", ""), "left": len(title_todo(cqid)), "sec": int(st.get("sec") or 0), "parallel": int(st.get("parallel") or 1),
+                     "abs_status": sa.get("status", ""), "abs_error": sa.get("error", ""), "abs_left": len(abs_todo(cqid)), **n}
     return out
 
 

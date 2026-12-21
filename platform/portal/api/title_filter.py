@@ -34,6 +34,7 @@ def screen(cqid, title, abstract, rules=RULES):
 
 
 TITLE = RULES["タイトルスクリーニング"]
+ABSTRACT = RULES["抄録の判定"]   # AI が抄録を読んで付ける下書き(統括委員長の選択 2026-12-21「下書きを付ける」)。除外基準、適格基準、AI への指示は、TITLE の文を使う
 D_REASON = "本CQの介入を評価していない"   # タイトルに、検索式の介入語(D 群)も CIPN の語もない文献の除外理由(スクリーニングの除外理由の選択肢にある文)
 
 
@@ -62,3 +63,30 @@ def check_title_result(title, r, rule=TITLE):
     if r.get("decision") == "除外" and 1 <= n <= len(rule["除外基準"]) and len(basis) >= 3 and _norm(basis) in _norm(title):
         return {"decision": "除外", "criterion": n, "reason": rule["除外基準"][n - 1], "basis": basis[:200]}
     return {"decision": "抄録へ", "criterion": 0, "reason": "", "basis": ""}
+
+
+def abs_key(abstract):
+    """抄録の内容の印(AI が読んだ抄録と、いまの抄録が同じかを、照合する)。"""
+    import hashlib
+    return hashlib.sha1(_norm(abstract).encode("utf-8")).hexdigest()[:12]
+
+
+def _quote(s):
+    """AI が返した根拠の語句から、前後の引用符と、前後の省略の印を除く。"""
+    s = str(s or "").strip()
+    for _ in range(3): s = re.sub(r"^(\.\.\.|…)+|(\.\.\.|…)+$", "", s).strip().strip("\"'“”‘’「」『』").strip()
+    return s
+
+
+def check_abstract_result(title, abstract, r, rule=TITLE):
+    """AI の抄録の判定の結果 1件を検める。除外は、除外基準の番号(1〜)と、タイトルまたは抄録にその文字のままある根拠の語句がある場合に限る。
+    採用候補は、AI の結果のまま受け取る(根拠の語句は、タイトルまたは抄録にあるものだけを残す)。それ以外(結果なし、検めを通らない除外)は「判定なし」とし、理由(note)を付ける。
+    AI が返した語を、プログラムが別の結果に置き換えることは、しない(除外の検めを通らない結果を、採用候補にしない)。"""
+    try: n = int(r.get("criterion") or 0)
+    except (TypeError, ValueError): n = 0
+    basis = _quote(r.get("basis")); found = len(basis) >= 3 and _norm(basis) in _norm(f"{title} \n {abstract}")
+    if r.get("decision") == "除外":
+        if 1 <= n <= len(rule["除外基準"]) and found: return {"decision": "除外", "criterion": n, "reason": rule["除外基準"][n - 1], "basis": basis[:200]}
+        return {"decision": "判定なし", "criterion": 0, "reason": "", "basis": "", "note": "AI の除外の結果に、除外基準の番号、または、タイトルか抄録にある根拠の語句がない"}
+    if r.get("decision") == "採用候補": return {"decision": "採用候補", "criterion": 0, "reason": "", "basis": basis[:200] if found else ""}
+    return {"decision": "判定なし", "criterion": 0, "reason": "", "basis": "", "note": "AI の結果なし"}

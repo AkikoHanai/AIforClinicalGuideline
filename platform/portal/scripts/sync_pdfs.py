@@ -227,17 +227,24 @@ def attach(tok, pmid, cqs, data, source, put):
     return n, bad
 
 
+EX_SHOW = 40   # 「PDF を付けた後に、AI が除外とした文献」のうち、画面に並べる行の上限(全件は、一覧のシート)
+
+
 def excluded_report(rows, out=print):
     """統括委員長が PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献を、1件ずつ表示する(統括委員長の選択 2026-12-18「一覧を作る」)。
-    規則の版を改めると、AI が全てのタイトルを判定し直し、以前は残した文献を除外にすることがある。統括委員長が、タイトルと除外理由を見て、確かめる。
+    規則の版を改めると、AI が全てのタイトルを判定し直し、以前は残した文献を除外にすることがある。AI が抄録を読んで除外とした文献(以前は「判定なし」で、対象に入っていた文献)も、ここに出る。
+    統括委員長が、タイトルと除外理由を見て、確かめる。判定の方法ごとの件数を示し、EX_SHOW 行までを並べる。
     rows: ポータルが返す一覧(項目ごと)。以前の版のポータル(一覧を返さない)では None で、何も表示しない。同じ文献・同じ理由の行は、項目をまとめて 1行にする。"""
     if rows is None: return
     out(f"PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: {len({x['pmid'] for x in rows})}件(項目ごとに数えると {len(rows)}件)" + (f"。一覧: 「{LIST_NAME}」のシート「PDFがありAIが除外とした文献」" if rows else ""))
     if not rows: return
-    out("  担当の委員は、「スクリーニング・流れ図」の「AI 除外」で、採用または保留を選べます。下の行で、除外が適切かを確かめてください。")
+    how = {}
+    for x in rows: how[x.get("by", "")] = how.get(x.get("by", ""), 0) + 1
+    out("  判定の方法ごと(項目ごとに数えた件数): " + "、".join(f"{k or '記録なし'} {v}件" for k, v in how.items()) + "。担当の委員は、「スクリーニング・流れ図」の「AI 除外」で、採用または保留を選べます。下の行で、除外が適切かを確かめてください。")
     groups = {}
     for x in rows: groups.setdefault((x["pmid"], x.get("reason", ""), x.get("basis", ""), x.get("by", "")), []).append(x)
-    for (pm, reason, basis, by), xs in groups.items():
+    if len(groups) > EX_SHOW: out(f"  下は、{EX_SHOW}行です。残り {len(groups) - EX_SHOW}行は、一覧のシートにあります。")
+    for (pm, reason, basis, by), xs in list(groups.items())[:EX_SHOW]:
         x = xs[0]; who = " ".join(t for t in (", ".join(str(x.get("authors", "")).split(", ")[:2]), str(x.get("year", "")), str(x.get("journal", ""))) if t)
         out(f"  [確認] PMID {pm}({who})「{x.get('title', '')}」 項目: {'、'.join(y['cq_title'] for y in xs)}。除外理由: {reason or '記録なし'}。根拠の語句: {basis or '記録なし'}({by}{'、規則の版 ' + x['rule'] if x.get('rule') else ''})")
 

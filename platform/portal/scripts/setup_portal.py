@@ -61,7 +61,9 @@ def verify(tok):
     for v in sr.values():
         print(f"  {v['title']}: 検索 {v['searched']}件(検索計画 {v['plan']}件。件数の合計 {v['hits']})→ 登録 {v['added']}件、重複 {v['duplicates']}件" + (f"、PMID でない行 {v['invalid']}件" if v.get("invalid") else "")
               + f"。スクリーニングの対象: データベース検索 {v['db']}件(うち、以前の検索から残した文献 {v['kept']}件、委員が記録した検索の文献 {v['db_other_search']}件)、委員が追加した文献 {v['non_db']}件"
-              + f"。AI: 採用候補 {v['ai']['採用候補']}、判定なし {v['ai']['判定なし']}、タイトルから除外 {v['ai']['除外']}、タイトルスクリーニングの残り {v['title_left']}"
+              + f"。AI: 採用候補 {v['ai']['採用候補']}、判定なし {v['ai']['判定なし']}、除外 {v['ai']['除外']}"
+              + (f"(うち、AI が抄録を読んだ結果: 採用候補 {v['ai_abs']['採用候補']}、除外 {v['ai_abs']['除外']}。判定なしのうち、抄録がない文献 {v.get('no_abstract', 0)})" if "ai_abs" in v else "")
+              + f"、タイトルスクリーニングの残り {v['title_left']}" + (f"、抄録の判定の残り {v['abs_left']}" if "abs_left" in v else "")
               + (f"。【確認】委員の判定も登録もないのに残っている文献: PMID {', '.join(v['kept_without_record'])}" if v.get("kept_without_record") else ""))
     ng = [v["title"] for v in sr.values() if not v.get("consistent")]; left = sum(v.get("title_left", 0) for v in sr.values())
     out.append((bool(sr) and not ng, f"検索と文献の登録: {len(sr)}項目。検索の件数の合計 {sum(v['hits'] for v in sr.values())} = 登録 {sum(v['added'] for v in sr.values())} + 重複 {sum(v['duplicates'] for v in sr.values())}"
@@ -71,6 +73,13 @@ def verify(tok):
     if failed: out.append((False, f"タイトルスクリーニング: 失敗した項目 {'、'.join(failed)}。もう一度 ./setup_portal.sh を実行すると、残りを続けます。上の「失敗」の行を、そのまま貼ってください"))
     elif left: out.append((None, f"タイトルスクリーニング: 残り {left}件(" + "、".join(f"{v['title']} {v['title_left']}件" for v in sr.values() if v.get("title_left")) + ")。文献の登録は済んでいます。もう一度 ./setup_portal.sh を実行すると、続きから判定します"))
     else: out.append((bool(sr), "タイトルスクリーニング: 残り 0件"))
+    # AI の抄録の判定(統括委員長の選択 2026-12-21「下書きを付ける」): タイトルスクリーニングと同じ扱い(残りがなければ OK。残りがあり、失敗の記録がなければ、途中)
+    if any("abs_left" in v for v in sr.values()):
+        aleft = sum(v.get("abs_left", 0) for v in sr.values()); afail = [f"{v['title']}(残り {v['abs_left']}件)" for v in sr.values() if v.get("abs_left") and v.get("abs_status") == "失敗"]
+        tot = {k: sum((v.get("ai_abs") or {}).get(k, 0) for v in sr.values()) for k in ("採用候補", "除外")}; none = sum(v["ai"]["判定なし"] for v in sr.values()); noab = sum(v.get("no_abstract", 0) for v in sr.values())
+        if afail: out.append((False, f"AI の抄録の判定: 失敗した項目 {'、'.join(afail)}。もう一度 ./setup_portal.sh を実行すると、残りを続けます。上の「失敗」の行を、そのまま貼ってください"))
+        elif aleft: out.append((None, f"AI の抄録の判定: 残り {aleft}件(" + "、".join(f"{v['title']} {v['abs_left']}件" for v in sr.values() if v.get("abs_left")) + ")。もう一度 ./setup_portal.sh を実行すると、続きから判定します"))
+        else: out.append((True, f"AI の抄録の判定: 残り 0件。AI が抄録を読んで付けた下書き: 採用候補 {tot['採用候補']}件、除外 {tot['除外']}件。AI の結果が「判定なし」の文献 {none}件(うち、抄録がない文献 {noab}件)"))
     # 採用候補の書類の用意(「論文」への登録と、抄録からの SR-5 の AI下書き): 残りがなければ OK。残りがあり、失敗の記録がなければ、途中(None)
     for v in sr.values():
         if v.get("prep_targets"): print(f"  {v['title']}: 書類を先に用意する文献 {v['prep_targets']}件(SR-5 の下書きあり {v.get('prep_ready', 0)}件、抄録がない文献 {v.get('prep_no_abstract', 0)}件、下書きを作れなかった文献 {v.get('prep_failed', 0)}件、残り {v.get('prep_left', 0)}件)。"

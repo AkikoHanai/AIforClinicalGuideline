@@ -617,7 +617,7 @@
       const flowHtml = `<div class="flow">
         ${box("データベース検索で得た文献", f.db_hits, Object.entries(f.by_db).map(([k, v]) => `${esc(k)} ${v}件`).join("、") || "検索の記録なし")}<div></div>${box("その他の情報源から加えた文献", f.cand_other)}
         <div class="farrow">↓</div><div></div><div class="farrow">↓</div>
-        ${box("スクリーニングの対象として登録した文献", f.cands, `データベース検索 ${f.cand_db}件、その他の情報源 ${f.cand_other}件。重複のため除いた文献 ${f.duplicates}件` + (aiN ? `<br>AI の一次スクリーニング(下書き): 採用候補 ${f.ai["採用候補"]}件、判定なし ${f.ai["判定なし"]}件、タイトルから除外 ${f.ai["除外"]}件` : ""), "fwide")}
+        ${box("スクリーニングの対象として登録した文献", f.cands, `データベース検索 ${f.cand_db}件、その他の情報源 ${f.cand_other}件。重複のため除いた文献 ${f.duplicates}件` + (aiN ? `<br>AI の一次スクリーニング(下書き): 採用候補 ${f.ai["採用候補"]}件、判定なし ${f.ai["判定なし"]}件、除外 ${f.ai["除外"]}件` : ""), "fwide")}
         <div class="farrow">↓</div><div></div><div></div>
         ${box("一次スクリーニング(タイトル・抄録)の対象", f.s1_target, `採用 ${f.s1_include}件、保留 ${f.s1_hold}件、結果なし ${f.s1_open}件(うち不一致 ${f.s1_conflict}件)`)}<div class="farrow">→</div>${box("一次で除外した文献", f.s1_exclude)}
         <div class="farrow">↓</div><div></div><div></div>
@@ -631,8 +631,11 @@
         return `<td class="w">${d.reviewer ? `<div>自分: ${sel(opts, cur.decision || "", `data-dec="${st}"`, true)} <select class="sm${cur.decision === "除外" ? "" : " hidden"}" data-reason="${st}"><option value="">(除外理由)</option>${d.reasons.filter((o) => st === "s2" || !d.reasons_s2_only.includes(o)).map((o) => `<option ${o === cur.reason ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>` : ""}
           ${st === "s2" ? ((d.pdf || []).includes(p.pmid) ? `<div><button data-pdf="${esc(p.pmid)}">PDF を開く</button></div>` : '<div class="small">PDF の用意の前。全文が必要なときは、統括委員長に連絡してください。</div>') : ""}${st === "s2" && d.reviewer ? `<div>全文: ${sel(["入手前", "入手済", "読了"], p.mine.ft || "入手前", "data-ft")}</div>` : ""}<div>結果: ${result(p, st)}${st === "s2" && p.s2.decision === "採用" ? ` <a href="#papers?cq=${esc(cqid)}">「論文」に登録する</a>` : ""}</div>${others(p, st) ? `<div class="small">${others(p, st)}</div>` : ""}
           ${d.can_edit && (p[st].state === "不一致" || p[st].decision) && p[st].n >= 2 ? `<button class="${p[st].state === "不一致" ? "approve" : "link"}" data-final="${st}">${p[st].state === "不一致" ? "協議の結論を記録する" : "結果を修正する(協議の結論)"}</button>` : ""}</td>`; };
+      // AI の結果の根拠: 除外は、タイトルから、または抄録から(除外理由と、根拠の語句)。採用候補は、論理式の語、または、AI が抄録を読んだ結果(根拠の語句)。判定なしは、AI下書きがない文献(担当の委員が判定する)
+      const aiWhy = (a, p) => a.decision === "除外" ? `(${a.stage === "抄録" ? "AI が抄録を読んだ結果" : "タイトルから"}。${esc(a.reason || "")}。根拠の語句: ${esc(a.basis || "")})`
+        : a.decision === "採用候補" && a.basis ? `(AI が抄録を読んだ結果。根拠の語句: ${esc(a.basis)})` : a.decision === "判定なし" ? `(${p.has_abstract ? "AI下書き" : "抄録の記録"}は 0件。担当の委員が判定する文献)` : "";
       const rowHtml = (p) => `<tr data-pmid="${esc(p.pmid)}"><td><a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p.pmid)}/" target="_blank" rel="noopener">${esc(p.pmid)}</a></td>
-            <td class="w">${esc(p.title || "(タイトルなし)")}<div class="small">${esc([p.authors, p.journal, p.year].filter(Boolean).join(". "))}</div><div class="small">出典: ${esc(p.source)}${p.added_why ? `(${esc(p.added_why)})` : ""}</div>${p.ai?.decision ? `<div class="small">AI の一次スクリーニング: ${esc(p.ai.decision)}${p.ai.reason ? `(タイトルから。${esc(p.ai.reason)}。根拠の語句: ${esc(p.ai.basis || "")})` : ""}</div>` : ""}${p.has_abstract ? `<details data-abs><summary>抄録</summary><div class="abs">読み込み中…</div></details>` : ""}
+            <td class="w">${esc(p.title || "(タイトルなし)")}<div class="small">${esc([p.authors, p.journal, p.year].filter(Boolean).join(". "))}</div><div class="small">出典: ${esc(p.source)}${p.added_why ? `(${esc(p.added_why)})` : ""}</div>${p.ai?.decision ? `<div class="small">AI の一次スクリーニング: ${esc(p.ai.decision)}${aiWhy(p.ai, p)}</div>` : ""}${p.has_abstract ? `<details data-abs><summary>抄録</summary><div class="abs">読み込み中…</div></details>` : ""}
               ${(p.mine.history || []).length ? `<details><summary>変更の履歴 ${p.mine.history.length}件</summary>${p.mine.history.map((h) => `${esc(h.at.slice(0, 16).replace("T", " "))} ${esc(h.field)}: ${esc(h.from)} → ${esc(h.to)} ${esc(h.reason)}`).join("<br>")}</details>` : ""}
               ${d.reviewer ? `<div><input data-note size="30" placeholder="備考" value="${esc(p.mine.note || "")}"></div>` : ""}</td>
             ${cell(p, "s1")}${cell(p, "s2")}</tr>`;

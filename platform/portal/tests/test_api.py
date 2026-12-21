@@ -67,12 +67,16 @@ def make_pdf(lines=None):
     buf = io.BytesIO(); w.write(buf); return buf.getvalue()
 
 
+import draft45 as _D0; REAL_SCREEN_ABSTRACTS = _D0.screen_abstracts   # env が、結果を返さない模擬に置き換える前の関数(AI に渡す文を確かめるテストで使う)
+
+
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setattr(H, "pubmed_meta", lambda pmids, **kw: {})   # テストは、PubMed に接続しない(書誌を使うテストは、各テストで置き換える)
     import draft45 as _D
     monkeypatch.setattr(_D, "extract_info", lambda cq_title, population, intervention, paras, model_id=None: {"chars": {k: ("RCT" if k == "design" else "") for k in _D.INFO_KEYS}, "src": {}})   # 論文情報の専用の抽出(SR-5 の下書きに研究特性がないとき)。テストでは、AI を呼ばない
     monkeypatch.setattr(H, "account_uid", lambda email: uid_of(email) if email else "")   # メールアドレスのアカウントの UID(本番では、Cognito に問い合わせる)
+    monkeypatch.setattr(_D, "screen_abstracts", lambda cq_title, rule, items, model_id=None: {})   # AI の抄録の判定は、結果を返さない模擬(「判定なし」のまま。抄録の判定を確かめるテストは、各テストで置き換える)
     with mock_aws():
         boto3.resource("dynamodb").create_table(TableName=H.TABLE, KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
                                                 AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}], BillingMode="PAY_PER_REQUEST")
@@ -2315,7 +2319,7 @@ def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
     assert RS.run_in_portal(Tok(), sleep=lambda s_: None) == []
     out = capsys.readouterr().out
     assert "SR の版 2026-12-10 第3回(検索式に、成分名の語を加えた。検索期間 2026/11/30 まで): プログラムが登録した検索の記録 2件と、データベース検索の文献 6件を除きました(委員の判定または登録がある文献 0件と、委員が記録した検索 0件は残しました)" in out
-    assert "デュロキセチンによる治療: 検索 4件 → 登録 4件、重複 0件" in out and "AI の一次スクリーニング デュロキセチンによる治療: 採用候補 4件、判定なし 0件、タイトルから除外 0件" in out and "失敗" not in out
+    assert "デュロキセチンによる治療: 検索 4件 → 登録 4件、重複 0件" in out and "AI の一次スクリーニング デュロキセチンによる治療: 採用候補 4件、判定なし 0件、除外 0件" in out and "失敗" not in out
     d = call("GET", "/screening/T1")[1]; assert sorted(x["pmid"] for x in d["candidates"]) == sorted(ids) and d["flow"]["duplicates"] == 0
     srch = call("GET", "/search/T1")[1]; assert len(srch) == 1 and srch[0]["query"] == new["full_query"] and srch[0]["hits"] == 4 and srch[0]["searcher"] == "プログラム(検索計画の式と期間)"
     assert all(H.get("CAND", f"T1#{i}")["ai_title"]["model"] == "apac.anthropic.claude-sonnet-4-5-20250929-v1:0" for i in ids) and call("GET", "/admin/ai-screen")[1]["T1"]["status"] == "完了"
@@ -2325,7 +2329,7 @@ def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
     import setup_portal as SP
     ok, line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("検索と文献の登録")); out = capsys.readouterr().out
     assert ok is True and "検索の件数の合計 4 = 登録 4 + 重複 0。全項目で一致" in line and (True, "タイトルスクリーニング: 残り 0件") in SP.verify(Tok()), line
-    assert "デュロキセチンによる治療: 検索 1件(検索計画 1件。件数の合計 4)→ 登録 4件、重複 0件。スクリーニングの対象: データベース検索 4件(うち、以前の検索から残した文献 0件、委員が記録した検索の文献 0件)、委員が追加した文献 0件。AI: 採用候補 4、判定なし 0、タイトルから除外 0、タイトルスクリーニングの残り 0" in out
+    assert "デュロキセチンによる治療: 検索 1件(検索計画 1件。件数の合計 4)→ 登録 4件、重複 0件。スクリーニングの対象: データベース検索 4件(うち、以前の検索から残した文献 0件、委員が記録した検索の文献 0件)、委員が追加した文献 0件。AI: 採用候補 4、判定なし 0、除外 0(うち、AI が抄録を読んだ結果: 採用候補 0、除外 0。判定なしのうち、抄録がない文献 0)、タイトルスクリーニングの残り 0、抄録の判定の残り 0" in out
     draft45.configure("", "A")
 
 
@@ -3876,7 +3880,7 @@ def test_eligibility_decision_of_december_17_is_reflected(env, monkeypatch):
     # (7) 手順書と Scope: 適格基準の文は、AI に渡す文と同じ。PDF の注意書き。Scope(SC-3)に、決定の文を加える。SC-4 の対照
     doc = lambda n: re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, "manuals", "out", n)).read("word/document.xml").decode("utf-8"))
     m1 = doc("4_手順書_時期1_一次スクリーニング.docx"); m2 = doc("4_手順書_時期2_二次スクリーニング・ハンドサーチ.docx"); m5 = doc("4_手順書_時期5_EtD.docx"); m7 = doc("7_論文PDFの入手と登録の手順.docx")
-    assert all(t in m1 and t in m2 for t in T["適格基準"]) and all("2026年12月17日 改訂" in m for m in (m2, m5, m7)) and "2026年12月20日 改訂" in m1 and "2023年版の基準に、補足(2026年12月17日)を加えた基準です。" in m1
+    assert all(t in m1 and t in m2 for t in T["適格基準"]) and all("2026年12月17日 改訂" in m for m in (m2, m5, m7)) and "2026年12月21日 改訂" in m1 and "2023年版の基準に、補足(2026年12月17日)を加えた基準です。" in m1
     assert "除外理由「観察研究(RCT が 1件以上ある項目)」を選んで、除外してください。重要な観察研究は、除外理由「重要な観察研究(RCT が 1件以上ある項目。解説に記載)」を選んでください。" in m2 and "除外理由「がん患者と、がん以外の患者の両方が対象(解説に記載)」を選んで、除外してください。" in m1
     assert "「PDF の用意の前」と出ている文献は、必要になった時に、統括委員長(華井明子)が購入する論文です。全文が必要なときは、統括委員長(華井明子)に連絡してください。統括委員長(華井明子)が、PDF を購入して、ポータルに付けます。" in m2
     assert "必要になった時に、統括委員長が購入する論文です。全文が必要なときは、統括委員長に連絡してください。" in m7 and "解説には、採用した研究の、介入の内容(用量、方法、期間)、評価尺度、評価時点を記載します。" in m5 and "(解説に記載)」の除外理由を選んだ研究" in m5
@@ -3932,6 +3936,9 @@ def test_pdf_attached_papers_that_ai_now_excludes_are_listed_for_the_chair(env, 
     assert lines[0] == "PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 2件(項目ごとに数えると 3件)。一覧: 「PDFを入手する論文の一覧.xlsx」のシート「PDFがありAIが除外とした文献」" and len(lines) == 4
     assert lines[2] == f"  [確認] PMID {B}(Sato A, Abe K 2025 Support Care Cancer)「Goshajinkigan for acute oxaliplatin-induced neuropathy」 項目: 牛車腎気丸による予防、冷却・圧迫療法による予防。除外理由: {R}。根拠の語句: acute(AI のタイトルスクリーニング、規則の版 2026-12-17)"
     assert lines[3].startswith(f"  [確認] PMID {E}(") and "(タイトルの介入語の規則、規則の版 2026-12-17)" in lines[3]
+    assert lines[1].startswith("  判定の方法ごと(項目ごとに数えた件数): AI のタイトルスクリーニング 2件、タイトルの介入語の規則 1件。担当の委員は、")
+    many = [{**ex[0], "pmid": str(65000000 + i), "by": "AI の抄録の判定", "rule": "2026-12-21"} for i in range(45)]; lm = []; SPDF.excluded_report(many, lm.append)   # 行が多いとき: 件数と、40行までを並べる(全件は、一覧のシート)
+    assert lm[1].startswith("  判定の方法ごと(項目ごとに数えた件数): AI の抄録の判定 45件。") and lm[2] == "  下は、40行です。残り 5行は、一覧のシートにあります。" and len(lm) == 43 and "(AI の抄録の判定、規則の版 2026-12-21)" in lm[3]
     l0 = []; SPDF.excluded_report([], l0.append); assert l0 == ["PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 0件(項目ごとに数えると 0件)"]
     l1 = []; SPDF.excluded_report(None, l1.append); assert l1 == []                                             # 以前の版のポータル(一覧を返さない)では、表示しない
     # fetch.sh の実行(sync_pdfs.run)の出力に、入る
@@ -4046,3 +4053,117 @@ def test_intervention_words_match_inside_compound_words(env, monkeypatch):
     assert y["ai_title"]["at"] == "2026-12-18T09:00:00+09:00" and y["ai_s1"]["decision"] == "採用候補" and w["ai_s1"] == ex and w["ai_title"]["by"] == "介入語の規則"
     assert z["ai_title"]["decision"] == "抄録へ" and z["ai_title"].get("by") != "介入語の規則" and z["ai_s1"]["decision"] == "採用候補" and z["ai_s1"]["matched"]["D"] == ["acupunctur*"]   # PMID 34390283 と同じ形のタイトル: AI が判定し、抄録の語で採用候補になる
     assert call("POST", "/admin/ai-screen", {})[1]["N5"]["title_pending"] == 0 and asked == [[X, Z]]                       # 2回目は、AI を呼ばない
+
+
+def test_ai_reads_the_abstract_and_drafts_for_papers_without_a_formula_hit(env, monkeypatch, capsys):
+    """統括委員長の選択(2026-12-21)「下書きを付ける」。指摘(2026-12-20)「人が決定するプロセスのすべてをAIが下書きしておくように指示したはずだが。」
+    AI の結果が「判定なし」の文献(タイトルスクリーニングを通り、タイトルと抄録が論理式に当たらない文献。本番の出力 2026-12-20 で、15項目の合計 380件)に、AI が抄録を読んで、
+    採用候補または除外(除外基準の番号と、タイトルか抄録にある根拠の語句)の下書きを付ける。適格基準、AI への指示、タイトルスクリーニングの版は、変えない。
+    抄録がない文献と、AI が検めを通る結果を返さなかった文献は、「判定なし」のまま、担当の委員が判定する。結果は下書きで、判定は委員が記録する。"""
+    import draft45, title_filter as tf, hashlib, json as J
+    T = tf.TITLE; AB = tf.ABSTRACT
+    # (1) 規則: 新しい節「抄録の判定」。タイトルスクリーニングの適格基準、AI への指示、版は、変えない(統括委員長の決定 2026-12-18)
+    assert hashlib.sha256(J.dumps([T["版"], T["適格基準"], T["AI への指示"]], ensure_ascii=False).encode()).hexdigest() == "0fa4c00ecd25692547856c5765dde288278984f1aab478084acf4b649769f6ed"
+    assert AB["版"] == "2026-12-21" and "除外基準、適格基準、AI への指示は、タイトルスクリーニングと同じ文" in AB["使う基準"] and "適格性が不明な文献は、採用候補とする(全文を読む委員が判定する)" in AB["方法"]
+    # (2) AI に渡す文: 除外基準 5件、適格基準 13文、AI への指示 8項目を、そのまま渡す。応答は、AI が返した文献だけを受け取る
+    sent = []
+    monkeypatch.setattr(draft45, "converse", lambda system, prompt, max_tokens, model_id=None, mode=None, region=None, read_timeout=None: sent.append((system, prompt)) or '{"results": [{"pmid": "1", "decision": "除外", "criterion": 4, "basis": "fatigue"}, {"pmid": 2, "decision": "採用候補", "basis": "CIPN"}]}')
+    got = REAL_SCREEN_ABSTRACTS("運動", T, [{"pmid": "1", "title": "t1", "abstract": "a1 fatigue"}, {"pmid": "2", "title": "t2", "abstract": "a2 CIPN"}, {"pmid": "3", "title": "t3", "abstract": "a3"}])
+    assert sorted(got) == ["1", "2"] and got["1"]["criterion"] == 4 and sent[0][0] == draft45.ABS_SYSTEM and "対象の CQ・FRQ の介入: 運動(" in sent[0][1] and "PMID 3\nタイトル: t3\n抄録: a3" in sent[0][1]
+    for x in T["除外基準"] + T["適格基準"] + T["AI への指示"]: assert x in sent[0][1], x
+    assert "適格性が不明な場合、迷う場合は、「採用候補」とする(全文を読む委員が判定する)。" in sent[0][1] and "対象の介入が、別の語で書かれている場合(対象の介入の一種、別の呼び方)は、対象の介入として扱う。" in sent[0][1]
+    # (3) 結果の検め: 除外は、基準の番号と、タイトルか抄録にある根拠の語句がある場合だけ。検めを通らない除外を、採用候補に置き換えない(判定なし)
+    chk = tf.check_abstract_result; TT = "Exercise trial"; AA = "Women were randomized to aerobic exercise. Cancer-related fatigue was the primary outcome."
+    assert chk(TT, AA, {"decision": "除外", "criterion": 4, "basis": "“Cancer-related  fatigue was the primary outcome”..."}) == {"decision": "除外", "criterion": 4, "reason": T["除外基準"][3], "basis": "Cancer-related  fatigue was the primary outcome"}
+    for bad in ({"decision": "除外", "criterion": 4, "basis": "insomnia"}, {"decision": "除外", "criterion": 9, "basis": "fatigue"}, {"decision": "除外", "basis": "fatigue"}, {"decision": "除外", "criterion": 4, "basis": ""}):
+        assert chk(TT, AA, bad) == {"decision": "判定なし", "criterion": 0, "reason": "", "basis": "", "note": "AI の除外の結果に、除外基準の番号、または、タイトルか抄録にある根拠の語句がない"}
+    assert chk(TT, AA, {"decision": "採用候補", "basis": "aerobic exercise"}) == {"decision": "採用候補", "criterion": 0, "reason": "", "basis": "aerobic exercise"} and chk(TT, AA, {"decision": "採用候補", "basis": "yoga"})["basis"] == ""
+    assert chk(TT, AA, {}) == {"decision": "判定なし", "criterion": 0, "reason": "", "basis": "", "note": "AI の結果なし"} and chk(TT, AA, {"decision": "保留"})["decision"] == "判定なし" and all(x in H.SCREEN_REASONS for x in T["除外基準"])
+    # (4) 流れ: 運動による予防(D 群 exercis*)。タイトル → 論理式 → AI の抄録の判定
+    def cand(pm, title, ab=""):
+        H.put("CAND", f"N2#{pm}", {"cq": "N2", "pmid": pm, "title": title, "authors": "A", "journal": "J", "year": "2024", "source": "検索(PubMed)", "search_id": "", "has_abstract": bool(ab)})
+        if ab: H.put("ABS", f"N2#{pm}", {"abstract": ab})
+    A, B, C, D, E, F, G, HH = (f"6410000{i}" for i in range(1, 9))
+    cand(A, "Exercise for cancer-related fatigue in breast cancer survivors: a randomized trial", "Women were randomized to aerobic exercise or usual care. Cancer-related fatigue was the primary outcome.")   # 論理式に当たらない → AI が抄録から除外
+    cand(B, "Effects of a resistance training program on chemotherapy-induced peripheral neuropathy: a pilot randomized controlled trial.", "Patients performed progressive resistance training twice weekly. CIPN symptoms improved.")   # 言い換え → AI が抄録から採用候補
+    cand(C, "Exercise for chemotherapy-induced peripheral neuropathy: a randomized trial", "Exercise versus usual care.")   # 論理式で採用候補(AI に送らない)
+    cand(D, "Exercise and quality of life after surgery")                                                                 # 抄録がない(AI に送らない。判定なし)
+    cand(E, "Exercise and sleep in cancer survivors", "Sleep quality was assessed.")                                      # AI が、抄録にない語句を根拠に除外(検めを通らない。2回まで)
+    cand(F, "Yoga in cancer survivors: a randomized trial", "Yoga versus usual care.")                                    # タイトルに介入語も CIPN の語もない(規則で除外。AI に送らない)
+    cand(G, "Exercise for neuropathy in mice", "Mice were trained.")                                                      # AI が、タイトルから除外(抄録の判定に送らない)
+    cand(HH, "Exercise during chemotherapy: effects on balance", "Balance was measured.")                                 # AI が結果を返さない(2回まで)
+    titles, asked = [], []
+    monkeypatch.setattr(draft45, "screen_titles", lambda cq_title, rule, items, model_id=None: titles.append([it["pmid"] for it in items]) or {it["pmid"]: ({"pmid": it["pmid"], "decision": "除外", "criterion": 1, "basis": "in mice"} if "in mice" in it["title"] else {"pmid": it["pmid"], "decision": "抄録へ"}) for it in items})
+    def fake_abs(cq_title, rule, items, model_id=None):
+        asked.append((cq_title, [it["pmid"] for it in items])); out = {}; assert rule is tf.TITLE
+        for it in items:
+            if "fatigue was the primary outcome" in it["abstract"]: out[it["pmid"]] = {"pmid": it["pmid"], "decision": "除外", "criterion": 4, "basis": "fatigue was the primary outcome"}
+            elif "Sleep quality was the primary outcome" in it["abstract"]: out[it["pmid"]] = {"pmid": it["pmid"], "decision": "除外", "criterion": 4, "basis": "Sleep quality was the primary outcome"}
+            elif "resistance training" in it["abstract"]: out[it["pmid"]] = {"pmid": it["pmid"], "decision": "採用候補", "basis": "progressive resistance training"}
+            elif "Sleep quality" in it["abstract"]: out[it["pmid"]] = {"pmid": it["pmid"], "decision": "除外", "criterion": 4, "basis": "insomnia"}
+        return out
+    monkeypatch.setattr(draft45, "screen_abstracts", fake_abs)
+    r = call("POST", "/admin/ai-screen", {})[1]["N2"]; assert (r["title_pending"], r["abs_pending"]) == (8, 4), r
+    assert titles == [[A, B, C, D, E, G, HH]] and asked == [("運動", [A, B, E, HH]), ("運動", [E, HH])], (titles, asked)   # 検めを通る結果がない 2件は、もう 1回だけ判定する
+    c_ = {pm: H.get("CAND", f"N2#{pm}") for pm in (A, B, C, D, E, F, G, HH)}; s1 = {pm: v["ai_s1"] for pm, v in c_.items()}
+    assert {pm: v["decision"] for pm, v in s1.items()} == {A: "除外", B: "採用候補", C: "採用候補", D: "判定なし", E: "判定なし", F: "除外", G: "除外", HH: "判定なし"}
+    assert {k: s1[A][k] for k in ("decision", "reason", "stage", "basis", "by")} == {"decision": "除外", "reason": T["除外基準"][3], "stage": "抄録", "basis": "fatigue was the primary outcome", "by": "AI の抄録の判定"}
+    assert {k: s1[B][k] for k in ("decision", "reason", "stage", "basis", "by")} == {"decision": "採用候補", "reason": "", "stage": "抄録", "basis": "progressive resistance training", "by": "AI の抄録の判定"}
+    assert "by" not in s1[C] and s1[C]["stage"] == "抄録" and s1[F]["stage"] == "タイトル" and s1[G]["basis"] == "in mice" and all("ai_abs" not in c_[pm] for pm in (C, D, F, G))
+    a_ = c_[A]["ai_abs"]; assert (a_["decision"], a_["criterion"], a_["rule"], a_["tries"], a_["abs"]) == ("除外", 4, "2026-12-21", 1, tf.abs_key("Women were randomized to aerobic exercise or usual care. Cancer-related fatigue was the primary outcome."))
+    assert (c_[E]["ai_abs"]["decision"], c_[E]["ai_abs"]["tries"], c_[E]["ai_abs"]["note"][:11]) == ("判定なし", 2, "AI の除外の結果に、") and (c_[HH]["ai_abs"]["tries"], c_[HH]["ai_abs"]["note"]) == (2, "AI の結果なし")
+    st = call("GET", "/admin/ai-screen")[1]["N2"]; assert (st["採用候補"], st["判定なし"], st["除外"], st["left"], st["abs_left"], st["abs_status"]) == (2, 3, 3, 0, 0, "完了"), st
+    sr = call("GET", "/admin/sr-status")[1]["N2"]; assert (sr["ai"], sr["ai_abs"], sr["no_abstract"], sr["abs_left"], sr["title_left"]) == ({"採用候補": 2, "判定なし": 3, "除外": 3}, {"採用候補": 1, "除外": 1}, 1, 0, 0), sr
+    assert any(a["action"] == "AI の抄録の判定" and "AI が抄録を読んだ文献 4件: 採用候補 1件、除外 1件、判定なし 2件(下書き。判定は委員が記録する)" in a["detail"] for a in call("GET", "/audit")[1])
+    rows = {x["pmid"]: x for x in call("GET", "/screening/N2")[1]["candidates"]}   # 画面の行: 除外理由、段階(抄録)、根拠の語句
+    assert rows[A]["ai"] == {"decision": "除外", "reason": T["除外基準"][3], "stage": "抄録", "basis": "fatigue was the primary outcome"} and rows[B]["ai"] == {"decision": "採用候補", "reason": "", "stage": "抄録", "basis": "progressive resistance training"}
+    tg = {t["pmid"] for t in H.pdf_targets()["targets"]}; assert tg & {A, B, C, D, E, F, G, HH} == {B, C, D, E, HH}                # PDF を入手する論文: AI の結果が除外でない文献(採用候補と、判定なし)。AI が抄録から除外とした文献(A)は、入らない
+    # (5) もう一度実行しても、判定済みの文献を、AI に送らない
+    r = call("POST", "/admin/ai-screen", {})[1]["N2"]; assert (r["title_pending"], r["abs_pending"], r["changed"]) == (0, 0, 0) and len(asked) == 2 and len(titles) == 1
+    # (6) 抄録が変わった文献は、AI が判定し直す。論理式に当たる抄録になった文献は、論理式で採用候補(AI に送らない)
+    H.put("ABS", f"N2#{A}", {"abstract": "Women were randomized to aerobic exercise or usual care. Sleep quality was the primary outcome."})
+    H.put("ABS", f"N2#{HH}", {"abstract": "Balance and chemotherapy-induced peripheral neuropathy were measured after exercise."})
+    r = call("POST", "/admin/ai-screen", {})[1]["N2"]; assert asked[2:] == [("運動", [A])] and len(titles) == 1, asked
+    a2 = H.get("CAND", f"N2#{A}"); assert (a2["ai_s1"]["basis"], a2["ai_abs"]["tries"]) == ("Sleep quality was the primary outcome", 1) and H.get("CAND", f"N2#{HH}")["ai_s1"]["decision"] == "採用候補" and "by" not in H.get("CAND", f"N2#{HH}")["ai_s1"]
+    # (7) 抄録の判定の版を変えると、抄録の判定だけを、やり直す(タイトルの判定し直しは、起こらない)
+    monkeypatch.setitem(tf.ABSTRACT, "版", "2026-12-22")
+    r = call("POST", "/admin/ai-screen", {})[1]["N2"]; assert r["abs_pending"] == 3 and asked[3:] == [("運動", [A, B, E]), ("運動", [E])] and len(titles) == 1, (r, asked)
+    assert H.get("CAND", f"N2#{B}")["ai_abs"]["rule"] == "2026-12-22" and H.get("CAND", f"N2#{B}")["ai_s1"]["decision"] == "採用候補"
+    # (8) 入口(統括委員会だけ)と、設定の流れ(setup_portal.sh が、項目ごとに、残りがなくなるまで呼ぶ)
+    assert call("POST", "/admin/abstract-screen", {"cq": "N2"}, R1)[0] == 403 and call("POST", "/admin/abstract-screen", {"cq": "ZZ"})[0] == 404 and call("POST", "/admin/abstract-screen", {"cq": "N2"})[1]["status"] == "完了"
+    I_ = "64100009"; cand(I_, "Exercise and bone density in survivors", "Bone density improved; fatigue was the primary outcome."); H.put("CAND", f"N2#{I_}", {**H.get("CAND", f"N2#{I_}"), "ai_title": {"decision": "抄録へ", "rule": T["版"]}, "ai_s1": {"decision": "判定なし", "reason": "", "stage": "", "basis": "", "matched": {"D": ["exercis*"]}}})
+    assert call("GET", "/admin/ai-screen")[1]["N2"]["abs_left"] == 1
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import run_search as RS
+    class Tok:
+        def call(self, m, p, b=None): return call(m, p, b)[1]
+    capsys.readouterr(); assert RS.abstract_step(Tok(), sleep=lambda s_: None) == []; out = capsys.readouterr().out
+    assert "AI の抄録の判定: 1項目、1件を判定します(同時に 1項目ずつ)" in out and "抄録の判定 運動による予防: 残り 0件(この回 " in out and H.get("CAND", f"N2#{I_}")["ai_s1"]["decision"] == "除外" and RS.abstract_step(Tok(), sleep=lambda s_: None) == []
+    class Old:   # 以前の版のポータル(抄録の判定の残りを返さない)では、何もしない
+        def call(self, m, p, b=None): return {"N2": {"title": "運動による予防", "left": 0}} if p == "/admin/ai-screen" else {"error": "方法が不正です"}
+    assert RS.abstract_step(Old(), sleep=lambda s_: None) == [] and "bad += abstract_step(tok, sleep, workers)" in open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read()
+    # (9) AI が使えないとき: 結果を変えない。失敗として記録し、次の実行で続ける
+    K = "64100010"; cand(K, "Exercise and mood in survivors", "Mood was assessed."); H.put("CAND", f"N2#{K}", {**H.get("CAND", f"N2#{K}"), "ai_title": {"decision": "抄録へ", "rule": T["版"]}, "ai_s1": {"decision": "判定なし", "reason": "", "stage": "", "basis": "", "matched": {}}})
+    def boom(*a, **k): raise RuntimeError("model unavailable")
+    monkeypatch.setattr(draft45, "screen_abstracts", boom); x = call("POST", "/admin/abstract-screen", {"cq": "N2"})[1]
+    assert (x["status"], x["left"]) == ("失敗", 1) and "model unavailable" in x["error"] and "ai_abs" not in H.get("CAND", f"N2#{K}") and call("GET", "/admin/ai-screen")[1]["N2"]["abs_status"] == "失敗"
+    bad = RS.abstract_step(Tok(), sleep=lambda s_: None); assert len(bad) == 1 and bad[0].startswith("AI の抄録の判定 運動による予防: 失敗 RuntimeError: model unavailable(残り 1件)")
+    # (10) 画面: AI の結果の行に、タイトルからか、抄録を読んだ結果かと、根拠の語句を出す
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    for s_ in ('a.stage === "抄録" ? "AI が抄録を読んだ結果" : "タイトルから"', "(AI が抄録を読んだ結果。根拠の語句: ${esc(a.basis)})", '件、除外 ${f.ai["除外"]}件', "は 0件。担当の委員が判定する文献)"): assert s_ in js, s_
+    # (11) 設定の確認(setup_portal.sh の最後の表示): 失敗のときは [NG]、残りがなければ [OK] と、AI が抄録を読んで付けた下書きの件数
+    import setup_portal as SP
+    o1, m1_ = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("AI の抄録の判定")); assert o1 is False and m1_.startswith("AI の抄録の判定: 失敗した項目 運動による予防(残り 1件)。もう一度 ./setup_portal.sh を実行すると、残りを続けます。")
+    monkeypatch.setattr(draft45, "screen_abstracts", fake_abs); assert RS.abstract_step(Tok(), sleep=lambda s_: None) == []
+    sr = call("GET", "/admin/sr-status")[1]; tot = {k: sum(v["ai_abs"][k] for v in sr.values()) for k in ("採用候補", "除外")}; none = sum(v["ai"]["判定なし"] for v in sr.values()); noab = sum(v["no_abstract"] for v in sr.values())
+    o2, m2_ = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("AI の抄録の判定")); assert tot == {"採用候補": 1, "除外": 2} and noab == 1 and none >= 2
+    assert o2 is True and m2_ == f"AI の抄録の判定: 残り 0件。AI が抄録を読んで付けた下書き: 採用候補 1件、除外 2件。AI の結果が「判定なし」の文献 {none}件(うち、抄録がない文献 1件)"
+    out = capsys.readouterr().out; assert "。AI: 採用候補 " in out and "(うち、AI が抄録を読んだ結果: 採用候補 1、除外 2。判定なしのうち、抄録がない文献 1)、タイトルスクリーニングの残り 0、抄録の判定の残り 0" in out
+    # (12) 手順書 時期①、用語の定義、決定の記録
+    import zipfile; root = os.path.join(HERE, "..", ".."); doc = lambda p_: re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, p_)).read("word/document.xml").decode("utf-8"))
+    m1 = doc("manuals/out/4_手順書_時期1_一次スクリーニング.docx"); g = doc("procedures/out/6_用語の定義.docx")
+    assert "AI は、タイトルスクリーニング、採用候補の印、抄録の判定の 3つを行います。" in m1 and "抄録の判定: 採用候補の印が付かなかった文献は、AI が、タイトルと抄録を読み、「採用候補」または「除外」の下書きを付けます。" in m1
+    assert "AI が、タイトルから、または抄録を読んで、適格基準外であることが明確と判定した文献と、除外理由、根拠の語句が並びます。" in m1 and "AI下書きが 0件の文献(抄録の記録が 0件の文献など)が並びます。" in m1 and "2026年12月21日 改訂" in m1
+    assert "それ以外の文献は、AI が抄録を読み、「採用候補」または「除外」とする。AI の結果の記録が 0件の文献(抄録の記録が 0件の文献など)を「判定なし」とする。" in g
+    plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
+    assert any(x.startswith("AI の結果が「判定なし」の文献に、AI が抄録を読んで、「採用候補」または「除外」の下書きを付ける(統括委員長の選択 2026-12-21「下書きを付ける」)。") and "この版を改めても、タイトルの判定し直しは起こらない" in x and "title_filter.json の「AI への指示」の 8項目は、変えていない" in x for x in dec)
+    assert tf.RULES["結果"]["判定なし"].startswith("タイトルスクリーニングで除外されず、論理式に当たらない文献のうち、AI の抄録の判定の結果の記録が 0件の文献") and "AI が抄録を読んで除外とした文献(抄録の判定)" in tf.RULES["結果"]["除外"]
