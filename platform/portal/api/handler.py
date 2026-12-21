@@ -1953,11 +1953,14 @@ def request_sr8_draft(user, cqid, outcome, force=False):
 
 def evidence_rows(cqid, outcome=None):
     """SR-8 と推奨文案の根拠にする、個別研究の評価(SR-5)。文献・アウトカムごとに、確定した記録があれば確定、なければ AI下書き(state: 確定 / AI下書き)。
-    委員の結果が除外の文献の AI下書きは、入れない。戻り値: (評価の一覧, PMID → 論文の記録(研究特性は、2名の承認が一致した内容。なければ AI下書きの内容))
+    委員の結果が除外の文献の AI下書きと、先に用意した後に、書類を用意する対象の外になった文献(AI の結果が除外に変わった文献など)の AI下書きは、入れない。戻り値: (評価の一覧, PMID → 論文の記録(研究特性は、2名の承認が一致した内容。なければ AI下書きの内容))
     (統括委員長の指示 2026-12-03:「SR5関係なく自動で最後まで提案を」。SR-5 の確定を待たずに、SR-8 と推奨文案を下書きする)"""
     cands, recs = screen_data(cqid); res = lambda cd, st_: stage_result(cd, recs.get(cd["pmid"], []), st_)["decision"]
     excluded = {cd["pmid"] for cd in cands if "除外" in (res(cd, "s1"), res(cd, "s2"))}
     papers = {p["pmid"]: p for p in query("PAPER", f"{cqid}#")}; fin = {}; ai = {}
+    # 先に用意した文献(委員の登録の前)が、書類を用意する対象の外になったとき(AI の結果が除外・判定なしに変わり、委員の採用・保留の結果もない)は、その AI下書きを、根拠に入れない
+    # (2026-12-21: AI が抄録を読んで除外とした文献の、以前に作った SR-5 の下書きが、SR-8 と推奨文案の下書きの根拠に残らないようにする)
+    excluded |= {cd["pmid"] for cd in cands if (papers.get(cd["pmid"]) or {}).get("prepared") and not is_target(cd, recs.get(cd["pmid"], []))}
     for r in query("F45", f"{cqid}#"):
         base, reviewer = r["sk"].rsplit("#", 1); _, pm, o = base.split("#", 2)
         if outcome and o != outcome: continue
@@ -3136,12 +3139,22 @@ def ai_screen(cqid, m, ai_title=None, ai_abs=None):
         return {"decision": "除外", "reason": ai_title.get("reason", ""), "stage": "タイトル", "basis": ai_title.get("basis", ""), "matched": {}}
     r = title_filter.screen(cqid, m.get("title", ""), m.get("abstract", "")); matched = {g: v for g, v in r["matched"].items() if v}
     a = ai_abs or {}   # AI の抄録の判定は、いまの版の記録で、いまの抄録を読んだ結果だけを使う
-    if r["decision"] != "採用候補" and a.get("decision") in ("採用候補", "除外") and a.get("rule") == title_filter.ABSTRACT.get("版", "") and a.get("abs") == title_filter.abs_key(m.get("abstract", "")):
+    valid = a.get("decision") in ("採用候補", "除外") and a.get("rule") == title_filter.ABSTRACT.get("版", "") and a.get("abs") == title_filter.abs_key(m.get("abstract", ""))
+    # タイトルに介入語がない文献は、論理式に当たっても(抄録に介入語がある)、AI が抄録を読んだ結果を使う(統括委員長の選択 2026-12-21「AI が抄録を読む」)。AI の判定の前は、論理式の印のまま
+    if valid and (r["decision"] != "採用候補" or title_without_d(cqid, m.get("title", ""))):
         return {"decision": a["decision"], "reason": a.get("reason", ""), "stage": "抄録", "basis": a.get("basis", ""), "matched": matched, "by": ABS_BY}
     return {"decision": r["decision"], "reason": "", "stage": "抄録" if r["decision"] == "採用候補" else "", "basis": "", "matched": matched}
 
 
 ABS_BY = "AI の抄録の判定"   # ai_s1 の by: AI が抄録を読んで付けた結果(論理式の印と区別する)
+
+
+def title_without_d(cqid, title):
+    """タイトルに、この項目の検索式の介入語(D 群)がない文献か(タイトルの CIPN の語で、タイトルスクリーニングを通った文献)。この文献は、抄録に介入語が出るだけで、論理式に当たる
+    (本番の出力 2026-12-21: 少なくとも 178件が、語の照合だけで採用候補になった。例: PMID 35945582 は、抄録の "experiential exercises" が、運動の語に当たった)。"""
+    import title_filter
+    d = (title_filter.RULES.get("D") or {}).get(cqid) or []
+    return bool(d) and not title_filter.hits_d(d, title)
 
 
 TITLE_BATCH = 40   # 1回の AI の呼び出しで判定するタイトルの数
@@ -3207,14 +3220,16 @@ ABS_CHARS = 6000   # AI に渡す抄録の長さの上限(抄録の記録の上�
 
 
 def abs_todo(cqid):
-    """AI の抄録の判定がまだの文献: タイトルスクリーニングを通り(現在の版の記録があり、除外でない)、タイトルと抄録が論理式に当たらず(AI の結果が「判定なし」)、抄録がある文献。
+    """AI の抄録の判定がまだの文献: タイトルスクリーニングを通り(現在の版の記録があり、除外でない)、抄録がある文献のうち、(1) タイトルと抄録が論理式に当たらない文献(AI の結果が「判定なし」)と、
+    (2) タイトルに介入語がなく、論理式(抄録の語)だけで採用候補になっている文献(統括委員長の選択 2026-12-21「AI が抄録を読む」)。
     AI が、検めを通る結果を ABS_TRIES 回返さなかった文献は、入れない。規則の版(title_filter.json の「抄録の判定」の「版」)が変わったとき、抄録が変わったときは、判定し直す
     (その記録は、ai_screen が使わず、AI の結果が「判定なし」に戻るため、ここに入る)。"""
     tf = __import__("title_filter"); tver = tf.TITLE.get("版", ""); ver = tf.ABSTRACT.get("版", "")
     def need(c):
         t = c.get("ai_title") or {}; a = c.get("ai_abs") or {}
         if not t or t.get("rule", "") != tver or t.get("decision") == "除外" or tf.lacks_intervention(cqid, c["title"]): return False   # タイトルスクリーニングの前、または、タイトルから除外
-        if (c.get("ai_s1") or {}).get("decision") != "判定なし" or not c.get("has_abstract"): return False
+        s1 = c.get("ai_s1") or {}; by_formula = s1.get("decision") == "採用候補" and s1.get("by") != ABS_BY and title_without_d(cqid, c["title"])
+        if not (s1.get("decision") == "判定なし" or by_formula) or not c.get("has_abstract"): return False
         return not (a.get("rule") == ver and a.get("decision") == "判定なし" and int(a.get("tries") or 0) >= ABS_TRIES)
     return [c for c in query("CAND", f"{cqid}#") if c.get("source") in DB_SOURCES and c.get("title") and need(c)]
 

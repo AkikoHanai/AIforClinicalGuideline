@@ -3973,13 +3973,15 @@ def test_pdf_attached_papers_that_ai_now_excludes_are_listed_for_the_chair(env, 
     assert w3["A1"].value.startswith("統括委員長が PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 3件(同じ文献が 2つの項目にあるときは、項目ごとに数える。PMID の重複を除くと 2件)。")
     assert [c_.value for c_ in w3[3]][1:11] == ["牛車腎気丸による予防", B, "Sato A, Abe K, Ono C", "2025", "Support Care Cancer", "Goshajinkigan for acute oxaliplatin-induced neuropathy", R, "acute", "AI のタイトルスクリーニング", "2026-12-17"] and w3.max_row == 5
     # fetch.sh の表示: 件数と、1件ずつの行。同じ文献・同じ理由の行は、項目をまとめる
-    lines = []; SPDF.excluded_report(ex, lines.append)
+    lines = []; SPDF.excluded_report(ex, lines.append, today="2026-12-18")   # 1件ずつ並べるのは、今日、AI が判定した文献
     assert lines[0] == "PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 2件(項目ごとに数えると 3件)。一覧: 「PDFを入手する論文の一覧.xlsx」のシート「PDFがありAIが除外とした文献」" and len(lines) == 4
     assert lines[2] == f"  [確認] PMID {B}(Sato A, Abe K 2025 Support Care Cancer)「Goshajinkigan for acute oxaliplatin-induced neuropathy」 項目: 牛車腎気丸による予防、冷却・圧迫療法による予防。除外理由: {R}。根拠の語句: acute(AI のタイトルスクリーニング、規則の版 2026-12-17)"
     assert lines[3].startswith(f"  [確認] PMID {E}(") and "(タイトルの介入語の規則、規則の版 2026-12-17)" in lines[3]
-    assert lines[1].startswith("  判定の方法ごと(項目ごとに数えた件数): AI のタイトルスクリーニング 2件、タイトルの介入語の規則 1件。担当の委員は、")
-    many = [{**ex[0], "pmid": str(65000000 + i), "by": "AI の抄録の判定", "rule": "2026-12-21"} for i in range(45)]; lm = []; SPDF.excluded_report(many, lm.append)   # 行が多いとき: 件数と、40行までを並べる(全件は、一覧のシート)
-    assert lm[1].startswith("  判定の方法ごと(項目ごとに数えた件数): AI の抄録の判定 45件。") and lm[2] == "  下は、40行です。残り 5行は、一覧のシートにあります。" and len(lm) == 43 and "(AI の抄録の判定、規則の版 2026-12-21)" in lm[3]
+    assert lines[1] == "  判定の方法ごと(項目ごとに数えた件数): AI のタイトルスクリーニング 2件、タイトルの介入語の規則 1件。担当の委員は、「スクリーニング・流れ図」の「AI 除外」で、採用または保留を選べます。下は、今日(2026-12-18)、AI が判定した文献 2行です。全件は、一覧のシートにあります。"
+    many = [{**ex[0], "pmid": str(65000000 + i), "by": "AI の抄録の判定", "rule": "2026-12-21"} for i in range(45)]; lm = []; SPDF.excluded_report(many, lm.append, today="2026-12-18")   # 行が多いとき: 件数と、40行までを並べる(全件は、一覧のシート)
+    assert lm[1].startswith("  判定の方法ごと(項目ごとに数えた件数): AI の抄録の判定 45件。") and lm[1].endswith("下は、今日(2026-12-18)、AI が判定した文献 45行のうち、40行です。全件は、一覧のシートにあります。") and len(lm) == 42 and "(AI の抄録の判定、規則の版 2026-12-21)" in lm[2]
+    ld = []; SPDF.excluded_report(ex, ld.append, today="2026-12-21")   # 次の日からは、同じ文献を並べない(本番の出力 2026-12-21: 同じ 40行を、実行のたびに並べていた)。件数と、一覧のシートの場所だけを示す
+    assert len(ld) == 2 and ld[0] == lines[0] and ld[1].endswith("今日(2026-12-21)、AI が判定した文献は 0件です。全件は、一覧のシートにあります。") and len(SPDF.excluded_report.__defaults__) == 2
     l0 = []; SPDF.excluded_report([], l0.append); assert l0 == ["PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 0件(項目ごとに数えると 0件)"]
     l1 = []; SPDF.excluded_report(None, l1.append); assert l1 == []                                             # 以前の版のポータル(一覧を返さない)では、表示しない
     # fetch.sh の実行(sync_pdfs.run)の出力に、入る
@@ -3989,7 +3991,15 @@ def test_pdf_attached_papers_that_ai_now_excludes_are_listed_for_the_chair(env, 
     folder = tmp_path / "論文PDF"; folder.mkdir(); out = []
     SPDF.run(Tok(), str(folder), get=lambda url, timeout=30: (_ for _ in ()).throw(OSError("接続できない")), put=lambda url, data: boto3.client("s3").put_object(Bucket=H.BUCKET, Key="x", Body=data),
              fetch=lambda url: H.pdf_list_xlsx(call("GET", "/admin/pdf-targets")[1]), sleep=lambda s: None, out=out.append)
-    assert any(x.startswith("PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 2件") for x in out) and sum(1 for x in out if x.startswith("  [確認] PMID 6200000")) == 2, out
+    assert any(x.startswith("PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 2件") for x in out) and sum(1 for x in out if x.startswith("  [確認] PMID 6200000")) == 0, out   # 判定の日(2026-12-18)より後の実行では、1件ずつは並べない
+    assert any("AI が判定した文献は 0件です。全件は、一覧のシートにあります。" in x for x in out)
+    import time as _t; real = _t.strftime; out2 = []
+    try:
+        _t.strftime = lambda fmt, *a: "2026-12-18" if fmt == "%Y-%m-%d" else real(fmt, *a)                      # 判定の日の実行: 1件ずつ並べる
+        SPDF.run(Tok(), str(folder), get=lambda url, timeout=30: (_ for _ in ()).throw(OSError("接続できない")), put=lambda url, data: boto3.client("s3").put_object(Bucket=H.BUCKET, Key="x", Body=data),
+                 fetch=lambda url: H.pdf_list_xlsx(call("GET", "/admin/pdf-targets")[1]), sleep=lambda s: None, out=out2.append)
+    finally: _t.strftime = real
+    assert sum(1 for x in out2 if x.startswith("  [確認] PMID 6200000")) == 2, out2
     assert H.PDF_EXCLUDED_SHEET in openpyxl.load_workbook(str(folder / "PDFを入手する論文の一覧.xlsx")).sheetnames
     # 「論文」に登録した文献(委員の登録)は、AI の結果が除外でも、PDF の対象に残る。対象から外れた文献の一覧には、入れない(本番の出力 2026-12-20 の点検で見つけた: 一覧の定義と、対象の定義を、そろえる)
     p_ = H.get("PAPER", f"P1#{B}"); H.put("PAPER", f"P1#{B}", {**{k_: v for k_, v in p_.items() if k_ not in ("pk", "sk", "updated_at", "prepared")}, "registered_by": "元雄良治"})
@@ -4228,9 +4238,63 @@ def test_ai_reads_the_abstract_and_drafts_for_papers_without_a_formula_hit(env, 
     # (12) 手順書 時期①、用語の定義、決定の記録
     import zipfile; root = os.path.join(HERE, "..", ".."); doc = lambda p_: re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, p_)).read("word/document.xml").decode("utf-8"))
     m1 = doc("manuals/out/4_手順書_時期1_一次スクリーニング.docx"); g = doc("procedures/out/6_用語の定義.docx")
-    assert "AI は、タイトルスクリーニング、採用候補の印、抄録の判定の 3つを行います。" in m1 and "抄録の判定: 採用候補の印が付かなかった文献は、AI が、タイトルと抄録を読み、「採用候補」または「除外」の下書きを付けます。" in m1
+    assert "AI は、タイトルスクリーニング、採用候補の印、抄録の判定の 3つを行います。" in m1 and "の文献は、AI が、タイトルと抄録を読み、「採用候補」または「除外」の下書きを付けます。" in m1
     assert "AI が、タイトルから、または抄録を読んで、適格基準外であることが明確と判定した文献と、除外理由、根拠の語句が並びます。" in m1 and "AI下書きが 0件の文献(抄録の記録が 0件の文献など)が並びます。" in m1 and "2026年12月21日 改訂" in m1
     assert "それ以外の文献は、AI が抄録を読み、「採用候補」または「除外」とする。AI の結果の記録が 0件の文献(抄録の記録が 0件の文献など)を「判定なし」とする。" in g
     plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
     assert any(x.startswith("AI の結果が「判定なし」の文献に、AI が抄録を読んで、「採用候補」または「除外」の下書きを付ける(統括委員長の選択 2026-12-21「下書きを付ける」)。") and "この版を改めても、タイトルの判定し直しは起こらない" in x and "title_filter.json の「AI への指示」の 8項目は、変えていない" in x for x in dec)
     assert tf.RULES["結果"]["判定なし"].startswith("タイトルスクリーニングで除外されず、論理式に当たらない文献のうち、AI の抄録の判定の結果の記録が 0件の文献") and "AI が抄録を読んで除外とした文献(抄録の判定)" in tf.RULES["結果"]["除外"]
+
+
+def test_ai_reads_the_abstract_when_the_title_lacks_the_intervention_word(env, monkeypatch):
+    """統括委員長の選択(2026-12-21)「AI が抄録を読む」。本番の出力(2026-12-21): タイトルに介入語がなく、抄録に介入語が出る文献が、語の照合(論理式)だけで採用候補になった
+    (項目ごとの件数から、少なくとも 178件。PMID 35945582 は、ACT のオンライン介入の試験計画で、抄録の experiential exercises が、運動の語 exercis* に当たった)。
+    この文献は、論理式に当たっても、AI が抄録を読んで判定する。タイトルに介入語がある文献は、これまでどおり、論理式の印。適格基準、AI への指示、規則の版は、変えない。
+    AI が除外に変えた文献の、先に作った SR-5 の下書きは、SR-8 と推奨文案の下書きの根拠に入れない。"""
+    import draft45, title_filter as tf, hashlib, json as J
+    T = tf.TITLE; assert hashlib.sha256(J.dumps([T["版"], T["適格基準"], T["AI への指示"]], ensure_ascii=False).encode()).hexdigest() == "0fa4c00ecd25692547856c5765dde288278984f1aab478084acf4b649769f6ed" and tf.ABSTRACT["版"] == "2026-12-21"
+    def cand(pm, title, ab):
+        H.put("CAND", f"N2#{pm}", {"cq": "N2", "pmid": pm, "title": title, "authors": "A", "journal": "J", "year": "2024", "source": "検索(PubMed)", "search_id": "", "has_abstract": True}); H.put("ABS", f"N2#{pm}", {"abstract": ab})
+    A, B, C, D = (f"6420000{i}" for i in range(1, 5))
+    TA = "Effectiveness of the online Acceptance and Commitment Therapy intervention for cancer survivors with chronic painful chemotherapy-induced peripheral neuropathy: study protocol for a randomized controlled trial."
+    TC = "Exercise for chemotherapy-induced peripheral neuropathy: a randomized trial"
+    cand(A, TA, "By means of text and experiential exercises, people will learn new ways of coping with pain. Pain interference is the primary outcome.")   # 抄録の exercises が、運動の語に当たる(論理式で採用候補)→ AI が抄録から除外
+    cand(B, "Whole-body vibration for chemotherapy-induced peripheral neuropathy: a randomized trial", "Whole-body vibration training was compared with aerobic exercise in patients with CIPN.")   # AI が抄録から採用候補
+    cand(C, TC, "Exercise versus usual care.")                                                                               # タイトルに介入語がある: 論理式の印のまま(AI に送らない)
+    cand(D, "Symptom burden of chemotherapy-induced peripheral neuropathy: a cohort study", "Patients reported less exercise after chemotherapy.")   # AI が結果を返さない: 論理式の印のまま
+    assert H.title_without_d("N2", TA) and not H.title_without_d("N2", TC) and not H.title_without_d("N5", "Electroacupuncture for neuropathy") and H.title_without_d("N5", TC)
+    for pm in (A, B, C, D): assert tf.screen("N2", H.get("CAND", f"N2#{pm}")["title"], H.get("ABS", f"N2#{pm}")["abstract"])["decision"] == "採用候補"   # 4件とも、論理式に当たる
+    asked = []
+    monkeypatch.setattr(draft45, "screen_titles", lambda cq_title, rule, items, model_id=None: {it["pmid"]: {"pmid": it["pmid"], "decision": "抄録へ"} for it in items})
+    def fake_abs(cq_title, rule, items, model_id=None):
+        asked.append([it["pmid"] for it in items]); out = {}
+        for it in items:
+            if "experiential exercises" in it["abstract"]: out[it["pmid"]] = {"pmid": it["pmid"], "decision": "除外", "criterion": 5, "basis": "By means of text and experiential exercises"}
+            elif "vibration" in it["abstract"]: out[it["pmid"]] = {"pmid": it["pmid"], "decision": "採用候補", "basis": "compared with aerobic exercise"}
+        return out
+    monkeypatch.setattr(draft45, "screen_abstracts", fake_abs)
+    r = call("POST", "/admin/ai-screen", {})[1]["N2"]; assert (r["title_pending"], r["abs_pending"]) == (4, 3) and asked == [[A, B, D], [D]], (r, asked)   # タイトルに介入語がない 3件だけを、AI に送る
+    s1 = {pm: H.get("CAND", f"N2#{pm}")["ai_s1"] for pm in (A, B, C, D)}
+    assert {k: s1[A][k] for k in ("decision", "reason", "stage", "basis", "by")} == {"decision": "除外", "reason": T["除外基準"][4], "stage": "抄録", "basis": "By means of text and experiential exercises", "by": "AI の抄録の判定"}
+    assert (s1[B]["decision"], s1[B]["basis"], s1[B]["by"]) == ("採用候補", "compared with aerobic exercise", "AI の抄録の判定") and s1[A]["matched"]["D"] == ["exercis*"]
+    assert s1[C]["decision"] == "採用候補" and "by" not in s1[C] and "ai_abs" not in H.get("CAND", f"N2#{C}")
+    assert s1[D]["decision"] == "採用候補" and "by" not in s1[D] and (H.get("CAND", f"N2#{D}")["ai_abs"]["decision"], H.get("CAND", f"N2#{D}")["ai_abs"]["tries"]) == ("判定なし", 2)   # AI の結果がない文献は、論理式の印のまま
+    st = call("GET", "/admin/ai-screen")[1]["N2"]; assert (st["採用候補"], st["判定なし"], st["除外"], st["abs_left"]) == (3, 0, 1, 0), st
+    sr = call("GET", "/admin/sr-status")[1]["N2"]; assert sr["ai_abs"] == {"採用候補": 1, "除外": 1} and sr["abs_left"] == 0
+    r = call("POST", "/admin/ai-screen", {})[1]["N2"]; assert (r["abs_pending"], r["changed"]) == (0, 0) and len(asked) == 2            # もう一度実行しても、AI に送らない
+    # SR-8 と推奨文案の下書きの根拠: 先に用意した文献が、AI の除外に変わったときは、その SR-5 の AI下書きを、根拠に入れない。委員が「論文」に登録した文献は、入れる
+    for pm in (A, B, C):
+        H.put("PAPER", H.paper_key("N2", pm), {"cq": "N2", "pmid": pm, "title": "t", "s3_key": "", "prepared": True, "registered_by": "", "chars": {}})
+        H.put("F45", H.f45_key("N2", pm, "CIPN", "AI"), {"cq": "N2", "pmid": pm, "outcome": "CIPN", "reviewer": "AI", "status": "下書き", "items": {"randomization": {"v": 0}}})
+    assert sorted(x["pmid"] for x in H.evidence_rows("N2")[0]) == [B, C] and A not in {cd["pmid"] for cd in H.prep_targets("N2")}
+    pa = H.get("PAPER", H.paper_key("N2", A)); H.put("PAPER", pa["sk"], {k: v for k, v in pa.items() if k not in ("pk", "sk", "updated_at", "prepared")} | {"registered_by": "元雄良治"})
+    assert sorted(x["pmid"] for x in H.evidence_rows("N2")[0]) == [A, B, C]
+    # 規則の説明、手順書 時期①、用語の定義、決定の記録
+    import zipfile; root = os.path.join(HERE, "..", ".."); doc = lambda p_: re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, p_)).read("word/document.xml").decode("utf-8"))
+    assert "タイトルに介入語(D 群)がなく、論理式に当たる文献" in tf.ABSTRACT["対象"] and "タイトルに介入語があり、タイトルと抄録が論理式に当たる文献" in tf.RULES["結果"]["採用候補"]
+    m1 = doc("manuals/out/4_手順書_時期1_一次スクリーニング.docx"); g = doc("procedures/out/6_用語の定義.docx")
+    assert "採用候補の印: タイトルスクリーニングで残った文献のうち、タイトルに介入語(D群)があり、タイトルと抄録が (A または (B かつ C)) かつ D に当たる文献に、「採用候補」の印を付けます。" in m1
+    assert "抄録の判定: タイトルスクリーニングで残った文献のうち、採用候補の印の対象の外の文献は、AI が、タイトルと抄録を読み、「採用候補」または「除外」の下書きを付けます。" in m1 and "そのうち、タイトルと抄録が (A または (B かつ C)) かつ D に当たる文献は、「採用候補」とします。" in m1
+    assert "タイトルに介入語があり、タイトルと抄録が規則 (A OR (B AND C)) AND D に当たる文献を「採用候補」とする。それ以外の文献は、AI が抄録を読み、「採用候補」または「除外」とする。" in g
+    plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
+    assert any(x.startswith("タイトルに介入語がない文献は、論理式に当たっても、AI が抄録を読んで判定する(統括委員長の選択 2026-12-21「AI が抄録を読む」)。") and "PMID 35945582" in x and "少なくとも 178件" in x for x in dec)
