@@ -3364,7 +3364,7 @@ def test_saved_pdfs_are_matched_by_doi_and_title_and_pages_open_ten_at_a_time(en
     try: pm, why = SPDF.match_pdf(pA, need)
     finally: SPDF.pdf_head = orig
     assert pm == "" and why.startswith("PDF を読む部品(pypdf)の用意が要ります。./deploy_portal.sh を 1回実行してから")
-    # 2. fetch.sh(sync_pdfs.run): 保存したときの名前のままの PDF を、一覧の論文に付ける。「登録済み」のフォルダには、PMID の名前で移す。照合できない PDF は、フォルダに残す
+    # 2. fetch.sh(sync_pdfs.run): 保存したときの名前のままの PDF を、一覧の論文に付ける。「登録済み」のフォルダには、PMID の名前で移す。照合できない PDF は、フォルダ「照合できなかったPDF」に移す。画像の PDF は、フォルダに残す
     def cand(cq, pm, **k): H.put("CAND", f"{cq}#{pm}", {"cq": cq, "pmid": pm, "authors": "Altundag K", "journal": "Clin Breast Cancer", "year": "2026", "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}, "has_abstract": False, "meta_fetched": "x", **k})
     for pm in (A, B, C): cand("N1", pm, title=need[pm]["title"], doi=need[pm]["doi"], **({"pmcid": "PMC640"} if pm == C else {}))
     class Tok:
@@ -3376,9 +3376,10 @@ def test_saved_pdfs_are_matched_by_doi_and_title_and_pages_open_ten_at_a_time(en
     s3get = lambda url: s3c.get_object(Bucket=H.BUCKET, Key=__import__("urllib.parse", fromlist=["x"]).unquote(url.split("?")[0].split("/", 3)[-1].split(H.BUCKET + "/")[-1]))["Body"].read()
     off = lambda u, timeout=60: (_ for _ in ()).throw(__import__("urllib.error", fromlist=["x"]).HTTPError(u, 404, "x", {}, None))
     lines = []; res = SPDF.run(Tok(), str(folder), get=off, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
-    assert res["placed"] == 2 and len(res["matched"]) == 2 and sorted(os.listdir(folder / "登録済み")) == [A + ".pdf", B + ".pdf"] and sorted(f for f in os.listdir(folder) if f.endswith(".pdf")) == ["download.pdf", "scan.pdf"], (res, lines)
+    assert res["placed"] == 2 and len(res["matched"]) == 2 and sorted(os.listdir(folder / "登録済み")) == [A + ".pdf", B + ".pdf"] and sorted(f for f in os.listdir(folder) if f.endswith(".pdf")) == ["scan.pdf"] and os.listdir(folder / SPDF.UNMATCHED) == ["download.pdf"], (res, lines)   # 照合できなかった PDF は、フォルダ「照合できなかったPDF」に移す(決定 114)。画像の PDF は、フォルダに残す
     assert any(x == "  フォルダの PDF のうち、PDF の中の DOI・タイトルで、一覧の論文と照合した PDF: 2件" for x in lines) and any(x.startswith("    照合: 1-s2.0-S1526820925003064-main.pdf → PMID 64000001(DOI とタイトル): Cryotherapy in Taxane-Induced") for x in lines)
-    assert any(x.startswith("  [確認] download.pdf: PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです。一覧の論文のときは、ファイル名を「PMID.pdf」にしてください") for x in lines) and any(x.startswith("  [確認] scan.pdf: PDF の先頭 2ページの文字を、読み取れない形式です") for x in lines)
+    assert res["moved"] == ["download.pdf →「照合できなかったPDF」: PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです"] and any(x == "    移した: " + res["moved"][0] for x in lines) and any(x.startswith("  [確認] scan.pdf: PDF の先頭 2ページの文字を、読み取れない形式です") for x in lines)
+    assert any(x.startswith("フォルダに残っていた PDF 1件を、フォルダ「論文PDF」の中の別のフォルダに移しました: PDF の登録済みの論文と同じ PDF 0件 →「登録済みと同じPDF」、一覧の論文と照合できなかった PDF 1件 →「照合できなかったPDF」。") and x.endswith("一覧の論文の PDF が含まれるときは、ファイル名を「PMID.pdf」にして、フォルダ「論文PDF」に戻してください。") for x in lines), lines
     assert any("保存してください(ファイル名は、保存したときの名前のままでよい)" in x for x in lines) and any(x == "  一覧の論文のページを、10件ずつブラウザに開くには: ./pdf_open.sh" for x in lines)
     pa = H.get("PAPER", "N1#" + A); assert pa["prepared"] is True and pa["pdf_source"] == "統括委員長が用意" and s3c.get_object(Bucket=H.BUCKET, Key=pa["s3_key"])["Body"].read() == pA and H.get("PAPER", "N1#" + B)["s3_key"]
     ws = openpyxl.load_workbook(folder / "PDFを入手する論文の一覧.xlsx")["PDFを入手する論文"]; assert "ファイル名は、保存したときの名前のままでよい" in ws["A2"].value and [r[1].value for r in ws.iter_rows(min_row=4)] == [C]
@@ -3638,22 +3639,40 @@ def test_leftover_pdfs_are_explained_and_decided_on_a_second_pass(env, tmp_path)
     off = lambda u, timeout=60: (_ for _ in ()).throw(__import__("urllib.error", fromlist=["x"]).HTTPError(u, 404, "x", {}, None))
     go = lambda tok=None: (lambda lines: (SPDF.run(tok or Tok(), str(folder), get=off, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append), lines))([])
     left = lambda: sorted(f for f in os.listdir(folder) if f.endswith(".pdf"))
+    sub = lambda name: sorted(os.listdir(folder / name)) if (folder / name).is_dir() else []
     # 1回目の実行。291003.pdf: 数字だけの名前(出版社が付けた名前)。一覧の PMID の外なので、PDF の中の DOI・タイトルで照合して、付ける
-    #   9290.pdf: 同じタイトルで始まる論文が、一覧に 2件(B、C)。C の PDF(s-c.pdf)が付いた後に、照合し直す。C が登録済みになったので、付けずに、2件の書誌と、付けるときのファイル名を示す
+    #   9290.pdf: 同じ語句で始まる論文が、一覧に 2件(B、C)。C の PDF(s-c.pdf)が付いた後に、照合し直す。タイトルの全体が B と一致するので、B に付ける(統括委員長の選択 2026-12-21「移す」の対応で、見分け方を加えた)
+    #   other.pdf: 対象の文献にない論文の PDF。フォルダの中の「照合できなかったPDF」に移す(ファイルは、除かない)
     (folder / "291003.pdf").write_bytes(pA); (folder / "9290.pdf").write_bytes(pB); (folder / "s-c.pdf").write_bytes(pC); (folder / "other.pdf").write_bytes(pX)
-    res, lines = go(); assert res["placed"] == 2 and sorted(os.listdir(folder / "登録済み")) == [A + ".pdf", C + ".pdf"] and left() == ["9290.pdf", "other.pdf"], (res["odd"], lines)
-    assert any(x.startswith(f"    照合: 291003.pdf → PMID {A}(DOI とタイトル)") for x in lines) and H.get("PAPER", "N1#" + A)["s3_key"] and H.get("PAPER", "N1#" + C)["s3_key"] and not H.get("PAPER", "N1#" + B)
-    assert f"  [確認] 9290.pdf: タイトルの先頭が同じ論文が、2件あります: PMID {B}(Zhang T, Zhang Q 2023 Altern Ther Health Med)(PDF の登録の前)と、PMID {C}(Zhao Y, Cao W 2026 J Cancer Surviv)(PDF の登録済み)。この PDF が、PMID {B} の論文のときは、ファイル名を「{B}.pdf」にしてください" in lines, lines
-    assert "  [確認] other.pdf: 対象の文献にない論文の PDF です(PDF の中の DOI: 10.9999/zz.1)。一覧の論文のときは、ファイル名を「PMID.pdf」にしてください" in lines, lines
+    res, lines = go(); assert res["placed"] == 3 and sub("登録済み") == [A + ".pdf", B + ".pdf", C + ".pdf"] and left() == [] and sub("照合できなかったPDF") == ["other.pdf"], (res["odd"], lines)
+    assert any(x.startswith(f"    照合: 291003.pdf → PMID {A}(DOI とタイトル)") for x in lines) and any(x.startswith(f"    照合: 9290.pdf → PMID {B}(タイトルの全体)") for x in lines), lines
+    assert H.get("PAPER", "N1#" + A)["s3_key"] and H.get("PAPER", "N1#" + C)["s3_key"] and s3c.get_object(Bucket=H.BUCKET, Key=H.get("PAPER", "N1#" + B)["s3_key"])["Body"].read() == pB
+    assert "フォルダに残っていた PDF 1件を、フォルダ「論文PDF」の中の別のフォルダに移しました: PDF の登録済みの論文と同じ PDF 0件 →「登録済みと同じPDF」、一覧の論文と照合できなかった PDF 1件 →「照合できなかったPDF」。一覧の論文の PDF が含まれるときは、ファイル名を「PMID.pdf」にして、フォルダ「論文PDF」に戻してください。" in lines, lines
+    assert "    移した: other.pdf →「照合できなかったPDF」: 対象の文献にない論文の PDF です(PDF の中の DOI: 10.9999/zz.1)" in lines and not [x for x in lines if x.startswith("  [確認] ") and ".pdf" in x] and res["moved"] == ["other.pdf →「照合できなかったPDF」: 対象の文献にない論文の PDF です(PDF の中の DOI: 10.9999/zz.1)"]
     # ポータルは、PDF がある文献の書誌を返す(統括委員会だけ)
-    c, d = call("GET", "/admin/pdf-targets"); dn = {x["pmid"]: x for x in d["done"]}; assert c == 200 and set(dn) >= {A, C} and B not in dn and dn[C] == {"pmid": C, "title": recs[C]["title"], "authors": "Zhao Y, Cao W", "journal": "J Cancer Surviv", "year": "2026", "doi": "10.1000/jcs.3"} and call("GET", "/admin/pdf-targets", who=R1)[0] == 403
-    # 2回目の実行。統括委員長が、9290.pdf を「PMID.pdf」の名前にした: その PMID に付ける。登録済みの論文と同じ論文の PDF、登録済みの PMID の名前の PDF、対象の文献にない PDF は、それぞれ、何のファイルかを表示して、フォルダに残す
-    os.rename(folder / "9290.pdf", folder / f"{B}.pdf"); (folder / "dup (1).pdf").write_bytes(pC); (folder / f"{C}.pdf").write_bytes(make_pdf()); (folder / "777777.pdf").write_bytes(make_pdf())
-    res, lines = go(); assert res["placed"] == 1 and H.get("PAPER", "N1#" + B)["s3_key"] and left() == sorted(["777777.pdf", C + ".pdf", "dup (1).pdf", "other.pdf"]), (res["odd"], lines)
-    assert f"  [確認] dup (1).pdf: PDF の登録済みの論文 PMID {C}(Zhao Y, Cao W 2026 J Cancer Surviv) と同じ論文の PDF です。フォルダから除いてよいファイルです" in lines, lines
-    assert f"  [確認] {C}.pdf: PMID {C}(Zhao Y, Cao W 2026 J Cancer Surviv) の PDF は、登録済みです。フォルダから除いてよいファイルです" in lines, lines
-    assert "  [確認] 777777.pdf: ファイル名の番号 777777 は、一覧の PMID の外です。PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです。一覧の論文のときは、ファイル名を「PMID.pdf」にしてください" in lines, lines
+    c, d = call("GET", "/admin/pdf-targets"); dn = {x["pmid"]: x for x in d["done"]}; assert c == 200 and set(dn) >= {A, B, C} and dn[C] == {"pmid": C, "title": recs[C]["title"], "authors": "Zhao Y, Cao W", "journal": "J Cancer Surviv", "year": "2026", "doi": "10.1000/jcs.3"} and call("GET", "/admin/pdf-targets", who=R1)[0] == 403
+    # 2回目の実行。登録済みの論文と同じ論文の PDF(内容で照合、PMID の名前)は「登録済みと同じPDF」に、対象の文献にない PDF と、どちらの論文の PDF かを決められない PDF は「照合できなかったPDF」に移す。同じ名前のファイルがあるときは、名前に日時を付ける
+    F = "66000006"; H.put("CAND", f"N1#{F}", {"cq": "N1", "pmid": F, "source": "検索(PubMed)", "ai_s1": {"decision": "採用候補"}, "has_abstract": False, "meta_fetched": "x", "title": T + ": an updated review of trials.", "doi": "", "authors": "Li X, Wang Y", "journal": "Medicine", "year": "2025"})
+    pAmb = make_pdf(["A JOURNAL", "The efficacy of acupuncture in the treatment of chemotherapy-induced", "peripheral neuropathy", "Li X; Wang Y"])   # タイトルの、3件に共通の部分だけがある PDF: どの論文の PDF かを、決められない
+    (folder / "dup (1).pdf").write_bytes(pC); (folder / f"{C}.pdf").write_bytes(make_pdf()); (folder / "777777.pdf").write_bytes(make_pdf()); (folder / "other.pdf").write_bytes(pX); (folder / "amb.pdf").write_bytes(pAmb)
+    res, lines = go(); assert res["placed"] == 0 and left() == [] and sub("登録済みと同じPDF") == sorted([C + ".pdf", "dup (1).pdf"]) and not H.get("PAPER", "N1#" + F), (res["odd"], lines, left())
+    un = sub("照合できなかったPDF"); assert len(un) == 4 and {"777777.pdf", "amb.pdf", "other.pdf"} <= set(un) and any(re.fullmatch(r"other_\d{14}\.pdf", x) for x in un), un
+    assert f"    移した: dup (1).pdf →「登録済みと同じPDF」: PDF の登録済みの論文 PMID {C}(Zhao Y, Cao W 2026 J Cancer Surviv) と同じ論文の PDF です" in lines, lines
+    assert f"    移した: {C}.pdf →「登録済みと同じPDF」: PMID {C}(Zhao Y, Cao W 2026 J Cancer Surviv) の PDF は、登録済みです" in lines, lines
+    assert "    移した: 777777.pdf →「照合できなかったPDF」: ファイル名の番号 777777 は、一覧の PMID の外です。PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです" in lines, lines
+    amb = next(x for x in lines if x.startswith("    移した: amb.pdf →「照合できなかったPDF」: タイトルの先頭が同じ論文が、2件あります: ")); assert f"PMID {F}(Li X, Wang Y 2025 Medicine)(PDF の登録の前)と、" in amb and f"この PDF が、PMID {F} の論文のときは、ファイル名を「{F}.pdf」にして、フォルダ「論文PDF」に戻してください" in amb
+    assert any(x.startswith("フォルダに残っていた PDF 5件を、フォルダ「論文PDF」の中の別のフォルダに移しました: PDF の登録済みの論文と同じ PDF 2件 →「登録済みと同じPDF」、一覧の論文と照合できなかった PDF 3件 →「照合できなかったPDF」。") for x in lines)
     assert s3c.get_object(Bucket=H.BUCKET, Key=H.get("PAPER", "N1#" + C)["s3_key"])["Body"].read() == pC   # 登録済みの PMID の名前の PDF で、登録済みの PDF を置き換えない
+    res, lines = go(); assert not res["moved"] and not any(x.startswith("フォルダに残っていた PDF") for x in lines) and len(sub("照合できなかったPDF")) == 4   # 3回目: 移した PDF は、表示しない(別のフォルダの中は、見ない)
+    # 統括委員長が、「照合できなかったPDF」の PDF を、PMID の名前にして、フォルダに戻すと、その PMID に付く
+    os.rename(folder / "照合できなかったPDF" / "amb.pdf", folder / f"{F}.pdf"); res, lines = go(); assert res["placed"] == 1 and H.get("PAPER", "N1#" + F)["s3_key"] and sub("登録済み")[-1] == F + ".pdf"
+    # 統括委員長の操作が要る PDF(画像の PDF など)は、フォルダに残して、[確認] として表示する。表示だけの実行(--dry-run)では、移さない
+    from pypdf import PdfWriter; w_ = PdfWriter(); w_.add_blank_page(width=595, height=842); buf_ = io.BytesIO(); w_.write(buf_)   # 文字がない PDF(画像の PDF)
+    (folder / "scan.pdf").write_bytes(buf_.getvalue() + b"%" * 600); (folder / "other2.pdf").write_bytes(pX)
+    lines = []; SPDF.run(Tok(), str(folder), dry=True, get=off, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
+    assert left() == ["other2.pdf", "scan.pdf"] and any(x.startswith("フォルダに残っていた PDF 1件を、フォルダ「論文PDF」の中の別のフォルダに移します(表示だけ。--dry-run を外した実行で移す)") for x in lines) and any(x.startswith("    移す: other2.pdf →「照合できなかったPDF」") for x in lines), lines
+    res, lines = go(); assert left() == ["scan.pdf"] and any(x.startswith("  [確認] scan.pdf: PDF の先頭 2ページの文字を、読み取れない形式です(画像の PDF)。ファイル名を「PMID.pdf」にしてください") for x in lines), (lines, left())
+    os.remove(folder / "scan.pdf"); (folder / "other.pdf").write_bytes(pX)
     # 以前の版のポータル(PDF がある文献の書誌を返さない)でも、動く(これまでの文で表示する)
     class Old(Tok):
         def call(self, method, path, data=None):
@@ -3735,8 +3754,9 @@ def test_pdfs_are_supplied_centrally_and_the_rest_is_listed(env, monkeypatch, tm
         raise OSError("接続できない")
     lines = []; res = SPDF.run(Tok(), str(folder), get=web, put=s3put, fetch=s3get, sleep=lambda s: None, out=lines.append)
     assert res["placed"] == 1 and res["auto"] == 1 and res["need"] == 1 and res["with_pdf"] == 3 and res["remain"] == 4 and res["later"] == 0, (res, lines)
-    assert sorted(os.listdir(folder)) == ["61000005.pdf", "61000009.pdf", "PDFを入手する論文の一覧.xlsx", "memo.pdf", "登録済み"] and os.listdir(folder / "登録済み") == ["61000002.pdf"]
-    assert any(x.startswith("memo.pdf: PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです") and x.endswith("ファイル名を「PMID.pdf」にしてください") for x in res["odd"]) and any(x.startswith("61000009.pdf: ファイル名の番号 61000009 は、一覧の PMID の外です。") for x in res["odd"]) and any("61000005.pdf: PDF として読めるファイル" in x for x in res["odd"]), res["odd"]
+    assert sorted(os.listdir(folder)) == ["61000005.pdf", "PDFを入手する論文の一覧.xlsx", SPDF.UNMATCHED, "登録済み"] and os.listdir(folder / "登録済み") == ["61000002.pdf"] and sorted(os.listdir(folder / SPDF.UNMATCHED)) == ["61000009.pdf", "memo.pdf"]   # 一覧の論文と照合できなかった PDF は、フォルダ「照合できなかったPDF」に移す(決定 114)
+    assert res["moved"] == ["61000009.pdf →「照合できなかったPDF」: ファイル名の番号 61000009 は、一覧の PMID の外です。PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです", "memo.pdf →「照合できなかったPDF」: PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです"] and res["odd"] == ["61000005.pdf: PDF として読めるファイルを置いてください"], (res["moved"], res["odd"])
+    assert any(x.startswith("フォルダに残っていた PDF 2件を、フォルダ「論文PDF」の中の別のフォルダに移しました: PDF の登録済みの論文と同じ PDF 0件 →「登録済みと同じPDF」、一覧の論文と照合できなかった PDF 2件 →「照合できなかったPDF」。") for x in lines) and all(any(x == "    移した: " + m for x in lines) for m in res["moved"]), lines
     assert any(x == "対象の文献(PMID の重複を除く): 4件" for x in lines) and any("PDF がある文献: 3件(今回: フォルダの PDF 1件、自動取得 1件" in x for x in lines) and any(x.startswith("PDF を入手する論文: 1件 → 一覧: ") for x in lines)
     p2, p4 = H.get("PAPER", "P1#61000002"), H.get("PAPER", "P1#61000004"); assert p2["prepared"] and p2["pdf_source"] == "統括委員長が用意" and p4["prepared"] and p4["pdf_source"] == "PubMed Central(オープンアクセス)" and str(p4["status"]).startswith("本文抽出済")
     assert H.get("PDFAUTO", "61000005")["status"] == "自動取得の対象外" and H.get("PDFAUTO", "61000004")["status"] == "取得済み" and not any("europepmc" in u for u in seen)   # オープンアクセスの対象外の論文は、ほかの場所からも取得しない

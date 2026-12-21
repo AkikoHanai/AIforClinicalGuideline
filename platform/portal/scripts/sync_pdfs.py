@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 FOLDER = "論文PDF"; DONE = "登録済み"; LIST_NAME = "PDFを入手する論文の一覧.xlsx"
+SAME = "登録済みと同じPDF"; UNMATCHED = "照合できなかったPDF"   # フォルダに残った PDF を移す先(フォルダ「論文PDF」の中。統括委員長の選択 2026-12-21「移す」)
 PDF_MAX = 100   # 1回の実行で、自動で取得する PDF の数の上限(続きは、次の実行)
 NET_STOP = 3    # ネットワークへの接続に、続けてこの回数、失敗したら、自動取得を止める(次の実行で続ける)
 FAIL_STOP = 10  # 取得に、続けてこの件数、失敗したら、自動取得を止める(取得元の側の変更・停止。理由を出力する)
@@ -197,17 +198,53 @@ def pdf_doi(data):
     return m.group(0).rstrip(".,;)") if m else ""
 
 
-def explain(data, done, reason, num=""):
-    """一覧の論文(PDF を入手する論文)と照合できなかった PDF の説明。done: PDF がある文献(PMID → 書誌)。reason: 一覧との照合で返った理由。num: ファイル名が数字だけのときの、その番号。
-    PDF の登録済みの論文と同じ論文の PDF(重複)は、その論文を示す。対象の文献にない論文の PDF は、PDF の中の DOI を示す。"""
+BOTH = "タイトルの先頭が同じ論文が、2件あります: "   # PDF の登録の前の論文と、登録済みの論文の、どちらの PDF かを決められないときの説明の先頭
+
+
+def leftover(data, done, reason, num=""):
+    """一覧の論文(PDF を入手する論文)と照合できなかった PDF の、種類と説明。done: PDF がある文献(PMID → 書誌)。reason: 一覧との照合で返った理由。num: ファイル名が数字だけのときの、その番号。
+    戻り値: (種類, 説明)。種類は、"同じ"(PDF の登録済みの論文と同じ論文の PDF。フォルダ SAME に移す)、"外"(対象の文献にない論文の PDF、どの論文の PDF かを決められない PDF。フォルダ UNMATCHED に移す)、
+    "残す"(統括委員長の操作が要る PDF: 画像の PDF、PDF を読む部品の用意、一覧の 2件以上の論文が合う PDF。フォルダに残して、[確認] として表示する)。"""
     pre = f"ファイル名の番号 {num} は、一覧の PMID の外です。" if num else ""
-    if not done: return pre + reason   # 以前の版のポータル(PDF がある文献の書誌を返さない)
-    if num and num in done: return f"{desc(done[num])} の PDF は、登録済みです。フォルダから除いてよいファイルです"
-    if not reason.startswith(NO_MATCH): return pre + reason   # 画像の PDF、読む部品の用意、2件以上の論文が合う(どの PMID の名前にするかを、理由に示してある)
+    if not done: return "残す", pre + reason   # 以前の版のポータル(PDF がある文献の書誌を返さない)
+    if num and num in done: return "同じ", f"{desc(done[num])} の PDF は、登録済みです"
+    if reason.startswith(BOTH): return "外", reason
+    if not reason.startswith(NO_MATCH): return "残す", pre + reason   # 画像の PDF、読む部品の用意、2件以上の論文が合う(どの PMID の名前にするかを、理由に示してある)
     dm, _ = match_pdf(data, done)
-    if dm: return pre + f"PDF の登録済みの論文 {desc(done[dm])} と同じ論文の PDF です。フォルダから除いてよいファイルです"
+    if not dm:   # 同じ語句で始まる論文が、登録済みに 2件以上あるとき: タイトルの全体が一致する論文
+        heads = page_heads(data); n, d_ = max(((title_span(heads, r.get("title", "")), d_) for d_, r in done.items()), default=(0, ""))
+        if d_ and n >= TITLE_MIN and n >= 0.9 * len(norm(done[d_].get("title", ""))): dm = d_
+    if dm: return "同じ", pre + f"PDF の登録済みの論文 {desc(done[dm])} と同じ論文の PDF です"
     doi = pdf_doi(data)
-    return pre + (f"対象の文献にない論文の PDF です(PDF の中の DOI: {doi})。" if doi else "PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです。") + f"一覧の論文のときは、{RENAME}"
+    return "外", pre + (f"対象の文献にない論文の PDF です(PDF の中の DOI: {doi})" if doi else "PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです")
+
+
+def page_heads(data):
+    """PDF の先頭 2ページの、ページの先頭に近い部分(英数字だけにした文字)。タイトルの照合に使う。読めない PDF は、空。"""
+    try: return [norm(p)[:TITLE_TOP + 400] for p in pdf_head(data)]
+    except NoReader: return []
+
+
+def title_span(heads, title):
+    """ページの先頭に近い位置にある、このタイトルの、先頭からの一致の長さ(英数字だけにした文字数)。同じ語句で始まる 2件の論文の、どちらの PDF かを決めるのに使う。heads: page_heads(data)"""
+    t = norm(title); best = 0
+    for h in heads:
+        i = h.find(t[:TITLE_MIN])
+        if len(t) < TITLE_MIN or i < 0 or i > TITLE_TOP: continue
+        n = 0
+        while n < len(t) and i + n < len(h) and h[i + n] == t[n]: n += 1
+        best = max(best, n)
+    return best
+
+
+SPAN_MORE = 15   # 2件の論文のタイトルの一致の長さに、この文字数以上の差があるときに、長く一致した論文の PDF とする
+
+
+def move_aside(path, folder, sub, name):
+    """フォルダに残った PDF を、フォルダの中の別のフォルダ(sub)に移す。同じ名前のファイルがあるときは、名前に日時を付ける。戻り値: 移した先のファイル名"""
+    dest_dir = os.path.join(folder, sub); os.makedirs(dest_dir, exist_ok=True); dest = os.path.join(dest_dir, name)
+    if os.path.exists(dest): base, ext = os.path.splitext(name); dest = os.path.join(dest_dir, f"{base}_{time.strftime('%Y%m%d%H%M%S')}{ext}")
+    shutil.move(path, dest); return os.path.basename(dest)
 
 
 def file_pmid(name):
@@ -312,7 +349,7 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     done_dir = os.path.join(folder, DONE)
     if not dry: os.makedirs(done_dir, exist_ok=True)
     # 1. 統括委員長が、フォルダに置いた PDF。ファイル名が、一覧の PMID の PDF は、その PMID。そのほかの名前の PDF は、PDF の中の DOI・タイトルで、一覧の論文と照合する
-    #    1回目: 1件に決まる PDF を付ける。2回目: 1回目に決まらなかった PDF を、残った一覧と照合し直す(同じタイトルで始まる 2件の論文の、片方が先に付いた場合)。それでも決まらない PDF は、理由を表示して、フォルダに残す
+    #    1回目: 1件に決まる PDF を付ける。2回目: 1回目に決まらなかった PDF を、残った一覧と照合し直す(同じタイトルで始まる 2件の論文の、片方が先に付いた場合)。それでも決まらない PDF は、種類(leftover)に従って、フォルダの中の別のフォルダに移すか、理由を表示してフォルダに残す
     matched = []; open_ = dict(need); later = []   # open_: まだ PDF が付いていない、一覧の論文(表示だけの実行でも、付けた論文を除く)
     def place(f, path, data, pm, how):
         nonlocal placed, bad
@@ -326,12 +363,20 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
         if how: matched.append(f"{f} → PMID {pm}({how}): {str(r.get('title', ''))[:60]}")
     def by_content(data):
         """PDF の中の DOI・タイトルで、まだ PDF が付いていない一覧の論文と照合する。戻り値: (PMID, 方法) または ("", 理由)。
-        タイトルだけで合った論文と、同じタイトルで始まる論文が、PDF の登録済みにもあるときは、付けない(登録済みの論文の PDF を、別の論文に付けないため。2件の書誌を示して、ファイル名の変更を求める)。"""
+        タイトルだけで合った論文と、同じ語句で始まる論文が、PDF の登録済みにもあるときは、タイトルの全体の一致の長さで決める(title_span)。差が小さいときは、付けない
+        (登録済みの論文の PDF を、別の論文に付けないため。2件の書誌を示して、ファイル名の変更を求める)。"""
         pm, how = match_pdf(data, open_)
         if pm and how == "タイトル" and done:
-            dm, dhow = match_pdf(data, done)
-            if dm and "DOI" in dhow: return "", NO_MATCH   # PDF の中に、登録済みの論文の DOI がある: 登録済みの論文と同じ論文の PDF(explain が、その論文を示す)
-            if dm: return "", f"タイトルの先頭が同じ論文が、2件あります: {desc(open_[pm])}(PDF の登録の前)と、{desc(done[dm])}(PDF の登録済み)。この PDF が、PMID {pm} の論文のときは、ファイル名を「{pm}.pdf」にしてください"
+            key = norm(open_[pm].get("title", ""))[:TITLE_KEY]; rivals = {d_: r for d_, r in done.items() if norm(r.get("title", ""))[:TITLE_KEY] == key}   # 同じ語句で始まる、PDF の登録済みの論文
+            if rivals:
+                try: text = "\n".join(pdf_head(data))
+                except NoReader: text = ""
+                if any(doi_in(r.get("doi", ""), text) for r in rivals.values()): return "", NO_MATCH   # PDF の中に、登録済みの論文の DOI がある: 登録済みの論文と同じ論文の PDF(leftover が、その論文を示す)
+                # タイトルの全体が、どこまで PDF のタイトルと一致するかで決める(一致の長さの差が SPAN_MORE 文字以上のとき)
+                heads = page_heads(data); so = title_span(heads, open_[pm].get("title", "")); sd, dm = max((title_span(heads, r.get("title", "")), d_) for d_, r in rivals.items())
+                if so >= sd + SPAN_MORE and so >= 0.9 * len(norm(open_[pm].get("title", ""))): return pm, "タイトルの全体"
+                if sd >= so + SPAN_MORE: return "", NO_MATCH
+                return "", BOTH + f"{desc(open_[pm])}(PDF の登録の前)と、{desc(done[dm])}(PDF の登録済み)。この PDF が、PMID {pm} の論文のときは、ファイル名を「{pm}.pdf」にして、フォルダ「{FOLDER}」に戻してください"
         return pm, how
     for f in (sorted(os.listdir(folder)) if os.path.isdir(folder) else []):
         path = os.path.join(folder, f)
@@ -343,10 +388,14 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
         pm, how = by_content(data)
         if pm: place(f, path, data, pm, how)
         else: later.append((f, path, data, num))
+    moved = []   # フォルダの中の別のフォルダに移した PDF: (種類, 表示)
     for f, path, data, num in later:
         pm, how = by_content(data)
-        if pm: place(f, path, data, pm, how)
-        else: odd.append(f"{f}: " + explain(data, done, how, num))
+        if pm: place(f, path, data, pm, how); continue
+        kind, text = leftover(data, done, how, num)
+        if kind == "残す": odd.append(f"{f}: " + text); continue
+        sub = SAME if kind == "同じ" else UNMATCHED   # 登録済みと同じ PDF、一覧の論文と照合できなかった PDF は、別のフォルダに移す(統括委員長の選択 2026-12-21「移す」。ファイルは、除かない)
+        moved.append((kind, f"{f} →「{sub}」: {text}" if dry else f"{move_aside(path, folder, sub, f)} →「{sub}」: {text}"))
     # 2. PubMed Central のオープンアクセスの論文の、自動取得
     tried = 0; net = fail = net_skip = 0; stopped = ""; st = {}; cur = lambda a: int((a or {}).get("ver") or 1) >= CHECK_VER   # この版の判定で記録した結果
     not_oa = lambda a: (a or {}).get("status") == "自動取得の対象外" and cur(a); tries = lambda a: int((a or {}).get("tries") or 0) if cur(a) and (a or {}).get("status") == "取得に失敗" else 0
@@ -396,9 +445,14 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     out("  一覧の論文のページを、10件ずつブラウザに開くには: ./pdf_open.sh")
     excluded_report(d.get("ai_excluded_with_pdf"), out)
     title_rule_report(tok, folder, out, dry)
+    if moved:
+        n_same = sum(1 for k, _ in moved if k == "同じ")
+        out(f"フォルダに残っていた PDF {len(moved)}件を、フォルダ「{FOLDER}」の中の別のフォルダに" + ("移します(表示だけ。--dry-run を外した実行で移す)" if dry else "移しました")
+            + f": PDF の登録済みの論文と同じ PDF {n_same}件 →「{SAME}」、一覧の論文と照合できなかった PDF {len(moved) - n_same}件 →「{UNMATCHED}」。一覧の論文の PDF が含まれるときは、ファイル名を「PMID.pdf」にして、フォルダ「{FOLDER}」に戻してください。")
+        for _, x in moved: out("    移した: " + x if not dry else "    移す: " + x)
     for x in odd: out("  [確認] " + x)
     for x in bad[:20]: out("  [NG] " + x)
-    return {"remain": remain, "with_pdf": with_pdf, "need": n_need, "placed": placed, "auto": got, "shared": shared, "later": later, "odd": odd, "bad": bad, "list": lst if (r or {}).get("url") else "",
+    return {"moved": [x for _, x in moved], "remain": remain, "with_pdf": with_pdf, "need": n_need, "placed": placed, "auto": got, "shared": shared, "later": later, "odd": odd, "bad": bad, "list": lst if (r or {}).get("url") else "",
             "tried": tried, "no_pmc": n_nopmc, "not_oa": n_notoa, "fails": fails, "stopped": stopped, "net_skip": net_skip, "matched": matched}
 
 
