@@ -3381,6 +3381,7 @@ def test_saved_pdfs_are_matched_by_doi_and_title_and_pages_open_ten_at_a_time(en
     assert res["moved"] == ["download.pdf →「照合できなかったPDF」: PDF の先頭 2ページにある DOI・タイトルは、対象の文献と別のものです"] and any(x == "    移した: " + res["moved"][0] for x in lines) and any(x.startswith("  [確認] scan.pdf: PDF の先頭 2ページの文字を、読み取れない形式です") for x in lines)
     assert any(x.startswith("フォルダに残っていた PDF 1件を、フォルダ「論文PDF」の中の別のフォルダに移しました: PDF の登録済みの論文と同じ PDF 0件 →「登録済みと同じPDF」、一覧の論文と照合できなかった PDF 1件 →「照合できなかったPDF」。") and x.endswith("一覧の論文の PDF が含まれるときは、ファイル名を「PMID.pdf」にして、フォルダ「論文PDF」に戻してください。") for x in lines), lines
     assert any("保存してください(ファイル名は、保存したときの名前のままでよい)" in x for x in lines) and any(x == "  一覧の論文のページを、10件ずつブラウザに開くには: ./pdf_open.sh" for x in lines)
+    assert any(x == "  PubMed Central のページがある論文(1件)のページだけを開くには: ./pdf_open.sh --pmc" for x in lines), lines   # 一覧に、PubMed Central のページがある論文が残るときに、表示する
     pa = H.get("PAPER", "N1#" + A); assert pa["prepared"] is True and pa["pdf_source"] == "統括委員長が用意" and s3c.get_object(Bucket=H.BUCKET, Key=pa["s3_key"])["Body"].read() == pA and H.get("PAPER", "N1#" + B)["s3_key"]
     ws = openpyxl.load_workbook(folder / "PDFを入手する論文の一覧.xlsx")["PDFを入手する論文"]; assert "ファイル名は、保存したときの名前のままでよい" in ws["A2"].value and [r[1].value for r in ws.iter_rows(min_row=4)] == [C]
     # 3. pdf_open.sh: 一覧の論文のページを、10件ずつ開く。フォルダに保存済みの PDF の論文と、ページを開いた論文は、飛ばす。--again は、保存がまだの論文を、もう一度開く。--list は、表示だけ
@@ -3395,11 +3396,29 @@ def test_saved_pdfs_are_matched_by_doi_and_title_and_pages_open_ten_at_a_time(en
     opened.clear(); out.clear(); r3 = PO.run(Tok(), str(folder), opener=opened.append, state=state, out=out.append, sleep=lambda s: None); assert opened == [] and r3["opened"] == [] and any("ページを開く前の論文は 0件です。" in x for x in out)
     r4 = PO.run(Tok(), str(folder), n=3, again=True, opener=opened.append, state=state, out=out.append, sleep=lambda s: None); assert len(opened) == 3 and r4["opened"][0] == C
     opened.clear(); r5 = PO.run(Tok(), str(folder), n=99, again=True, only_list=True, opener=opened.append, state=state, out=out.append, sleep=lambda s: None); assert opened == [] and len(r5["opened"]) == 12   # 1回に 30件まで。表示だけ
+    # --pmc(統括委員長の選択 2026-12-22「コマンドを作る」): PubMed Central のページがある論文のページだけを開く。ページを開いた記録がある論文も開く(ページを開く前の論文が先。次に、開いた日時が古い順)
+    for k in (13, 14): cand("N1", f"6500{k:04d}", title=f"Duloxetine for chemotherapy-induced peripheral neuropathy: randomized trial number {k} in survivors.", doi=f"10.1000/ex.{k}", pmcid=f"PMC65{k}")
+    H.put("PDFAUTO", "65000013", {"status": "自動取得の対象外", "reason": SPDF.NOT_OA, "pmcid": "PMC6513", "ver": SPDF.CHECK_VER, "tries": 1})
+    json.dump({**json.load(open(state, encoding="utf-8")), C: "2026-12-15T10:00:00"}, open(state, "w", encoding="utf-8"))   # C のページは、12月15日に開いた記録がある
+    opened.clear(); out.clear(); r8 = PO.run(Tok(), str(folder), n=2, pmc=True, only_list=True, opener=opened.append, state=state, out=out.append, sleep=lambda s: None)
+    assert opened == [] and r8["opened"] == ["65000013", "65000014"] and any(x == "PubMed Central のページがある論文(保存がまだ): 3件(オープンアクセスの対象外 1件、自動取得に失敗 1件、自動取得を試す前 1件)" for x in out), (r8, out)
+    assert any(x == "開く論文(PubMed Central のページ): 2件(表示だけ)" for x in out) and json.load(open(state, encoding="utf-8"))[C] == "2026-12-15T10:00:00" and "65000013" not in json.load(open(state, encoding="utf-8"))   # --list は、記録を変えない
+    out.clear(); r9 = PO.run(Tok(), str(folder), n=2, pmc=True, opener=opened.append, state=state, out=out.append, sleep=lambda s: None)
+    assert opened == ["https://pmc.ncbi.nlm.nih.gov/articles/PMC6513/", "https://pmc.ncbi.nlm.nih.gov/articles/PMC6514/"] and any(x.startswith("残りの 1件を開く: ./pdf_open.sh --pmc    保存した PDF をポータルに付ける: ./fetch.sh") for x in out), (opened, out)
+    opened.clear(); out.clear(); r10 = PO.run(Tok(), str(folder), pmc=True, opener=opened.append, state=state, out=out.append, sleep=lambda s: None)   # 2回目: 残りの 1件(C。開いた日時が最も古い)が先。件数の既定は 30件
+    assert opened[0] == "https://pmc.ncbi.nlm.nih.gov/articles/PMC640/" and r10["opened"] == [C, "65000013", "65000014"] and any("(自動取得に失敗の論文)" in x and x.startswith(f"  1. PMID {C} ") for x in out) and any(x == "保存した PDF をポータルに付ける: ./fetch.sh" for x in out), (opened, out)
+    opened.clear(); r11 = PO.run(Tok(), str(folder), n=1, pmc=True, opener=opened.append, state=state, out=out.append, sleep=lambda s: None); assert r11["opened"] == [C]   # 同じ日時に開いた論文は、記録の順(先に開いた論文が先)
+    (folder / "pmcsave.pdf").write_bytes(make_pdf(["Journal", "Duloxetine for chemotherapy-induced peripheral neuropathy: randomized trial number 13 in survivors", "doi:10.1000/ex.13"]))
+    opened.clear(); r12 = PO.run(Tok(), str(folder), pmc=True, only_list=True, opener=opened.append, state=state, out=out.append, sleep=lambda s: None); assert "65000013" not in r12["opened"] and len(r12["opened"]) == 2   # フォルダに保存済みの PDF の論文は、飛ばす
+    opened.clear(); r13 = PO.run(Tok(), str(folder), opener=opened.append, state=state, out=out.append, sleep=lambda s: None); assert opened == []   # --pmc で開いた論文は、ページを開いた論文として記録される(次の ./pdf_open.sh は、飛ばす)
+    os.remove(folder / "pmcsave.pdf")
+    for k in (13, 14): H.table().delete_item(Key={"pk": "CAND", "sk": f"N1#6500{k:04d}"}); H.table().delete_item(Key={"pk": "PDFAUTO", "sk": f"6500{k:04d}"})
     # コマンドの入口: 共有ドライブのフォルダ「論文PDF」を自動で見つける。件数、--again、--list を受け取る。ネットワークに接続できないときは、短い説明で止める
     home = str(tmp_path / "home"); drive = os.path.join(home, "Library", "CloudStorage", "GoogleDrive-chair@example.org", "共有ドライブ", "CIPNガイドライン作成"); os.makedirs(drive)
     opened.clear(); r6 = PO.main(["3"], session=lambda email: Tok(), opener=opened.append, home=home)
     assert len(opened) == 3 and r6["saved"] == 0 and os.path.exists(os.path.join(home, ".jascc_gl_pdf_opened.json")) and r6["opened"][0] == C   # このフォルダ(新規)には、保存済みの PDF が 0件
     opened.clear(); r7 = PO.main(["--list"], session=lambda email: Tok(), opener=opened.append, home=home); assert opened == [] and len(r7["opened"]) == 10 and C not in r7["opened"]
+    opened.clear(); r7b = PO.main(["--pmc"], session=lambda email: Tok(), opener=opened.append, home=home); assert opened == ["https://pmc.ncbi.nlm.nih.gov/articles/PMC640/"] and r7b["opened"] == [C]   # 入口は、--pmc を受け取る
     class Off(Exception): pass
     Off.__name__ = "Offline"
     def down(email): raise Off("AWS に接続できません")

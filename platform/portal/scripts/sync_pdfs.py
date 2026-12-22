@@ -483,6 +483,7 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     if later or again: out(f"  もう一度 ./fetch.sh を実行すると、自動取得の続きを行います(試す前の論文 {later}件、失敗が {TRY_MAX}回より少ない論文 {again}件)。")
     out(f"  一覧の論文の PDF を、フォルダ「{folder}」に保存してください(ファイル名は、保存したときの名前のままでよい)。次の ./fetch.sh が、PDF の中の DOI・タイトルで一覧と照合して、ポータルに付けます。")
     out("  一覧の論文のページを、10件ずつブラウザに開くには: ./pdf_open.sh")
+    if len(need) - n_nopmc: out(f"  PubMed Central のページがある論文({len(need) - n_nopmc}件)のページだけを開くには: ./pdf_open.sh --pmc")
     excluded_report(d.get("ai_excluded_with_pdf"), out)
     title_rule_report(tok, folder, out, dry)
     if moved:

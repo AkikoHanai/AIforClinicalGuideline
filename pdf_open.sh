@@ -4,6 +4,7 @@
 #   ./pdf_open.sh 20        次の 20件(1回に 30件まで)
 #   ./pdf_open.sh --again   ページを開いた後、PDF の保存がまだの論文を、もう一度開く
 #   ./pdf_open.sh --list    開く順番とアドレスの表示だけ(ブラウザは開かない)
+#   ./pdf_open.sh --pmc     PubMed Central のページがある論文のページだけを開く(1回に 30件まで。ページを開いた記録がある論文も開く)
 # 保存した PDF は、保存したときの名前のまま、共有ドライブのフォルダ「論文PDF」に置く。./fetch.sh が、PDF の中の DOI・タイトルで一覧と照合して、ポータルに付ける。
 set -euo pipefail
 cd "$(dirname "$0")"
