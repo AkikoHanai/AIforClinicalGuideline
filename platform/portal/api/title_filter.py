@@ -37,6 +37,18 @@ TITLE = RULES["タイトルスクリーニング"]
 ABSTRACT = RULES["抄録の判定"]   # AI が抄録を読んで付ける下書き(統括委員長の選択 2026-12-21「下書きを付ける」)。除外基準、適格基準、AI への指示は、TITLE の文を使う
 D_REASON = "本CQの介入を評価していない"   # タイトルに、検索式の介入語(D 群)も CIPN の語もない文献の除外理由(スクリーニングの除外理由の選択肢にある文)
 
+PUBTYPE = RULES["出版の種類の規則"]   # PubMed の出版の種類による除外の下書き(統括委員長の選択 2026-12-22「Editorial・Comment・News」)
+
+
+def pubtype_excluded(pubtypes, rule=PUBTYPE):
+    """PubMed の出版の種類(PublicationType の一覧)が、除外する種類(Editorial、Comment、News)に当たる文献か。
+    戻り値: 当たるときは {"reason": 除外基準 5 の文, "basis": "PubMed の出版の種類: Comment", "types": 当たった種類}。当たらないときは None。
+    試験、メタアナリシス、観察研究、症例報告などの種類(対象の外とする種類)も付いた文献は、当たらない(これまでの順で扱う)。"""
+    types = [str(t).strip() for t in (pubtypes or []) if str(t).strip()]
+    hit = [t for t in types if t.lower() in {x.lower() for x in rule["除外する種類"]}]
+    if not hit or any(k.lower() in t.lower() for t in types for k in rule["対象の外とする種類"]): return None
+    return {"reason": TITLE["除外基準"][4], "basis": "PubMed の出版の種類: " + "、".join(hit), "types": hit}
+
 
 def lacks_intervention(cqid, title, rules=RULES):
     """タイトルに、その CQ・FRQ の検索式の介入語(D 群)がない文献は、タイトルスクリーニングで除外する(統括委員長の決定 2026-12-10)。

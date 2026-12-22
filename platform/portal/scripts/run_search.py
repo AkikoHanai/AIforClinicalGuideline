@@ -134,6 +134,7 @@ def run_in_portal(tok, wait=1200, sleep=None, ai_wait=None, workers=4):
             return f"AI のタイトルスクリーニング {title}: 回数の上限まで繰り返しましたが、残りがあります"
         import concurrent.futures as cf
         with cf.ThreadPoolExecutor(max(1, min(workers, len(pend)))) as pool: bad += [x for x in pool.map(work, pend) if x]
+    bad += pubtype_step(tok, sleep)
     bad += abstract_step(tok, sleep, workers)
     st = tok.call("GET", "/admin/ai-screen") or {}
     for cq, n in ai.items():
@@ -141,6 +142,35 @@ def run_in_portal(tok, wait=1200, sleep=None, ai_wait=None, workers=4):
         print(f"  AI の一次スクリーニング {n['title']}: 採用候補 {v['採用候補']}件、判定なし {v['判定なし']}件、除外 {v['除外']}件" + (f"(タイトルスクリーニングの残り {v.get('left')}件)" if v.get("left") else "") + (f"(抄録の判定の残り {v.get('abs_left')}件)" if v.get("abs_left") else ""))
     if not ai: print("  AI の一次スクリーニング: 対象の文献がありません")
     return bad
+
+
+def pubtype_step(tok, sleep, out=print):
+    """出版の種類の規則(統括委員長の選択 2026-12-22「Editorial・Comment・News」): AI の結果が除外でない文献の、PubMed の出版の種類を取得して記録する。
+    出版の種類が Editorial・Comment・News の文献は、除外の下書きになる(ポータルの照合。AI のモデルを呼ばない)。このスクリプトが、残りがなくなるまで呼ぶ。
+    この回に除外の下書きになった文献を、1件ずつ表示する(次の回からは、記録済みのため、表示しない)。戻り値: 失敗の一覧。"""
+    total = 0; rows = []; fails = 0; none = 0
+    for _ in range(80):
+        try: r = tok.call("POST", "/admin/pubtypes", {})
+        except Exception as ex:
+            if type(ex).__name__ == "Offline": raise   # AWS に接続できない(ネットワーク): 全体を止める(admin_user.Offline)
+            return [f"出版の種類の取得: 失敗 {type(ex).__name__}: {ex}"[:400]]
+        if not isinstance(r, dict) or "fetched" not in r:
+            fails += 1
+            if fails >= 3 or not str((r or {}).get("error", "") if isinstance(r, dict) else "").startswith("502"): return [f"出版の種類の取得: 失敗 {r}"[:400]]   # 502: PubMed から取得できなかった(間を置いて、もう一度)
+            sleep(10); continue
+        total += int(r["fetched"]); rows += r.get("excluded") or []; none += int(r.get("no_type") or 0)
+        if r["fetched"]: out(f"  出版の種類(PubMed): {total}件を記録(残り {r.get('left', 0)}件)")
+        if not r.get("left"): break
+    else: return ["出版の種類の取得: 回数の上限まで繰り返しましたが、残りがあります"]
+    if none: out(f"  [確認] PubMed の書誌に、出版の種類の記録が 0件の文献: {none}件(この回に記録した {total}件のうち。この文献は、出版の種類の規則の対象の外です)")
+    if total:
+        by = {}
+        for x in rows: by.setdefault(x["pmid"], []).append(x)
+        out(f"  出版の種類の規則(Editorial・Comment・News): この回に出版の種類を記録した文献 {total}件のうち、除外の下書きになった文献 {len(by)}件(項目ごとに数えると {len(rows)}件)。担当の委員は、「スクリーニング・流れ図」の「AI 除外」で、採用または保留を選べます。")
+        for pm, xs in sorted(by.items(), key=lambda kv: int(kv[0])):
+            x = xs[0]; au = "、".join(str(x.get("authors", "")).replace(", et al", "").split(", ")[:2])
+            out(f"    PMID {pm}({au} {x.get('year', '')} {x.get('journal', '')})「{x.get('title', '')}」 項目: {'、'.join(y.get('cq_title', '') for y in xs)}。{x.get('basis', '')}(全ての種類: {'、'.join(x.get('types') or [])})。抄録: {'あり' if x.get('has_abstract') else 'なし'}。これまでの AI の結果: {'、'.join(dict.fromkeys(y.get('before', '') or '記録の前' for y in xs))}")
+    return []
 
 
 def abstract_step(tok, sleep, workers=4):

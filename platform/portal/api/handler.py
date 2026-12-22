@@ -714,6 +714,10 @@ def route(method, parts, body, user):
         require(user, ROLE_ADMIN)
         if not get("CQ", str(body.get("cq") or "")): return resp(404, {"error": "該当する記録は 0件です"})
         return resp(200, abs_round(str(body["cq"]), user))
+    if head == "admin" and parts[1:2] == ["pubtypes"] and method == "POST":
+        # POST /admin/pubtypes {"limit": 400}  除外でない文献の、PubMed の出版の種類を取得して記録し、出版の種類の規則を当てる(残りがなくなるまで、setup_portal.sh が繰り返し呼ぶ)
+        require(user, ROLE_ADMIN); r = pubtype_round(user, int(body.get("limit") or PT_BATCH))
+        return resp(502 if r.get("error") else 200, r)
     if head == "admin" and parts[1:2] == ["prepare"] and method == "POST":
         # POST /admin/prepare {"cq": "P1"}  AI 採用候補の書類(「論文」への登録、抄録からの SR-5 の AI下書き)の用意を、1回分だけ進める(残りがなくなるまで、setup_portal.sh が繰り返し呼ぶ)
         require(user, ROLE_ADMIN)
@@ -2564,7 +2568,7 @@ def fetch_missing(cqid, targets, papers):
                 p["abs_tried"] = now(); p["has_abstract"] = bool(ab); put("PAPER", p["sk"], p)
             cd["meta_fetched"] = now(); cd["has_abstract"] = bool(ab)
         else:
-            cd.update({k: v for k, v in m_.items() if v}); cd["meta_fetched"] = now(); cd["has_abstract"] = bool(ab); put("CAND", cd["sk"], cd)
+            cd.update({k: v for k, v in m_.items() if v}); cd["meta_fetched"] = now(); cd["has_abstract"] = bool(ab); cd.update({"pt_at": now()} if "pubtypes" in m_ else {}); put("CAND", cd["sk"], cd)
     if n: bump(cqid)
     return n
 
@@ -2912,8 +2916,9 @@ def pdf_targets(user=None, share=False, fill=0):
                 if has(papers.get(cd["pmid"])):   # PDF を付けた後に、AI の一次スクリーニング(下書き)が除外になった文献(規則の版を改めて、タイトルを判定し直したときに生じる)。統括委員長が、一覧で確かめる
                     a1 = cd.get("ai_s1") or {}; t_ = cd.get("ai_title") or {}
                     out_.append({"cq": cid, "cq_title": c["title"], **{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "reason": str(a1.get("reason") or ""), "basis": str(a1.get("basis") or ""),
-                                    "by": ABS_BY if a1.get("by") == ABS_BY else "タイトルの介入語の規則" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング",
-                                    "rule": str((cd.get("ai_abs") or {}).get("rule") or "") if a1.get("by") == ABS_BY else str(t_.get("rule") or ""), "at": str((cd.get("ai_abs") or {}).get("at") or "") if a1.get("by") == ABS_BY else str(t_.get("at") or "")})
+                                    "by": ABS_BY if a1.get("by") == ABS_BY else PT_BY if a1.get("by") == PT_BY else "タイトルの介入語の規則" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング",
+                                    "rule": str((cd.get("ai_abs") or {}).get("rule") or "") if a1.get("by") == ABS_BY else __import__("title_filter").PUBTYPE.get("版", "") if a1.get("by") == PT_BY else str(t_.get("rule") or ""),
+                                    "at": str((cd.get("ai_abs") or {}).get("at") or "") if a1.get("by") == ABS_BY else str(cd.get("pt_at") or "") if a1.get("by") == PT_BY else str(t_.get("at") or "")})
                 continue
             keep[cd["pmid"]] = (cd, ai or "AI の結果の記録前")
         for pm, p_ in papers.items():
@@ -3022,7 +3027,7 @@ def title_rule_check(c):
         rows.append({**{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "title_words": words, "abstract_words": tf.hits_d(d, ab), "has_abstract": bool(ab.strip()),
                      "trial_words": tf.hits(TRIAL_WORDS, cd.get("title", "")), "animal_words": tf.hits(tf.TITLE["除外する語"], cd.get("title", "")),
                      "ai": str(a1.get("decision") or ""), "reason": str(a1.get("reason") or ""), "basis": str(a1.get("basis") or ""),
-                     "by": ABS_BY if a1.get("by") == ABS_BY else "" if a1.get("decision") != "除外" else "タイトルの介入語の規則(AI の判定の前)" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング"})
+                     "by": ABS_BY if a1.get("by") == ABS_BY else "" if a1.get("decision") != "除外" else PT_BY if a1.get("by") == PT_BY else "タイトルの介入語の規則(AI の判定の前)" if t_.get("by") == "介入語の規則" else "AI のタイトルスクリーニング"})
     return {"cq": cid, "title": c["title"], "d": (tf.RULES.get("D_表示") or {}).get(cid) or "、".join(w.rstrip("*") for w in d[:4]), "rows": rows}
 
 
@@ -3137,6 +3142,8 @@ def ai_screen(cqid, m, ai_title=None, ai_abs=None):
     if dx: return {"decision": "除外", "reason": dx["reason"], "stage": "タイトル", "basis": dx["basis"], "matched": {}}
     if (ai_title or {}).get("decision") == "除外" and ai_title.get("by") != "介入語の規則":
         return {"decision": "除外", "reason": ai_title.get("reason", ""), "stage": "タイトル", "basis": ai_title.get("basis", ""), "matched": {}}
+    px = title_filter.pubtype_excluded(m.get("pubtypes"))   # PubMed の出版の種類が Editorial・Comment・News の文献(統括委員長の選択 2026-12-22)。タイトルスクリーニングで除外されなかった文献に当てる
+    if px: return {"decision": "除外", "reason": px["reason"], "stage": PT_STAGE, "basis": px["basis"], "matched": {}, "by": PT_BY}
     r = title_filter.screen(cqid, m.get("title", ""), m.get("abstract", "")); matched = {g: v for g, v in r["matched"].items() if v}
     a = ai_abs or {}   # AI の抄録の判定は、いまの版の記録で、いまの抄録を読んだ結果だけを使う
     valid = a.get("decision") in ("採用候補", "除外") and a.get("rule") == title_filter.ABSTRACT.get("版", "") and a.get("abs") == title_filter.abs_key(m.get("abstract", ""))
@@ -3147,6 +3154,37 @@ def ai_screen(cqid, m, ai_title=None, ai_abs=None):
 
 
 ABS_BY = "AI の抄録の判定"   # ai_s1 の by: AI が抄録を読んで付けた結果(論理式の印と区別する)
+PT_BY = "出版の種類の規則"; PT_STAGE = "出版の種類"   # ai_s1 の by と stage: PubMed の出版の種類(Editorial・Comment・News)による除外の下書き(プログラムの照合。AI のモデルを呼ばない)
+PT_BATCH = 400   # 1回の呼び出しで、PubMed に出版の種類を問い合わせる文献の数
+
+
+def pubtype_round(user, limit=PT_BATCH):
+    """AI の結果が除外でない文献(データベース検索の文献)のうち、PubMed の出版の種類の記録がない文献の、出版の種類を PubMed から取得して記録し、AI の一次スクリーニングの結果を作り直す
+    (統括委員長の選択 2026-12-22「Editorial・Comment・News」)。1回に limit 件まで。残りがなくなるまで、setup_portal.sh が繰り返し呼ぶ。
+    戻り値: {"fetched": 記録した文献の数(PMID), "left": 残りの文献の数(PMID), "no_type": PubMed の書誌に出版の種類の記録が 0件だった文献の数, "excluded": [この回に、出版の種類の規則で除外の下書きになった文献]}。
+    PubMed から取得できないときは、記録しない(error)。"""
+    need = {}; titles = {}
+    for c in in_plan_order(query("CQ")):
+        titles[c["id"]] = c["title"]
+        for cd in query("CAND", f"{c['id']}#"):
+            if cd.get("source") in DB_SOURCES and cd.get("title") and not cd.get("pt_at") and (cd.get("ai_s1") or {}).get("decision") != "除外": need.setdefault(cd["pmid"], []).append((c["id"], cd))
+    pmids = sorted(need, key=lambda x: (len(x), x))[:max(1, int(limit))]
+    if not pmids: return {"fetched": 0, "left": 0, "no_type": 0, "excluded": []}
+    try: meta = pubmed_meta(pmids)
+    except Exception as e: return {"fetched": 0, "left": len(need), "excluded": [], "error": f"PubMed からの取得に失敗しました({type(e).__name__})。時間をおいて、もう一度実行してください"}
+    excluded = []; changed = set()
+    for pm in pmids:
+        types = [str(t)[:80] for t in ((meta.get(pm) or {}).get("pubtypes") or [])][:20]
+        for cqid, cd in need[pm]:
+            ab = (get("ABS", f"{cqid}#{pm}") or {}).get("abstract", "")
+            new = ai_screen(cqid, {"title": cd["title"], "abstract": ab, "pubtypes": types}, cd.get("ai_title"), cd.get("ai_abs"))
+            table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{pm}"}, UpdateExpression="SET pubtypes = :p, pt_at = :t, ai_s1 = :a", ExpressionAttributeValues={":p": types, ":t": now(), ":a": new})
+            if new != (cd.get("ai_s1") or {}): changed.add(cqid)
+            if new.get("by") == PT_BY:
+                excluded.append({"cq": cqid, "cq_title": titles.get(cqid, ""), **{k: str(cd.get(k) or "") for k in ("pmid", "title", "authors", "journal", "year")}, "types": types, "basis": new["basis"], "before": (cd.get("ai_s1") or {}).get("decision", ""), "has_abstract": bool(cd.get("has_abstract"))})
+    for cqid in changed: bump(cqid)
+    audit(user, "出版の種類の取得(PubMed)", f"{len(pmids)}件", f"出版の種類の規則で、除外の下書きになった文献 {len(excluded)}件(項目ごとに数えた件数)")
+    return {"fetched": len(pmids), "left": len(need) - len(pmids), "no_type": sum(1 for pm in pmids if not (meta.get(pm) or {}).get("pubtypes")), "excluded": excluded}
 
 
 def title_without_d(cqid, title):
@@ -3198,7 +3236,7 @@ def title_round(cqid, user):
                     dx = title_filter.lacks_intervention(cqid, cd["title"])
                     t = {**(dx or title_filter.check_title_result(cd["title"], out.get(cd["pmid"]) or {})), "model": "" if dx else draft45.model_id(), "rule": title_filter.TITLE.get("版", ""), "at": now()}
                     ab = (get("ABS", f"{cqid}#{cd['pmid']}") or {}).get("abstract", "")
-                    table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_title = :t, ai_s1 = :a", ExpressionAttributeValues={":t": t, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": ab}, t, cd.get("ai_abs"))})
+                    table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_title = :t, ai_s1 = :a", ExpressionAttributeValues={":t": t, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": ab, "pubtypes": cd.get("pubtypes")}, t, cd.get("ai_abs"))})
                 done += len(batch)
             if done: bump(cqid)
             rec = {"cq": cqid, "status": "途中", "done": prev + done, "left": len(todo) - done, "at": now(), "sec": int(time.time() - t0), "parallel": len(batches), "single": single or bool(errs), "busy": (busy + 1) if errs and not done else 0,
@@ -3272,7 +3310,7 @@ def abs_round(cqid, user):
                     if ab.strip(): a = {**tf.check_abstract_result(cd["title"], ab, out.get(cd["pmid"]) or {}), "tries": (int(old.get("tries") or 0) if same else 0) + 1}
                     else: a = {"decision": "判定なし", "criterion": 0, "reason": "", "basis": "", "note": "抄録の記録なし", "tries": ABS_TRIES}
                     a = {**a, "model": draft45.model_id(), "rule": ver, "abs": key, "at": now()}
-                    table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_abs = :b, ai_s1 = :a", ExpressionAttributeValues={":b": a, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": ab}, cd.get("ai_title"), a)})
+                    table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_abs = :b, ai_s1 = :a", ExpressionAttributeValues={":b": a, ":a": ai_screen(cqid, {"title": cd["title"], "abstract": ab, "pubtypes": cd.get("pubtypes")}, cd.get("ai_title"), a)})
                 done += len(batch)
             if done: bump(cqid)
             rec = {"cq": cqid, "status": "途中", "done": prev + done, "left": len(abs_todo(cqid)) if done else len(todo), "at": now(), "sec": int(time.time() - t0), "parallel": len(batches), "single": single or bool(errs), "busy": (busy + 1) if errs and not done else 0,
@@ -3314,7 +3352,7 @@ def ai_screen_all(user):
         cqid = c["id"]; absd = {a["sk"].split("#", 1)[1]: a.get("abstract", "") for a in query("ABS", f"{cqid}#")}; n = {"採用候補": 0, "判定なし": 0, "除外": 0}; changed = 0
         for cd in query("CAND", f"{cqid}#"):
             if cd.get("source") not in DB_SOURCES or not cd.get("title"): continue
-            new = ai_screen(cqid, {"title": cd.get("title", ""), "abstract": absd.get(cd["pmid"], "")}, cd.get("ai_title"), cd.get("ai_abs"))
+            new = ai_screen(cqid, {"title": cd.get("title", ""), "abstract": absd.get(cd["pmid"], ""), "pubtypes": cd.get("pubtypes")}, cd.get("ai_title"), cd.get("ai_abs"))
             n[new["decision"]] += 1
             if new != (cd.get("ai_s1") or {}):
                 table().update_item(Key={"pk": "CAND", "sk": f"{cqid}#{cd['pmid']}"}, UpdateExpression="SET ai_s1 = :a", ExpressionAttributeValues={":a": new}); changed += 1
@@ -3382,9 +3420,10 @@ def sr_status():
         kept = [cd for cd in db if cd.get("search_id") not in sr_ids]; kept_bare = [cd["pmid"] for cd in kept if cd["pmid"] not in judged and not cd.get("final")]
         ai = {k: sum(1 for cd in db if (cd.get("ai_s1") or {}).get("decision") == k) for k in ("採用候補", "判定なし", "除外")}; st = get("AISCR", cqid) or {}; sa = get("AIABS", cqid) or {}
         by_abs = {k: sum(1 for cd in db if (cd.get("ai_s1") or {}).get("by") == ABS_BY and cd["ai_s1"].get("decision") == k) for k in ("採用候補", "除外")}   # うち、AI が抄録を読んで付けた結果
+        by_pt = sum(1 for cd in db if (cd.get("ai_s1") or {}).get("by") == PT_BY); pt_left = sum(1 for cd in db if cd.get("title") and not cd.get("pt_at") and (cd.get("ai_s1") or {}).get("decision") != "除外")   # 出版の種類の規則による除外の件数と、出版の種類の記録の前の文献(除外でない文献のうち)
         out[cqid] = {"title": c["title"], "plan": len(plan), "searched": len({r.get("plan_id") for r in cur}), "hits": hits, "added": added, "duplicates": dup, "invalid": bad,
                      "db": len(db), "db_current": sum(1 for cd in db if cd.get("search_id") in cur_ids), "db_other_search": sum(1 for cd in db if cd.get("search_id") in sr_ids - cur_ids), "other_searches": len(other_sr),
-                     "kept": len(kept), "kept_without_record": sorted(kept_bare)[:20], "non_db": len(cands) - len(db), "ai": ai, "ai_abs": by_abs, "no_abstract": sum(1 for cd in db if (cd.get("ai_s1") or {}).get("decision") == "判定なし" and not cd.get("has_abstract")),
+                     "kept": len(kept), "kept_without_record": sorted(kept_bare)[:20], "non_db": len(cands) - len(db), "ai": ai, "ai_abs": by_abs, "ai_pubtype": by_pt, "pubtype_left": pt_left, "no_abstract": sum(1 for cd in db if (cd.get("ai_s1") or {}).get("decision") == "判定なし" and not cd.get("has_abstract")),
                      "title_left": len(title_todo(cqid)), "title_status": st.get("status", ""), "abs_left": len(abs_todo(cqid)), "abs_status": sa.get("status", ""), **prep_counts(cqid, c),
                      "consistent": len({r.get("plan_id") for r in cur}) == len(plan) and hits == added + dup + bad and not kept_bare}
     return out
@@ -3421,6 +3460,7 @@ def import_candidates(user, cqid, src, items, search_id="", direct=False, why=""
             bw.put_item(Item=_py({"pk": "CAND", "sk": f"{cqid}#{pmid}", "updated_at": now(), "cq": cqid, "pmid": pmid, "title": str(it.get("title", ""))[:500], "authors": str(it.get("authors", ""))[:300],
                                   "authors_all": str(it.get("authors_all", ""))[:3000], "journal": str(it.get("journal", ""))[:200], "year": str(it.get("year", ""))[:10], "doi": str(it.get("doi", ""))[:100], "pmcid": str(it.get("pmcid", ""))[:20],
                                   "has_abstract": bool(ab), "meta_fetched": now() if it.get("title") and "abstract" in it else "", "source": src, "search_id": str(search_id), "direct": direct,
+                                  "pubtypes": [str(t)[:80] for t in (it.get("pubtypes") or []) if isinstance(it.get("pubtypes"), list)][:20], "pt_at": now() if isinstance(it.get("pubtypes"), list) else "",   # PubMed の出版の種類(書誌を取得した文献)
                                   "added_by": name, "added_why": why, "ai_s1": it.get("ai_s1") or {}}))
             if ab: bw.put_item(Item={"pk": "ABS", "sk": f"{cqid}#{pmid}", "abstract": ab})
     dup = sorted(set(dup))
@@ -3649,7 +3689,7 @@ def screening(method, parts, body, user):
         except Exception as e: return resp(502, {"error": f"PubMed からの取得に失敗しました({type(e).__name__})。時間をおいて、もう一度実行してください"})
         for cd in todo:
             m_ = dict(meta.get(cd["pmid"]) or {}); ab = m_.pop("abstract", "")
-            cd.update({k: v for k, v in m_.items() if v}); cd["meta_fetched"] = now(); cd["has_abstract"] = bool(ab); put("CAND", cd["sk"], cd)
+            cd.update({k: v for k, v in m_.items() if v}); cd["meta_fetched"] = now(); cd["has_abstract"] = bool(ab); cd.update({"pt_at": now()} if "pubtypes" in m_ else {}); put("CAND", cd["sk"], cd)
             if ab: put("ABS", cd["sk"], {"abstract": ab})
         rest = sum(1 for cd in query("CAND", f"{cqid}#") if not cd.get("has_abstract") and not cd.get("meta_fetched"))
         audit(user, "タイトル・抄録の取得(PubMed)", cqid, f"{len(todo)}件のうち {len(meta)}件を取得"); return resp(200, {"fetched": len(meta), "asked": len(todo), "remaining": rest})

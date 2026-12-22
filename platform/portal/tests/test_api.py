@@ -677,11 +677,12 @@ def test_search_record_screening_and_flow(env, monkeypatch):
 def test_pubmed_xml_is_parsed(monkeypatch):
     xml = b"""<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123456</PMID><Article><Journal><JournalIssue><PubDate><MedlineDate>2020 Jan-Feb</MedlineDate></PubDate></JournalIssue><ISOAbbreviation>J Test</ISOAbbreviation></Journal>
       <ArticleTitle>A <i>trial</i> of cooling.</ArticleTitle><Abstract><AbstractText Label="METHODS">Randomized.</AbstractText><AbstractText Label="RESULTS">Fewer events.</AbstractText></Abstract>
-      <AuthorList><Author><LastName>Hanai</LastName><Initials>A</Initials></Author><Author><LastName>Ito</LastName><Initials>B</Initials></Author><Author><LastName>Sato</LastName><Initials>C</Initials></Author><Author><LastName>Abe</LastName><Initials>D</Initials></Author></AuthorList></Article></MedlineCitation></PubmedArticle></PubmedArticleSet>"""
+      <AuthorList><Author><LastName>Hanai</LastName><Initials>A</Initials></Author><Author><LastName>Ito</LastName><Initials>B</Initials></Author><Author><LastName>Sato</LastName><Initials>C</Initials></Author><Author><LastName>Abe</LastName><Initials>D</Initials></Author></AuthorList>
+      <PublicationTypeList><PublicationType UI="D016428">Journal Article</PublicationType><PublicationType UI="D016449">Randomized Controlled Trial</PublicationType></PublicationTypeList></Article></MedlineCitation></PubmedArticle></PubmedArticleSet>"""
     import pubmed
     monkeypatch.setattr(pubmed, "call", lambda path, params, **k: xml)
     m = H.pubmed_meta(["123456"])["123456"]
-    assert m == {"title": "A trial of cooling.", "authors": "Hanai A, Ito B, Sato C, et al", "authors_all": "Hanai A, Ito B, Sato C, Abe D", "journal": "J Test", "year": "2020", "doi": "", "pmcid": "", "abstract": "METHODS: Randomized. RESULTS: Fewer events."}
+    assert m == {"title": "A trial of cooling.", "authors": "Hanai A, Ito B, Sato C, et al", "authors_all": "Hanai A, Ito B, Sato C, Abe D", "journal": "J Test", "year": "2020", "doi": "", "pmcid": "", "abstract": "METHODS: Randomized. RESULTS: Fewer events.", "pubtypes": ["Journal Article", "Randomized Controlled Trial"]}   # pubtypes: PubMed の出版の種類
 
 
 def test_search_reference_is_separate_from_records(env):
@@ -2370,7 +2371,7 @@ def test_rehearsal_of_the_state_on_2026_12_01(env, monkeypatch, capsys):
     import setup_portal as SP
     ok, line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("検索と文献の登録")); out = capsys.readouterr().out
     assert ok is True and "検索の件数の合計 4 = 登録 4 + 重複 0。全項目で一致" in line and (True, "タイトルスクリーニング: 残り 0件") in SP.verify(Tok()), line
-    assert "デュロキセチンによる治療: 検索 1件(検索計画 1件。件数の合計 4)→ 登録 4件、重複 0件。スクリーニングの対象: データベース検索 4件(うち、以前の検索から残した文献 0件、委員が記録した検索の文献 0件)、委員が追加した文献 0件。AI: 採用候補 4、判定なし 0、除外 0(うち、AI が抄録を読んだ結果: 採用候補 0、除外 0。判定なしのうち、抄録がない文献 0)、タイトルスクリーニングの残り 0、抄録の判定の残り 0" in out
+    assert "デュロキセチンによる治療: 検索 1件(検索計画 1件。件数の合計 4)→ 登録 4件、重複 0件。スクリーニングの対象: データベース検索 4件(うち、以前の検索から残した文献 0件、委員が記録した検索の文献 0件)、委員が追加した文献 0件。AI: 採用候補 4、判定なし 0、除外 0(うち、AI が抄録を読んだ結果: 採用候補 0、除外 0。出版の種類の規則による除外 0。判定なしのうち、抄録がない文献 0)、タイトルスクリーニングの残り 0、抄録の判定の残り 0" in out
     draft45.configure("", "A")
 
 
@@ -4008,7 +4009,7 @@ def test_eligibility_decision_of_december_17_is_reflected(env, monkeypatch):
     # (7) 手順書と Scope: 適格基準の文は、AI に渡す文と同じ。PDF の注意書き。Scope(SC-3)に、決定の文を加える。SC-4 の対照
     doc = lambda n: re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, "manuals", "out", n)).read("word/document.xml").decode("utf-8"))
     m1 = doc("4_手順書_時期1_一次スクリーニング.docx"); m2 = doc("4_手順書_時期2_二次スクリーニング・ハンドサーチ.docx"); m5 = doc("4_手順書_時期5_EtD.docx"); m7 = doc("7_論文PDFの入手と登録の手順.docx")
-    assert all(t in m1 and t in m2 for t in T["適格基準"]) and all("2026年12月17日 改訂" in m for m in (m2, m5, m7)) and "2026年12月21日 改訂" in m1 and "2023年版の基準に、補足(2026年12月17日)を加えた基準です。" in m1
+    assert all(t in m1 and t in m2 for t in T["適格基準"]) and all("2026年12月17日 改訂" in m for m in (m2, m5, m7)) and "2026年12月22日 改訂" in m1 and "2023年版の基準に、補足(2026年12月17日)を加えた基準です。" in m1
     assert "除外理由「観察研究(RCT が 1件以上ある項目)」を選んで、除外してください。重要な観察研究は、除外理由「重要な観察研究(RCT が 1件以上ある項目。解説に記載)」を選んでください。" in m2 and "除外理由「がん患者と、がん以外の患者の両方が対象(解説に記載)」を選んで、除外してください。" in m1
     assert "「PDF の用意の前」と出ている文献は、必要になった時に、統括委員長(華井明子)が購入する論文です。全文が必要なときは、統括委員長(華井明子)に連絡してください。統括委員長(華井明子)が、PDF を購入して、ポータルに付けます。" in m2
     assert "必要になった時に、統括委員長が購入する論文です。全文が必要なときは、統括委員長に連絡してください。" in m7 and "解説には、採用した研究の、介入の内容(用量、方法、期間)、評価尺度、評価時点を記載します。" in m5 and "(解説に記載)」の除外理由を選んだ研究" in m5
@@ -4321,16 +4322,121 @@ def test_ai_reads_the_abstract_and_drafts_for_papers_without_a_formula_hit(env, 
     sr = call("GET", "/admin/sr-status")[1]; tot = {k: sum(v["ai_abs"][k] for v in sr.values()) for k in ("採用候補", "除外")}; none = sum(v["ai"]["判定なし"] for v in sr.values()); noab = sum(v["no_abstract"] for v in sr.values())
     o2, m2_ = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("AI の抄録の判定")); assert tot == {"採用候補": 2, "除外": 3} and noab == 1 and none >= 3
     assert o2 is True and m2_ == f"AI の抄録の判定: 残り 0件。AI が抄録を読んで付けた下書き: 採用候補 2件、除外 3件。AI の結果が「判定なし」の文献 {none}件(うち、抄録がない文献 1件)"
-    out = capsys.readouterr().out; assert "。AI: 採用候補 " in out and "(うち、AI が抄録を読んだ結果: 採用候補 2、除外 3。判定なしのうち、抄録がない文献 1)、タイトルスクリーニングの残り 0、抄録の判定の残り 0" in out
+    out = capsys.readouterr().out; assert "。AI: 採用候補 " in out and "(うち、AI が抄録を読んだ結果: 採用候補 2、除外 3。出版の種類の規則による除外 0。判定なしのうち、抄録がない文献 1)、タイトルスクリーニングの残り 0、抄録の判定の残り 0" in out
     # (12) 手順書 時期①、用語の定義、決定の記録
     import zipfile; root = os.path.join(HERE, "..", ".."); doc = lambda p_: re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, p_)).read("word/document.xml").decode("utf-8"))
     m1 = doc("manuals/out/4_手順書_時期1_一次スクリーニング.docx"); g = doc("procedures/out/6_用語の定義.docx")
     assert "AI は、タイトルスクリーニング、採用候補の印、抄録の判定の 3つを行います。" in m1 and "の文献は、AI が、タイトルと抄録を読み、「採用候補」または「除外」の下書きを付けます。" in m1
-    assert "AI が、タイトルから、または抄録を読んで、適格基準外であることが明確と判定した文献と、除外理由、根拠の語句が並びます。" in m1 and "AI下書きが 0件の文献(抄録の記録が 0件の文献など)が並びます。" in m1 and "2026年12月21日 改訂" in m1
+    assert "AI が、タイトルから、または抄録を読んで、適格基準外であることが明確と判定した文献と、除外理由、根拠の語句が並びます。" in m1 and "AI下書きが 0件の文献(抄録の記録が 0件の文献など)が並びます。" in m1 and "2026年12月22日 改訂" in m1
     assert "それ以外の文献は、AI が抄録を読み、「採用候補」または「除外」とする。AI の結果の記録が 0件の文献(抄録の記録が 0件の文献など)を「判定なし」とする。" in g
     plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
     assert any(x.startswith("AI の結果が「判定なし」の文献に、AI が抄録を読んで、「採用候補」または「除外」の下書きを付ける(統括委員長の選択 2026-12-21「下書きを付ける」)。") and "この版を改めても、タイトルの判定し直しは起こらない" in x and "title_filter.json の「AI への指示」の 8項目は、変えていない" in x for x in dec)
     assert tf.RULES["結果"]["判定なし"].startswith("タイトルスクリーニングで除外されず、論理式に当たらない文献のうち、AI の抄録の判定の結果の記録が 0件の文献") and "AI が抄録を読んで除外とした文献(抄録の判定)" in tf.RULES["結果"]["除外"]
+
+
+def test_editorials_comments_and_news_are_excluded_by_publication_type(env, monkeypatch, capsys):
+    """統括委員長の指摘(2026-12-22)「https://pmc.ncbi.nlm.nih.gov/articles/PMC10015490/ はEditorialだから違う」と、選択「Editorial・Comment・News」(決定の記録 115番)。
+    この文献(PMID 35771548。PubMed の出版の種類は Comment。抄録なし)は、AI の結果が「判定なし」のまま、PDF の対象に残っていた。ポータルは、出版の種類を読んでいなかった。
+    タイトルスクリーニングで残った文献のうち、PubMed の出版の種類が Editorial・Comment・News の文献を、除外の下書き(除外基準 5)にする。試験・メタアナリシスなどの種類も付いた文献と、Letter は、対象の外。
+    適格基準、AI への指示、規則の版は、変えない。出版の種類は、AI の結果が除外でない文献について、PubMed から取得して記録する。"""
+    import draft45, pubmed, title_filter as tf, hashlib, json as J, importlib
+    T = tf.TITLE; R5 = T["除外基準"][4]
+    assert hashlib.sha256(J.dumps([T["版"], T["適格基準"], T["AI への指示"]], ensure_ascii=False).encode()).hexdigest() == "0fa4c00ecd25692547856c5765dde288278984f1aab478084acf4b649769f6ed" and tf.ABSTRACT["版"] == "2026-12-21"
+    assert tf.PUBTYPE["除外する種類"] == ["Editorial", "Comment", "News"] and tf.PUBTYPE["版"] == "2026-12-22" and "Letter は、この規則の対象の外" in tf.PUBTYPE["方法"] and "出版の種類の規則" in tf.RULES["結果"]["除外"]
+    # (1) PubMed の書誌から、出版の種類を読む(本番の文献の形: Journal Article と Comment。抄録なし)
+    TO = "Managing Cancer Pain in Patients With Opioid Use Disorder or Nonmedical Opioid Use."
+    art = lambda pm, title, types: f'<PubmedArticle><MedlineCitation><PMID>{pm}</PMID><Article><Journal><ISOAbbreviation>JAMA Oncol</ISOAbbreviation><JournalIssue><PubDate><Year>2022</Year></PubDate></JournalIssue></Journal><ArticleTitle>{title}</ArticleTitle><PublicationTypeList>' + "".join(f"<PublicationType>{t}</PublicationType>" for t in types) + '</PublicationTypeList></Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="pmc">PMC10015490</ArticleId></ArticleIdList></PubmedData></PubmedArticle>'
+    m = pubmed.parse(("<PubmedArticleSet>" + art("35771548", TO, ["Journal Article", "Comment"]) + "</PubmedArticleSet>").encode())["35771548"]
+    assert m["pubtypes"] == ["Journal Article", "Comment"] and m["abstract"] == "" and m["pmcid"] == "PMC10015490" and m["title"] == TO
+    # (2) 規則: Editorial・Comment・News。試験、メタアナリシス、観察研究、症例報告などの種類も付いた文献と、Letter だけの文献は、対象の外
+    ex = tf.pubtype_excluded; assert ex(m["pubtypes"]) == {"reason": R5, "basis": "PubMed の出版の種類: Comment", "types": ["Comment"]}
+    assert ex(["Editorial"])["basis"] == "PubMed の出版の種類: Editorial" and ex(["Journal Article", "News"])["types"] == ["News"] and ex(["Editorial", "Comment"])["basis"] == "PubMed の出版の種類: Editorial、Comment" and ex(["Letter", "Comment"])["types"] == ["Comment"]
+    for types in (["Letter"], ["Journal Article"], ["Journal Article", "Review"], [], None, ["Editorial", "Randomized Controlled Trial"], ["Comment", "Meta-Analysis"], ["Comment", "Clinical Trial, Phase II"], ["Comment", "Observational Study"], ["Editorial", "Case Reports"], ["Comment", "Systematic Review"], ["News", "Comparative Study"]): assert ex(types) is None, types
+    # (3) AI の一次スクリーニング(ai_screen): タイトルスクリーニングで除外の文献は、その除外理由のまま。残った文献は、論理式・AI の抄録の判定の結果より先に、出版の種類の規則を当てる
+    PT = {"decision": "除外", "reason": R5, "stage": "出版の種類", "basis": "PubMed の出版の種類: Comment", "matched": {}, "by": "出版の種類の規則"}
+    assert H.ai_screen("F3", {"title": TO, "abstract": "", "pubtypes": ["Journal Article", "Comment"]}) == PT and H.ai_screen("F3", {"title": TO, "abstract": ""})["decision"] == "判定なし" and H.ai_screen("F3", {"title": TO, "abstract": "", "pubtypes": ["Letter"]})["decision"] == "判定なし"
+    assert H.ai_screen("F3", {"title": "Cancer statistics, 2024", "abstract": "", "pubtypes": ["Editorial"]})["reason"] == "本CQの介入を評価していない"   # 介入語の規則の除外は、そのまま
+    TR = "Opioids for chemotherapy-induced peripheral neuropathy: a randomized trial"; okab = {"decision": "採用候補", "basis": "x", "rule": tf.ABSTRACT["版"], "abs": tf.abs_key("Tapentadol versus placebo.")}
+    assert H.ai_screen("F3", {"title": TR, "abstract": "Tapentadol versus placebo.", "pubtypes": ["Journal Article", "Randomized Controlled Trial"]})["decision"] == "採用候補" and H.ai_screen("F3", {"title": TR, "abstract": "Tapentadol versus placebo.", "pubtypes": ["Editorial"]})["by"] == "出版の種類の規則"
+    assert H.ai_screen("F3", {"title": TR, "abstract": "x", "pubtypes": ["Comment"]}, {"decision": "除外", "reason": T["除外基準"][0], "basis": "randomized", "by": ""})["stage"] == "タイトル"   # AI のタイトルスクリーニングの除外は、そのまま
+    assert H.ai_screen("T1", {"title": "Symptom burden of chemotherapy-induced peripheral neuropathy", "abstract": "Tapentadol versus placebo.", "pubtypes": ["News"]}, None, okab)["by"] == "出版の種類の規則"   # AI の抄録の判定が採用候補でも、除外の下書き
+    # (4) 出版の種類の取得(POST /admin/pubtypes): AI の結果が除外でない文献だけを、PubMed に問い合わせる。記録の後、AI の結果を作り直す。同じ文献が 2つの項目にあるときは、両方に記録する
+    def cand(cq, pm, title, ab=""):
+        H.put("CAND", f"{cq}#{pm}", {"cq": cq, "pmid": pm, "title": title, "authors": "Arthur J, Bruera E", "journal": "JAMA Oncol", "year": "2022", "source": "検索(PubMed)", "search_id": "", "has_abstract": bool(ab), "pmcid": "PMC10015490" if pm == A else ""})
+        if ab: H.put("ABS", f"{cq}#{pm}", {"abstract": ab})
+    A, B, C, D, E, F = (f"6610000{i}" for i in range(1, 7)); TC = "Tapentadol for chemotherapy-induced peripheral neuropathy"
+    cand("F3", A, TO); cand("F3", B, TR, "Tapentadol versus placebo."); cand("F3", C, TC, "Opioid treatment in patients with CIPN."); cand("F2", C, TC, "Opioid treatment in patients with CIPN.")
+    cand("F3", D, "Cancer statistics, 2024"); cand("F3", E, "Opioid stewardship in oncology: what is new"); cand("F3", F, "Opioid rotation in cancer pain", "A research letter with data on 40 patients.")
+    types = {A: ["Journal Article", "Comment"], B: ["Journal Article", "Randomized Controlled Trial"], C: ["Editorial"], E: ["News"], F: ["Letter"]}
+    monkeypatch.setattr(draft45, "screen_titles", lambda cq_title, rule, items, model_id=None: {it["pmid"]: {"pmid": it["pmid"], "decision": "抄録へ"} for it in items})
+    assert call("POST", "/admin/ai-screen", {})[0] == 200
+    s1 = lambda cq, pm: H.get("CAND", f"{cq}#{pm}")["ai_s1"]
+    assert [s1("F3", x)["decision"] for x in (A, B, C, D, E, F)] == ["判定なし", "採用候補", "採用候補", "除外", "判定なし", "判定なし"] and s1("F2", C)["decision"] == "判定なし"
+    assert A in {r["pmid"] for r in call("GET", "/admin/pdf-targets")[1]["targets"]}   # 規則の前: 判定なしの文献(抄録なし)は、PDF の対象に残っている
+    sr0 = call("GET", "/admin/sr-status")[1]; assert sr0["F3"]["pubtype_left"] == 5 and sr0["F2"]["pubtype_left"] == 1 and sr0["F3"]["ai_pubtype"] == 0
+    asked = []
+    def fake_meta(pmids, **kw): asked.append(list(pmids)); return {pm: {"title": "x", "abstract": "", "pubtypes": types[pm]} for pm in pmids if pm in types}
+    assert call("POST", "/admin/pubtypes", {}, R1)[0] == 403
+    def boom(pmids, **kw): raise OSError("PubMed に接続できない")
+    monkeypatch.setattr(H, "pubmed_meta", boom); c, r = call("POST", "/admin/pubtypes", {}); assert c == 502 and "PubMed からの取得に失敗しました(OSError)" in r["error"] and not H.get("CAND", f"F3#{A}").get("pt_at")   # PubMed から取得できないときは、記録しない
+    monkeypatch.setattr(H, "pubmed_meta", fake_meta)
+    c, r1 = call("POST", "/admin/pubtypes", {"limit": 2}); assert c == 200 and r1["fetched"] == 2 and r1["left"] == 3 and asked == [[A, B]], (r1, asked)
+    c, r2 = call("POST", "/admin/pubtypes", {}); assert c == 200 and r2["fetched"] == 3 and r2["left"] == 0 and asked[1] == [C, E, F] and call("POST", "/admin/pubtypes", {})[1] == {"fetched": 0, "left": 0, "no_type": 0, "excluded": []} and len(asked) == 2 and r1["no_type"] == 0   # 除外の文献(D)は、問い合わせない。記録済みの文献は、もう一度問い合わせない
+    exd = r1["excluded"] + r2["excluded"]; assert [(x["cq"], x["pmid"], x["before"]) for x in exd] == [("F3", A, "判定なし"), ("F2", C, "判定なし"), ("F3", C, "採用候補"), ("F3", E, "判定なし")] or sorted((x["cq"], x["pmid"], x["before"]) for x in exd) == sorted([("F3", A, "判定なし"), ("F2", C, "判定なし"), ("F3", C, "採用候補"), ("F3", E, "判定なし")]), exd
+    xa = next(x for x in exd if x["pmid"] == A); assert xa["types"] == ["Journal Article", "Comment"] and xa["basis"] == "PubMed の出版の種類: Comment" and xa["cq_title"] == "オピオイドによる治療" and xa["has_abstract"] is False and xa["title"] == TO
+    assert s1("F3", A) == PT and s1("F3", C)["basis"] == "PubMed の出版の種類: Editorial" and s1("F2", C)["by"] == "出版の種類の規則" and s1("F3", E)["basis"] == "PubMed の出版の種類: News" and s1("F3", B)["decision"] == "採用候補" and s1("F3", F)["decision"] == "判定なし"
+    ca = H.get("CAND", f"F3#{A}"); assert ca["pubtypes"] == ["Journal Article", "Comment"] and ca["pt_at"] and H.get("CAND", f"F3#{F}")["pubtypes"] == ["Letter"] and not H.get("CAND", f"F3#{D}").get("pt_at")
+    assert A not in {r["pmid"] for r in call("GET", "/admin/pdf-targets")[1]["targets"]}   # 規則の後: PDF の対象から外れる
+    sr = call("GET", "/admin/sr-status")[1]; assert sr["F3"]["ai_pubtype"] == 3 and sr["F2"]["ai_pubtype"] == 1 and sr["F3"]["pubtype_left"] == 0 and sr["F3"]["ai"] == {"採用候補": 1, "判定なし": 1, "除外": 4}, sr["F3"]
+    assert any(a["action"] == "出版の種類の取得(PubMed)" and "除外の下書きになった文献" in a["detail"] for a in call("GET", "/audit")[1])   # 作成経過の記録に残る
+    # (5) 論理式の印の付け直し(POST /admin/ai-screen)の後も、出版の種類の規則の除外のまま。除外の文献は、AI の抄録の判定に送らない
+    sent = []; monkeypatch.setattr(draft45, "screen_abstracts", lambda cq_title, rule, items, model_id=None: (sent.extend(it["pmid"] for it in items), {})[1])
+    assert call("POST", "/admin/ai-screen", {})[0] == 200 and s1("F3", A) == PT and s1("F3", C)["by"] == "出版の種類の規則" and A not in sent and C not in sent and E not in sent
+    # (6) 画面: 担当の委員の一覧の AI の結果に、出版の種類の規則の除外理由と根拠が出る。委員は、「AI 除外」で採用・保留を選べる(AI の結果は下書き)
+    row = next(p_ for p_ in call("GET", "/screening/F3")[1]["candidates"] if p_["pmid"] == A); assert row["ai"] == {"decision": "除外", "reason": R5, "stage": "出版の種類", "basis": "PubMed の出版の種類: Comment"}, row["ai"]
+    js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
+    assert 'a.decision === "除外" && a.stage === "出版の種類" ? `(PubMed の書誌から。${esc(a.reason || "")}。根拠: ${esc(a.basis || "")})`' in js and 'a.stage === "抄録" ? "AI が抄録を読んだ結果" : "タイトルから"' in js and R5 in H.SCREEN_REASONS
+    # (7) PDF を付けた後に、この規則で除外になった文献は、fetch.sh の一覧に、判定の方法「出版の種類の規則」で載る
+    boto3.client("s3").put_object(Bucket=H.BUCKET, Key=f"papers/F3/{C}.pdf", Body=make_pdf(), ContentType="application/pdf"); H.put("PAPER", f"F3#{C}", {"cq": "F3", "pmid": C, "title": TC, "s3_key": f"papers/F3/{C}.pdf", "prepared": True, "status": "x"})
+    dropped = [x for x in call("GET", "/admin/pdf-targets")[1]["ai_excluded_with_pdf"] if x["pmid"] == C]; assert len(dropped) == 1 and dropped[0]["by"] == "出版の種類の規則" and dropped[0]["rule"] == "2026-12-22" and dropped[0]["basis"] == "PubMed の出版の種類: Editorial" and dropped[0]["at"], dropped
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SPDF = importlib.import_module("sync_pdfs"); lines = []; SPDF.excluded_report(dropped, lines.append)
+    assert any("出版の種類の規則 1件" in x for x in lines) and any("根拠の語句: PubMed の出版の種類: Editorial(出版の種類の規則、規則の版 2026-12-22)" in x for x in lines), lines
+    # (8) 検索で登録する文献は、登録の時に、出版の種類を記録し、規則を当てる
+    mg = {"title": "Opioid use in survivors with neuropathy: an editorial", "abstract": "", "pubtypes": ["Editorial"], "authors": "A", "journal": "J", "year": "2025"}
+    assert H.import_candidates(H.SYSTEM_USER, "F3", "検索(PubMed)", [{"pmid": "66100009", **mg, "ai_s1": H.ai_screen("F3", mg)}])["added"] == 1
+    cg = H.get("CAND", "F3#66100009"); assert cg["pubtypes"] == ["Editorial"] and cg["pt_at"] and cg["ai_s1"]["by"] == "出版の種類の規則"
+    # (9) setup_portal.sh: 残りがなくなるまで呼び、この回に除外の下書きになった文献を、1件ずつ表示する。PubMed の一時的な失敗(502)は、間を置いて、もう一度。確認の行
+    RS = importlib.import_module("run_search"); SP = importlib.import_module("setup_portal")
+    class Tok:
+        email = "chair@example.org"
+        def call(self, method, path, data=None): c_, r_ = call(method, path, data); return r_ if c_ < 400 else {"error": f"{c_} {J.dumps(r_, ensure_ascii=False)[:200]}"}
+    cand("F3", "66100010", "Opioids and neuropathy: an editorial comment"); types["66100010"] = ["Editorial", "Comment"]; assert call("POST", "/admin/ai-screen", {})[0] == 200
+    flaky = {"n": 0}
+    def meta_flaky(pmids, **kw):
+        flaky["n"] += 1
+        if flaky["n"] == 1: raise OSError("一時的な失敗")
+        return fake_meta(pmids, **kw)
+    monkeypatch.setattr(H, "pubmed_meta", meta_flaky); waits = []; out = []
+    assert RS.pubtype_step(Tok(), waits.append, out=out.append) == [] and waits == [10] and out[0] == "  出版の種類(PubMed): 1件を記録(残り 0件)"
+    assert out[1] == "  出版の種類の規則(Editorial・Comment・News): この回に出版の種類を記録した文献 1件のうち、除外の下書きになった文献 1件(項目ごとに数えると 1件)。担当の委員は、「スクリーニング・流れ図」の「AI 除外」で、採用または保留を選べます。"
+    assert out[2] == "    PMID 66100010(Arthur J、Bruera E 2022 JAMA Oncol)「Opioids and neuropathy: an editorial comment」 項目: オピオイドによる治療。PubMed の出版の種類: Editorial、Comment(全ての種類: Editorial、Comment)。抄録: なし。これまでの AI の結果: 判定なし", out
+    out.clear(); assert RS.pubtype_step(Tok(), waits.append, out=out.append) == [] and out == []   # 次の回: 記録済みのため、表示しない
+    monkeypatch.setattr(H, "pubmed_meta", boom); cand("F3", "66100011", "Opioid letter"); assert call("POST", "/admin/ai-screen", {})[0] == 200
+    bad = RS.pubtype_step(Tok(), waits.append, out=out.append); assert len(bad) == 1 and bad[0].startswith("出版の種類の取得: 失敗 {'error': '502 ") and "PubMed からの取得に失敗しました(OSError)" in bad[0]
+    o1, m1 = next((o, m_) for o, m_ in SP.verify(Tok()) if m_.startswith("出版の種類の規則")); assert o1 is None and m1 == "出版の種類の規則: PubMed の出版の種類の記録の前の文献 1件。もう一度 ./setup_portal.sh を実行すると、続きを行います"
+    monkeypatch.setattr(H, "pubmed_meta", fake_meta); out.clear(); assert RS.pubtype_step(Tok(), waits.append, out=out.append) == []
+    assert out[1] == "  [確認] PubMed の書誌に、出版の種類の記録が 0件の文献: 1件(この回に記録した 1件のうち。この文献は、出版の種類の規則の対象の外です)" and H.get("CAND", "F3#66100011")["pubtypes"] == [] and H.get("CAND", "F3#66100011")["pt_at"], out   # PubMed の応答にない文献: 種類なしで記録する(もう一度は、問い合わせない)
+    o2, m2 = next((o, m_) for o, m_ in SP.verify(Tok()) if m_.startswith("出版の種類の規則")); npt = sum(v["ai_pubtype"] for v in call("GET", "/admin/sr-status")[1].values())
+    assert o2 is True and npt == 6 and m2 == "出版の種類の規則(Editorial・Comment・News): 記録の前の文献 0件。この規則による除外の下書き 6件(項目ごとに数えた件数)", (o2, m2, npt)
+    assert "出版の種類の規則による除外 5。判定なしのうち、抄録がない文献" in capsys.readouterr().out
+    src = open(os.path.join(HERE, "..", "scripts", "run_search.py"), encoding="utf-8").read(); assert src.index("bad += pubtype_step(tok, sleep)") < src.index("bad += abstract_step(tok, sleep, workers)")   # 出版の種類の規則は、AI の抄録の判定の前に当てる
+    # (10) 手順書 時期①、用語の定義、決定の記録
+    import zipfile; root = os.path.join(HERE, "..", ".."); doc = lambda p_: re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(root, p_)).read("word/document.xml").decode("utf-8"))
+    m1d = doc("manuals/out/4_手順書_時期1_一次スクリーニング.docx"); g = doc("procedures/out/6_用語の定義.docx")
+    assert "出版の種類の規則: タイトルスクリーニングで残った文献のうち、PubMed の出版の種類が Editorial、Comment、News の文献は、ポータルが、除外の下書きにします。除外理由は、除外基準 5 です。" in m1d and "PubMed の出版の種類が Editorial、Comment、News の文献も、除外理由と一緒に並びます。" in m1d and "2026年12月22日 改訂" in m1d
+    assert "タイトルスクリーニングで残った文献のうち、PubMed の出版の種類が Editorial、Comment、News の文献は、「除外」とする。" in g
+    plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
+    assert len(dec) == 115 and dec[114].startswith("PubMed の出版の種類が Editorial・Comment・News の文献を、AI の一次スクリーニングの下書きで、除外とする(統括委員長の選択 2026-12-22「Editorial・Comment・News」)。") and "はEditorialだから違う" in dec[114] and "title_filter.json の「適格基準」「AI への指示」「版」は、変えていない" in dec[114]
 
 
 def test_ai_reads_the_abstract_when_the_title_lacks_the_intervention_word(env, monkeypatch):
@@ -4382,6 +4488,6 @@ def test_ai_reads_the_abstract_when_the_title_lacks_the_intervention_word(env, m
     m1 = doc("manuals/out/4_手順書_時期1_一次スクリーニング.docx"); g = doc("procedures/out/6_用語の定義.docx")
     assert "採用候補の印: タイトルスクリーニングで残った文献のうち、タイトルに介入語(D群)があり、タイトルと抄録が (A または (B かつ C)) かつ D に当たる文献に、「採用候補」の印を付けます。" in m1
     assert "抄録の判定: タイトルスクリーニングで残った文献のうち、採用候補の印の対象の外の文献は、AI が、タイトルと抄録を読み、「採用候補」または「除外」の下書きを付けます。" in m1 and "そのうち、タイトルと抄録が (A または (B かつ C)) かつ D に当たる文献は、「採用候補」とします。" in m1
-    assert "タイトルに介入語があり、タイトルと抄録が規則 (A OR (B AND C)) AND D に当たる文献を「採用候補」とする。それ以外の文献は、AI が抄録を読み、「採用候補」または「除外」とする。" in g
+    assert "タイトルに介入語があり、タイトルと抄録が規則 (A OR (B AND C)) AND D に当たる文献を「採用候補」とする。「採用候補」に当たる文献を含め、タイトルスクリーニングで残った文献のうち、PubMed の出版の種類が Editorial、Comment、News の文献は、「除外」とする。それ以外の文献は、AI が抄録を読み、「採用候補」または「除外」とする。" in g
     plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
     assert any(x.startswith("タイトルに介入語がない文献は、論理式に当たっても、AI が抄録を読んで判定する(統括委員長の選択 2026-12-21「AI が抄録を読む」)。") and "PMID 35945582" in x and "少なくとも 178件" in x for x in dec)
