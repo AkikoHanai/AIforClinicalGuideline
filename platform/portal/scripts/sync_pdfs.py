@@ -5,11 +5,12 @@ fetch.sh が、文書の転送の後に呼ぶ。単独でも実行できる(pyth
   3. 「PDFを入手する論文の一覧.xlsx」を、同じフォルダに置く(自動で取得できない論文。統括委員長が、PDF をダウンロードして、このフォルダに置く)
 対象: タイトルスクリーニングの後に残る文献(AI の除外でも、委員の結果の除外でもない文献)と、「論文」に登録した文献。同じ文献が 2つの項目にあるときは、1件。
 PDF を付けても、「論文」への登録の状態は変わらない(スクリーニングの途中の文献は、時期③の対象に数えない)。
-自動で取得するのは、オープンアクセスの論文だけ(PMC のオープンアクセスの窓口が、PDF の場所を返す論文。窓口の応答を読めないときは、Europe PMC の記録が、オープンアクセスと示す論文)。
+自動で取得するのは、オープンアクセスの論文だけ。順: (1) PMC の公開データの置き場所(pmc_cloud。PMC の記録が、オープンアクセスと示す論文の PDF)、(2) そこで PDF を得られなかった論文は、PMC のオープンアクセスの窓口、Europe PMC の記録が、オープンアクセスと示す論文(pmc_pdf)。
+2026-12-22: (1) を加えた。本番の出力(2026-12-22)で、PMC に全文がある 47件を試して、取得 3件、失敗 33件「PMC の窓口の応答 HTTP 404。Europe PMC からの取得に失敗(HTTP 403)」。PMC の窓口(oa.fcgi)は、12月10日から、毎回 HTTP 404。
 本番の出力(2026-12-11): PMC の窓口の応答は、毎回 HTTP 404。Europe PMC の記録の確認は、応答する(1回目は、6件の後に HTTP 503)。Europe PMC からの PDF の取得は、オープンアクセスの 2件とも HTTP 403。
-PMC に全文がある 42件のうち、35件はオープンアクセスの対象外。自動で取得できた PDF は、本番で 0件(12月10日〜11日の 3回の実行)。この処理は、いまは、オープンアクセスかどうかを一覧に記録する働きをしている。PDF は、統括委員長が入手する。
+PMC に全文がある 42件のうち、35件はオープンアクセスの対象外。自動で取得できた PDF は、12月10日〜11日の 3回の実行で 0件、12月21日〜22日の 4回の実行で 12件(Europe PMC から)。自動で取得できなかった論文の PDF は、統括委員長が入手する。
 外部への問い合わせには、PMC の番号だけを送る(メールアドレス、氏名、項目の名称は、送らない)。"""
-import io, json, os, re, shutil, sys, tarfile, time, urllib.error, urllib.request
+import hashlib, io, json, os, re, shutil, sys, tarfile, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -18,6 +19,8 @@ SAME = "登録済みと同じPDF"; UNMATCHED = "照合できなかったPDF"   #
 PDF_MAX = 100   # 1回の実行で、自動で取得する PDF の数の上限(続きは、次の実行)
 NET_STOP = 3    # ネットワークへの接続に、続けてこの回数、失敗したら、自動取得を止める(次の実行で続ける)
 FAIL_STOP = 10  # 取得に、続けてこの件数、失敗したら、自動取得を止める(取得元の側の変更・停止。理由を出力する)
+CLOUD = "https://pmc-oa-opendata.s3.amazonaws.com/"   # PMC の公開データの置き場所(PMC が、論文ごとのフォルダで公開している。記録 metadata/PMC番号.版.json に、オープンアクセスの印 is_pmc_openaccess と、PDF の場所 pdf_url がある)
+NO_CLOUD = "PMC の公開データに、この論文の記録は 0件"
 OA = "https://www.ncbi.nlm.nih.gov/pmc/utils/oa/oa.fcgi?id={}"                       # PMC のオープンアクセスの窓口(論文ごとに、PDF の場所を返す)
 EPMC_REC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID:{}&resultType=core&format=json&pageSize=1"   # Europe PMC の記録(その論文が、オープンアクセスかどうか)
 EPMC = "https://europepmc.org/backend/ptpmcrender.fcgi?accid={}&blobtype=pdf"        # Europe PMC(PMC のオープンアクセスの論文を、同じ番号で公開している)
@@ -27,7 +30,7 @@ OA_SKIP = 3     # PMC の窓口の応答を、続けてこの回数、読めな�
 BUSY_WAITS = (20, 60)   # 取得元が、応答を一時的に止めたとき(HTTP 429・5xx)、もう一度試すまでの待ち時間(秒)。それでも続くときは、その回の自動取得を止める(論文の失敗には、数えない)
 EPMC_PACE = 1.0   # Europe PMC への問い合わせの間隔(秒)
 TRY_MAX = 3     # 同じ論文の自動取得を試す回数の上限(この回数、失敗した論文は、次の回から自動では試さない。一覧に、理由と一緒に載る)
-CHECK_VER = 3   # 自動取得の判定の版。「対象外」と「失敗の回数」の記録は、この版で確かめた論文だけ、次の回に使う(以前の版の記録は、もう一度確かめる。版 1 は、窓口が HTML のページを返したときも「対象外」と記録した。版 2 は、Europe PMC の一時的な停止(HTTP 503)を、論文の失敗に数えた)
+CHECK_VER = 4   # 自動取得の判定の版。「対象外」と「失敗の回数」の記録は、この版で確かめた論文だけ、次の回に使う(以前の版の記録は、もう一度確かめる。版 1 は、窓口が HTML のページを返したときも「対象外」と記録した。版 2 は、Europe PMC の一時的な停止(HTTP 503)を、論文の失敗に数えた。版 3 は、PMC の公開データの置き場所を見ていない)
 
 
 class Net(Exception):
@@ -35,7 +38,8 @@ class Net(Exception):
 
 
 class Busy(Exception):
-    """取得元のサーバーが、応答を一時的に止めている(HTTP 429・5xx)。論文ごとの結果には、記録しない(次の実行で、もう一度試す)。"""
+    """取得元のサーバーが、応答を一時的に止めている(HTTP 429・5xx)。論文ごとの結果には、記録しない(次の実行で、もう一度試す)。src: 取得元の名前(表示用)"""
+    src = "Europe PMC"
 
 
 def http_get(url, timeout=60):
@@ -73,6 +77,42 @@ def head(body):
 
 def err_name(e):
     return str(e) if isinstance(e, (ValueError, Busy)) and str(e).startswith("HTTP ") else type(e).__name__
+
+
+def pmc_cloud(pmcid, get=http_get, sleep=time.sleep):
+    """PMC の公開データの置き場所から、オープンアクセスの論文の PDF を取得する。戻り値: (PDF のバイト列 または None, 取得元 または 取得に失敗した理由)。
+    1. 置き場所の一覧で、この論文の記録(metadata/PMC番号.版.json)を探す。記録が 0件のときは NO_CLOUD(呼び出し側が、これまでの順で試す)
+    2. 最も新しい版の記録を読む。記録が、オープンアクセス(is_pmc_openaccess)と示す論文だけを、取得する。そのほかは NOT_OA(著者原稿など)
+    3. 記録の PDF の場所(pdf_url)から、PDF を取得する。記録に照合の値(md5)があるときは、取得した PDF と照合する
+    確かめた内容(2026-12-22、この作業の環境から): 一覧、記録、PDF の取得ができ、照合の値は、4件とも PDF と一致した。"""
+    try:
+        try:
+            sleep(0.2); body = fetch_url(get, CLOUD + "?list-type=2&max-keys=50&prefix=" + urllib.parse.quote(f"metadata/{pmcid}."), sleep).decode("utf-8", "replace")
+            vers = sorted(int(v) for v in re.findall(rf"<Key>metadata/{re.escape(pmcid)}\.(\d+)\.json</Key>", body))
+            if not vers: return (None, NO_CLOUD) if "<ListBucketResult" in body else (None, f"PMC の公開データの応答が、想定の形式(一覧)以外({head(body.encode())})")
+            sleep(0.2); rec = json.loads(fetch_url(get, CLOUD + f"metadata/{pmcid}.{vers[-1]}.json", sleep))
+        except (Net, Busy): raise
+        except Exception as e: return None, f"PMC の公開データの記録の確認に失敗({err_name(e)})"
+        if not isinstance(rec, dict) or rec.get("is_pmc_openaccess") is not True: return None, NOT_OA
+        m = re.fullmatch(r"s3://pmc-oa-opendata/([^?]+\.pdf)(?:\?md5=([0-9a-fA-F]{32}))?", str(rec.get("pdf_url") or ""))
+        if not m: return None, "PMC の公開データに、この論文の PDF は 0件"
+        try: sleep(0.2); data = fetch_url(get, CLOUD + urllib.parse.quote(m.group(1)), sleep, timeout=180)
+        except (Net, Busy): raise
+        except Exception as e: return None, f"PMC の公開データからの取得に失敗({err_name(e)})"
+        if not is_pdf(data): return None, f"PMC の公開データの応答は、PDF 以外の形式({head(data)})"
+        if m.group(2) and hashlib.md5(data).hexdigest() != m.group(2).lower(): return None, "PMC の公開データの PDF が、記録の照合の値と違う(取得の途中で欠けた PDF)"
+        return data, "PubMed Central(オープンアクセス)"
+    except Busy as e: e.src = "PMC の公開データ"; raise
+
+
+def oa_pdf(pmcid, get=http_get, sleep=time.sleep, st=None):
+    """オープンアクセスの論文の PDF を取得する(fetch.sh の自動取得)。戻り値は、pmc_pdf と同じ。
+    1. PMC の公開データの置き場所(pmc_cloud)。PMC の記録が、オープンアクセスの対象外と示す論文は、取得しない
+    2. 置き場所から PDF を得られなかった論文(記録が 0件、PDF が 0件、取得に失敗)は、これまでの順(pmc_pdf: PMC の窓口、Europe PMC)で試す。理由には、両方を残す"""
+    data, why = pmc_cloud(pmcid, get, sleep)
+    if data or why == NOT_OA: return data, why
+    data, why2 = pmc_pdf(pmcid, get, sleep, st)
+    return (data, why2) if data or why2 == NOT_OA else (None, why + "。" + why2)
 
 
 def pmc_pdf(pmcid, get=http_get, sleep=time.sleep, st=None):
@@ -402,9 +442,9 @@ def run(tok, folder, dry=False, limit=PDF_MAX, get=http_get, put=None, fetch=Non
     wait = [r for r in need.values() if r.get("pmcid") and not not_oa(r.get("auto")) and tries(r.get("auto")) < TRY_MAX]
     for r in ([] if dry else wait):
         if got >= limit or tried >= limit * 2: break
-        try: data, why = pmc_pdf(r["pmcid"], get, sleep, st)
+        try: data, why = oa_pdf(r["pmcid"], get, sleep, st)
         except Busy as e:   # 取得元が、応答を一時的に止めている: この論文の結果は記録しない(失敗の回数に数えない)。この回の自動取得を止める
-            stopped = f"取得元(Europe PMC)が、応答を一時的に止めています({e}。{BUSY_WAITS[0]}秒と {BUSY_WAITS[1]}秒を待って、もう一度試した後)。自動取得を、ここで止めました。次の ./fetch.sh で、続きを行います。"; break
+            stopped = f"取得元({e.src})が、応答を一時的に止めています({e}。{BUSY_WAITS[0]}秒と {BUSY_WAITS[1]}秒を待って、もう一度試した後)。自動取得を、ここで止めました。次の ./fetch.sh で、続きを行います。"; break
         except Net as e:   # ネットワークに接続できない: この論文の結果は記録しない。続けて失敗したら、止める
             net += 1; net_skip += 1
             if net >= NET_STOP: stopped = f"ネットワークへの接続に、続けて {NET_STOP}回、失敗しました({e})。自動取得を、ここで止めました。Wi-Fi・VPN を確かめて、もう一度 ./fetch.sh を実行してください。"; break
