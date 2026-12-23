@@ -6,6 +6,7 @@
  3. 生成物(scope / procedures / review / core / README)に、企画書にない介入名・旧体制の氏名が現れない
  4. Minds 形式の Scope(scope/out/minds の SC-3、SC-4)に、企画書のタイトルと、全ての SR項目・FRQ項目が載っている
  5. 委員に渡す文書(手順書、用語の定義、総論の依頼書)の全ての文に、根拠の記載があり、根拠の引用文が、出典の本文と一致する(claim_audit.py。結果は out/根拠対応表.html)
+ 6. 書名の表記: 「手引き」は 2017年版の書名の語。2023年版と 2028年版に「手引き」を付けた表記が、リポジトリのファイルの名前と中身にない(edition_check.py。統括委員長の指示 2026-12-23)
 隔離フォルダ(_企画書外_保留)、governance、総論の元原稿(soron)は検査しない。"""
 import hashlib, json, os, re, sys, zipfile, glob
 
@@ -83,6 +84,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import claim_audit  # noqa: E402
 _rows, _aerrs = claim_audit.audit(); claim_audit.report(_rows, _aerrs, os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "根拠対応表.html"))
 errs += ["根拠の照合: " + e for e in _aerrs]
+
+# 6 書名の表記(「手引き」は 2017年版。2023年版と 2028年版は「診療ガイドライン」)。5 の後に行う(根拠対応表を作り直した後の内容を検査する)
+import edition_check  # noqa: E402
+errs += [f"書名の表記(2023年版・2028年版は「ガイドライン」。「手引き」は 2017年版): {rel}: {where}" for rel, where in edition_check.scan()]
 
 if errs:
     print("【企画書からの逸脱を検出】"); [print(" -", e) for e in errs]; sys.exit(1)

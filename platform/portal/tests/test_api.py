@@ -1852,6 +1852,32 @@ def test_names_are_shown_as_full_names(env):
     assert cells["担当"] == "松岡宏・松坂和正" and cells["区分"] == "FRQ(監修:華井明子)"
 
 
+def test_soron_l_is_named_guideline_2023(env, tmp_path):
+    """統括委員長の指示(2026-12-23):「手引きでなくガイドライン。絶対に間違えてはいけない。」総論 L の表記は「ガイドライン2023年版の効果検証」。
+    企画書 Ver1.2 の表記(「手引き」)で作った本番の記録は、設定(seed)が書き換える。共有ドライブの Update 版は、名前を新しい表記に変える。誤った表記は、語をつないで作る(ファイルに書かない)。"""
+    import json as J, sys
+    NEW = "ガイドライン2023年版の効果検証"; OLD = "手引き" + "2023年版の効果検証"
+    root = os.path.join(HERE, "..", ".."); plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8"))
+    assert plan["総論"]["L"] == NEW + ":山本" and J.load(open(os.path.join(HERE, "..", "api", "approved_plan.json"), encoding="utf-8")) == plan
+    dec = plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]
+    assert len(dec) == 116 and dec[115].startswith("総論 L の表記を、「" + NEW + "」とする(統括委員長の指示 2026-12-23:「手引きでなくガイドライン。絶対に間違えてはいけない。」)。") and "企画書の Word のファイルは、変えない" in dec[115]
+    sL = next(x for x in call("GET", "/soron")[1] if x["key"] == "L"); assert (sL["title"], sL["author"], sL["label"]) == (NEW, "山本", "L")
+    assert all("手引き" not in x["title"] for x in call("GET", "/soron")[1])
+    # 本番の記録(企画書の表記のまま)は、設定が、新しい表記に書き換え、作成経過の記録に残す
+    rec = H.get("SORON", "L"); rec["title"] = OLD; H.put("SORON", "L", rec)
+    assert call("POST", "/admin/seed")[1]["updated"] == ["総論L"] and H.get("SORON", "L")["title"] == NEW
+    assert any(a["action"] == "企画書に合わせて更新" and a["detail"] == f"タイトル {OLD} → {NEW}、担当 山本 → 山本" for a in H.query("AUDIT"))
+    assert call("POST", "/admin/seed")[1]["updated"] == []
+    # Update 版の一覧の名前。共有ドライブの以前の名前のファイルは、新しい名前に変わる
+    u = next(x for x in call("GET", "/update")[1] if x["unit"] == "soron/L"); assert (u["name"], u["title"], u["stem"]) == (f"総論L_{NEW}_Update版.docx", f"総論L {NEW}", "総論L_")
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); import sync_drive as SD
+    old = tmp_path / f"総論L_{OLD}_Update版.docx"; old.write_bytes(b"x"); dest = str(tmp_path / u["name"])
+    assert SD.carry(dest, u["old_names"], False, u["stem"], "_Update版.docx") and os.listdir(tmp_path) == [u["name"]] and open(dest, "rb").read() == b"x"
+    # 2023年版の総論の取り込み(setup_portal.sh)が送る、総論 L のタイトルと、依頼書のファイル名
+    units = J.load(open(os.path.join(root, "data", "gl2023", "units.json"), encoding="utf-8")); assert next(x for x in units if x["key"] == "L")["title"] == "L. " + NEW
+    import glob; assert [os.path.basename(f) for f in glob.glob(os.path.join(root, "soron", "out", "総論L_*.docx"))] == [f"総論L_{NEW}.docx"]
+
+
 def test_soron_h_is_assigned_to_funasaka(env):
     """統括委員長の指示(2026-12-08):「総論Hを船坂知華子先生変更して」。総論 H「CIPNの評価」の担当は、船坂知華子。
     委員の記録は、名簿から作る(役割は総論の執筆者、変更できる総論は H)。華井明子の、企画書から作る内容に、総論 H は入らない。"""
@@ -4436,7 +4462,7 @@ def test_editorials_comments_and_news_are_excluded_by_publication_type(env, monk
     assert "出版の種類の規則: タイトルスクリーニングで残った文献のうち、PubMed の出版の種類が Editorial、Comment、News の文献は、ポータルが、除外の下書きにします。除外理由は、除外基準 5 です。" in m1d and "PubMed の出版の種類が Editorial、Comment、News の文献も、除外理由と一緒に並びます。" in m1d and "2026年12月22日 改訂" in m1d
     assert "タイトルスクリーニングで残った文献のうち、PubMed の出版の種類が Editorial、Comment、News の文献は、「除外」とする。" in g
     plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); dec = plan[next(k for k in plan if k.startswith("統括委員長の決定"))]
-    assert len(dec) == 115 and dec[114].startswith("PubMed の出版の種類が Editorial・Comment・News の文献を、AI の一次スクリーニングの下書きで、除外とする(統括委員長の選択 2026-12-22「Editorial・Comment・News」)。") and "はEditorialだから違う" in dec[114] and "title_filter.json の「適格基準」「AI への指示」「版」は、変えていない" in dec[114]
+    assert len(dec) >= 115 and dec[114].startswith("PubMed の出版の種類が Editorial・Comment・News の文献を、AI の一次スクリーニングの下書きで、除外とする(統括委員長の選択 2026-12-22「Editorial・Comment・News」)。") and "はEditorialだから違う" in dec[114] and "title_filter.json の「適格基準」「AI への指示」「版」は、変えていない" in dec[114]
 
 
 def test_ai_reads_the_abstract_when_the_title_lacks_the_intervention_word(env, monkeypatch):

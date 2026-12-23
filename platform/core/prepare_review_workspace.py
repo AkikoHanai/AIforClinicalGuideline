@@ -12,7 +12,7 @@ extract_cipn_guideline.py が作る CQ パッケージ(JSON)から、CQ(介入)�
                           「papers/」フォルダに手作業で集めてもらうためのチェックリスト
     papers/               論文PDFを手作業で入れてもらうための空フォルダ
 
-Minds様式の対応(『Minds診療ガイドライン作成の手引き』準拠):
+Minds様式の対応(『Minds 診療ガイドライン作成マニュアル 2020 ver.3.0』準拠):
   シート「検索式」               = Minds 3.5 (文献検索式・DB・検索期間の記録)
   シート「CQ・PICO」            = Minds 3.3-3.5 (CQ設定・PICO・アウトカム重要度)
   シート「スクリーニングログ」    = Minds 3.5/4.2 (一次・二次スクリーニング、除外理由、PRISMAフロー用)
@@ -103,7 +103,7 @@ MERGED_SEARCH_TERMS = {
 
 # FRQ(Future Research Question)。Minds 2020では、SRの結果エビデンスが不足し
 # 推奨を出せないCQを FRQ として扱い、推奨文・強さの代わりに
-# 「現時点のエビデンスの状況」と「今後必要な研究」を記述する(要: 手引き2020の
+# 「現時点のエビデンスの状況」と「今後必要な研究」を記述する(要: マニュアル2020の
 # FRQの項で最終確認)。委員会の割り振り表で FRQ とされた4件
 FRQ_CQS = {"CQ1-鍼灸", "CQ2-ビタミン-B12", "CQ2-非ステロイド性消炎鎮痛薬-NSAIDs",
            "CQ2-オピオイド", "CQ2-薬物の併用療法"}
@@ -555,7 +555,7 @@ def sheet_draft(wb, item):
         ]
         for r in rows:
             ws.append(list(r))
-        ws.append(["※", "Minds 2020のFRQの項に沿って記載。推奨文・推奨の強さは付けない(要: 手引き最終確認)"])
+        ws.append(["※", "Minds 2020のFRQの項に沿って記載。推奨文・推奨の強さは付けない(要: マニュアルの最終確認)"])
         ws.cell(row=ws.max_row, column=2).fill = NOTE_FILL
     else:
         ws = wb.create_sheet("推奨文草案")

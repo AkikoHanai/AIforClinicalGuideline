@@ -555,7 +555,7 @@ def render(bundle: dict, audience: str = "committee") -> str:
   <h2>FRQ（今後の研究課題）記載草案</h2>
   <p class="note">このCQは委員会の割り振りでFRQ（Future Research Question）とされています。
   Minds 2020ではエビデンス不足で推奨を出せない問いをFRQとし、推奨文・推奨の強さは付けず、
-  現時点のエビデンスの状況と今後必要な研究を記述します（手引きの該当項で最終確認してください）。</p>
+  現時点のエビデンスの状況と今後必要な研究を記述します（Minds 診療ガイドライン作成マニュアル 2020 の該当項で最終確認してください）。</p>
   <p style="margin:10px 0 4px"><b>背景・臨床上の重要性</b></p>
   <textarea id="frq_background" data-draft="frq_background"></textarea>
   <p style="margin:10px 0 4px"><b>現時点のエビデンスの状況（SRの結果）</b></p>
