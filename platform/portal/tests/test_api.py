@@ -1860,7 +1860,7 @@ def test_soron_l_is_named_guideline_2023(env, tmp_path):
     root = os.path.join(HERE, "..", ".."); plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8"))
     assert plan["総論"]["L"] == NEW + ":山本" and J.load(open(os.path.join(HERE, "..", "api", "approved_plan.json"), encoding="utf-8")) == plan
     dec = plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]
-    assert len(dec) == 117 and dec[116].startswith("一次締切を 2027年2月28日とし、一次締切までの作業を、時期① 一次スクリーニングまでとする(統括委員長の選択 2026-12-23「時期①まで」)。") and "ポータルは、メールを送らない" in dec[116]
+    assert len(dec) == 117 and dec[116].startswith("一次締切を 2027年2月28日とし、一次締切までの作業を、時期① 一次スクリーニングまでとする(統括委員長の選択 2026-12-23「時期①まで」)。") and "ポータルは、メールを送らない" in dec[116] and "総論の一次締切も、2027年2月28日とする(統括委員長の指示 2026-12-23「総説も一次は2末」)。" in dec[116]
     assert dec[115].startswith("総論 L の表記を、「" + NEW + "」とする(統括委員長の指示 2026-12-23:「手引きでなくガイドライン。絶対に間違えてはいけない。」)。") and "企画書の Word のファイルは、変えない" in dec[115]
     sL = next(x for x in call("GET", "/soron")[1] if x["key"] == "L"); assert (sL["title"], sL["author"], sL["label"]) == (NEW, "山本", "L")
     assert all("手引き" not in x["title"] for x in call("GET", "/soron")[1])
