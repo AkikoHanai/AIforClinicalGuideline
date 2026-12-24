@@ -1793,7 +1793,7 @@ def test_notation_is_the_same_in_documents_and_screens(env):
     assert "統括委員長が、AI のタイトルスクリーニングの後に残る文献と、「論文」に登録した文献の PDF を入手して、ポータルに付けること" in docs["6_用語の定義.docx"]
     assert docs["1_操作マニュアル.docx"].count("「総論の執筆者の手順書」") == 2 and all("「総論の執筆者の手順書」" in t for n, t in docs.items() if n.startswith("総論")) and 'manual("3. 手順", "総論の執筆者の手順書")' in js
     # ポータルの一覧: 新しい名前のファイルだけを出す。共有ドライブのファイルの名前を変えるために、以前の名前を付ける
-    sd = open(os.path.join(HERE, "..", "scripts", "sync_drive.py"), encoding="utf-8").read(); assert "名称の変更(項目の名称、総論のタイトル、手順書の名前)に合わせて、ファイルの名前を変え" in sd and "企画書で名称が変わった項目のファイルの名前を変え" not in sd   # 手順書の名前の変更を、企画書の項目の名称の変更と表示しない(2026-12-08 の fetch.sh の表示)
+    sd = open(os.path.join(HERE, "..", "scripts", "sync_drive.py"), encoding="utf-8").read(); assert "名称の変更(項目の名称、総論のタイトル、手順書の名前)に合わせて、ファイル・フォルダの名前を変え" in sd and "企画書で名称が変わった項目のファイルの名前を変え" not in sd   # 手順書の名前の変更を、企画書の項目の名称の変更と表示しない(2026-12-08 の fetch.sh の表示)
     s3c = boto3.client("s3")
     for n in ("5_総説執筆者の手順書.docx", "6_論文PDFの入手と配置の手順.docx", "5_総論の執筆者の手順書.docx", "7_論文PDFの入手と登録の手順.docx"): s3c.put_object(Bucket=H.BUCKET, Key="docs/" + n, Body=b"x")
     L = {x["name"]: x for x in call("GET", "/docs?kind=all")[1]}
@@ -1877,6 +1877,45 @@ def test_soron_l_is_named_guideline_2023(env, tmp_path):
     # 2023年版の総論の取り込み(setup_portal.sh)が送る、総論 L のタイトルと、依頼書のファイル名
     units = J.load(open(os.path.join(root, "data", "gl2023", "units.json"), encoding="utf-8")); assert next(x for x in units if x["key"] == "L")["title"] == "L. " + NEW
     import glob; assert [os.path.basename(f) for f in glob.glob(os.path.join(root, "soron", "out", "総論L_*.docx"))] == [f"総論L_{NEW}.docx"]
+
+
+def test_retitled_soron_folder_is_renamed_in_drive(env, tmp_path, capsys):
+    """タイトルが変わった総論の、共有ドライブの原稿のフォルダ(ポータル出力/総論/総論<記号>_<タイトル>)は、新しいタイトルの名前に変わる(再デバッグ 2026-12-23:
+    総論 L のタイトルを改めた後も、フォルダの名前が、以前のタイトルのままだった)。既存の構成のフォルダは、変えない。誤った表記は、語をつないで作る(ファイルに書かない)。"""
+    import importlib, urllib.parse
+    sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SD = importlib.import_module("sync_drive"); SD.RENAMED.clear()
+    NEW = "ガイドライン2023年版の効果検証"; OLD = "手引き" + "2023年版の効果検証"; s = {"label": "L", "key": "L", "title": NEW}
+    d = str(tmp_path / "a"); base = os.path.join(d, "ポータル出力", "総論"); old = os.path.join(base, "総論L_" + OLD); os.makedirs(old); open(os.path.join(old, "20261201-000000_abc123_原稿.docx"), "wb").write(b"m")
+    L = SD.Layout(d); assert SD.carry_soron_folder(L, s, dry=True) == old and os.path.isdir(old) and len(SD.RENAMED) == 1; SD.RENAMED.clear()        # 表示だけ(--dry-run)は、何も変えない
+    new = SD.carry_soron_folder(L, s); assert new == os.path.join(base, "総論L_" + NEW) and os.listdir(base) == ["総論L_" + NEW] and os.listdir(new) == ["20261201-000000_abc123_原稿.docx"] and SD.RENAMED == [(old, new)]
+    assert L.soron(s) == new and SD.carry_soron_folder(SD.Layout(d), s) == new and len(SD.RENAMED) == 1; SD.RENAMED.clear()                           # 2回目は、何もしない
+    # 既存の構成のフォルダ(ポータル出力/総論 の外)と、新しい名前のフォルダが既にあるときは、変えない
+    d2 = str(tmp_path / "b"); keep = os.path.join(d2, "Chap5_総論", "総論L"); os.makedirs(keep); assert SD.carry_soron_folder(SD.Layout(d2), s) == keep and not SD.RENAMED
+    d3 = str(tmp_path / "c"); b3 = os.path.join(d3, "ポータル出力", "総論"); os.makedirs(os.path.join(b3, "総論J-2_デュロキセチン")); os.makedirs(os.path.join(b3, "総論J-1_被疑薬の減量・中止"))
+    j2 = {"label": "J-2", "key": "J_2", "title": "薬物療法の考え方(実際の処方)デュロキセチン"}; assert os.path.basename(SD.carry_soron_folder(SD.Layout(d3), j2)) == "総論J-2_薬物療法の考え方(実際の処方)デュロキセチン" and sorted(os.listdir(b3)) == ["総論J-1_被疑薬の減量・中止", "総論J-2_薬物療法の考え方(実際の処方)デュロキセチン"]
+    SD.RENAMED.clear()
+    # 転送(fetch.sh)の全体: 以前のタイトルのフォルダがある共有ドライブで、フォルダの名前が変わり、状態.txt が新しいタイトルになる
+    s3c = boto3.client("s3"); s3c.put_bucket_versioning(Bucket=H.BUCKET, VersioningConfiguration={"Status": "Enabled"})
+    def fetch(url):
+        u = urllib.parse.urlparse(url); q = urllib.parse.parse_qs(u.query); kw = {"VersionId": q["versionId"][0]} if "versionId" in q else {}
+        return s3c.get_object(Bucket=H.BUCKET, Key=urllib.parse.unquote(u.path.lstrip("/")), **kw)["Body"].read()
+    class Tok:
+        def call(self, method, path, body=None): return call(method, path, body)[1]
+    drive = str(tmp_path / "CIPNガイドライン作成"); oldf = os.path.join(drive, "ポータル出力", "総論", "総論L_" + OLD); os.makedirs(oldf); open(os.path.join(oldf, "状態.txt"), "w", encoding="utf-8").write(f"総論L {OLD}\n")
+    capsys.readouterr(); SD.sync(Tok(), drive, fetch=fetch); out = capsys.readouterr().out
+    names = [os.path.relpath(os.path.join(dp, n), drive) for dp, ds, fs in os.walk(drive) for n in ds + fs]; assert not [n for n in names if OLD in n], [n for n in names if OLD in n]
+    st = open(os.path.join(drive, "ポータル出力", "総論", "総論L_" + NEW, "状態.txt"), encoding="utf-8").read(); assert st.startswith(f"総論L {NEW}\n") and OLD not in st
+    assert "に合わせて、ファイル・フォルダの名前を変えた: 1件" in out and f"総論L_{OLD} → 総論L_{NEW}" in out
+    ls_ = out.splitlines(); i_ = ls_.index("書名の表記(共有ドライブの「ポータル出力」のファイルとフォルダの名前): 「手引き」に 2023年版・2028年版が続く名前 0件"); assert not (ls_[i_ + 1:i_ + 2] or [""])[0].startswith("  [確認]")
+    # 点検は、以前の表記の名前を、[確認] として並べる(表示だけの実行では、名前を変えないため、残る)
+    os.makedirs(os.path.join(drive, "ポータル出力", "総論", "総論K_" + "手引き" + "2028年版")); assert [os.path.relpath(x, drive) for x in SD.edition_names(os.path.join(drive, "ポータル出力"))] == [os.path.join("ポータル出力", "総論", "総論K_" + "手引き" + "2028年版")]
+    # 設定の確認(setup_portal.sh): 本番の記録の、総論のタイトルと、2023年版の総論の記録を点検する
+    import json as J; outs = tmp_path / "outputs.json"; outs.write_text(J.dumps({"jascc-gl-portal": {"ApiUrl": "https://api.invalid", "UserPoolId": "x", "ClientId": "y", "SiteUrl": "https://site.invalid"}})); os.environ["JASCC_OUTPUTS"] = str(outs)
+    SP = importlib.import_module("setup_portal"); line = lambda: next((o, m) for o, m in SP.verify(Tok()) if m.startswith("書名の表記"))
+    assert line() == (True, "書名の表記(ポータルの総論のタイトル、依頼書の名前): 「手引き」に 2023年版・2028年版が続く表記 0件")
+    rec = H.get("SORON", "L"); rec["title"] = OLD; H.put("SORON", "L", rec); H.put("GL2023S", "L", {"key": "L", "title": "L. " + OLD, "paragraphs": [], "docx_key": f"soron2023/L/総論L_{OLD}.docx"})
+    o, m = line(); assert o is False and m.startswith("書名の表記(ポータルの総論のタイトル、依頼書の名前): 「手引き」に 2023年版・2028年版が続く表記 2件(総論Lのタイトル、2023年版の総論Lの記録)。"), m
+    capsys.readouterr()
 
 
 def test_soron_h_is_assigned_to_funasaka(env):
@@ -4099,6 +4138,13 @@ def test_pdf_attached_papers_that_ai_now_excludes_are_listed_for_the_chair(env, 
     assert len(ld) == 2 and ld[0] == lines[0] and ld[1].endswith("今日(2026-12-21)、AI が判定した文献は 0件です。全件は、一覧のシートにあります。") and len(SPDF.excluded_report.__defaults__) == 2
     l0 = []; SPDF.excluded_report([], l0.append); assert l0 == ["PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: 0件(項目ごとに数えると 0件)"]
     l1 = []; SPDF.excluded_report(None, l1.append); assert l1 == []                                             # 以前の版のポータル(一覧を返さない)では、表示しない
+    # 今日の日付は、日本時間(ポータルの記録の日時が、日本時間であるため)。この Mac の時刻帯が、日本時間と違っても、いま記録した文献を、今日の文献として並べる(再デバッグ 2026-12-23: 協定世界時の 15時から 24時の間、テストが失敗した)
+    import time as _t; real = _t.time; lj = []
+    try:
+        _t.time = lambda: 1798066800.0   # 2026-12-23 23:00 協定世界時 = 2026-12-24 08:00 日本時間
+        SPDF.excluded_report([{**ex[0], "at": "2026-12-24T08:00:00+09:00"}], lj.append)
+    finally: _t.time = real
+    assert "下は、今日(2026-12-24)、AI が判定した文献 1行です。" in lj[1], lj
     # fetch.sh の実行(sync_pdfs.run)の出力に、入る
     class Tok:
         email = "chair@example.org"

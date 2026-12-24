@@ -312,11 +312,11 @@ def excluded_report(rows, out=print, today=None):
     規則の版を改めると、AI が全てのタイトルを判定し直し、以前は残した文献を除外にすることがある。AI が抄録を読んで除外とした文献(以前は「判定なし」で、対象に入っていた文献)も、ここに出る。
     1件ずつ並べるのは、今日、AI が判定した文献だけ(EX_SHOW 行まで)。それより前に判定した文献は、一覧のシートにある
     (本番の出力 2026-12-21: 同じ 40行を、実行のたびに [確認] として並べていた。確かめる対象は、その日に結果が変わった文献である)。
-    rows: ポータルが返す一覧(項目ごと)。以前の版のポータル(一覧を返さない)では None で、何も表示しない。同じ文献・同じ理由の行は、項目をまとめて 1行にする。today: 今日の日付(YYYY-MM-DD。指定がなければ、この Mac の日付)"""
+    rows: ポータルが返す一覧(項目ごと)。以前の版のポータル(一覧を返さない)では None で、何も表示しない。同じ文献・同じ理由の行は、項目をまとめて 1行にする。today: 今日の日付(YYYY-MM-DD。指定がなければ、日本時間の今日。ポータルの記録の日時が、日本時間であるため、この Mac の時刻帯によらず、日本時間で比べる)"""
     if rows is None: return
     out(f"PDF を付けた後に、AI の一次スクリーニング(下書き)が「除外」になった文献: {len({x['pmid'] for x in rows})}件(項目ごとに数えると {len(rows)}件)" + (f"。一覧: 「{LIST_NAME}」のシート「PDFがありAIが除外とした文献」" if rows else ""))
     if not rows: return
-    today = today or time.strftime("%Y-%m-%d"); how = {}
+    today = today or time.strftime("%Y-%m-%d", time.gmtime(time.time() + 9 * 3600)); how = {}
     for x in rows: how[x.get("by", "")] = how.get(x.get("by", ""), 0) + 1
     groups = {}
     for x in rows: groups.setdefault((x["pmid"], x.get("reason", ""), x.get("basis", ""), x.get("by", "")), []).append(x)

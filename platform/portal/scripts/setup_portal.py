@@ -38,6 +38,10 @@ def verify(tok):
     diff = [it["名称"] for it, kind in want if (have.get(it["id"], {}).get("title"), list(have.get(it["id"], {}).get("assignees") or []), have.get(it["id"], {}).get("kind")) != (it["名称"], it["担当"], kind)]
     diff += [f"総論{k}" for k, v in P["総論"].items() if (lambda s: (s.get("title"), s.get("author")))(next((x for x in plan if x.get("key") == k), {})) != (v.rpartition(":")[0], v.rpartition(":")[2])]
     out.append((not diff and len(have) == len(want), f"企画書の項目と担当: CQ {len(P['SR項目'])}件・FRQ {len(P['FRQ項目'])}件、総論 {len(P['総論'])}件" + ("。企画書と同じ" if not diff else f"。企画書と違う: {', '.join(diff)}")))
+    # 書名の表記(本番の記録で確かめる。統括委員長の指示 2026-12-23「手引きでなくガイドライン。絶対に間違えてはいけない。」): 総論のタイトルと、2023年版の総論の記録(タイトル、依頼書のファイルの名前)に、「手引き」に 2023年版・2028年版が続く表記がないこと
+    sys.path.insert(0, os.path.join(ROOT, "governance")); import edition_check
+    wrong = [f"総論{s_.get('label') or s_.get('key')}のタイトル" for s_ in plan if edition_check.PAT.search(str(s_.get("title", "")))] + [f"2023年版の総論{g_.get('key')}の記録" for g_ in sor if edition_check.PAT.search(str(g_.get("title", "")) + " " + str(g_.get("docx_key", "")))]
+    out.append((not wrong and bool(plan), "書名の表記(ポータルの総論のタイトル、依頼書の名前): 「手引き」に 2023年版・2028年版が続く表記 " + (f"{len(wrong)}件({'、'.join(wrong)})。./deploy_portal.sh の後に、もう一度 ./setup_portal.sh を実行してください" if wrong else "0件")))
     # 氏名の表記(本番の記録で確かめる。統括委員長の指摘 2026-12-09): 画面に出す担当・監修・総論の担当が、名簿の氏名(フルネーム)になるか。委員の記録の氏名が、名簿の氏名と同じか
     import re
     meta = tok.call("GET", "/meta"); names = (meta.get("names") if isinstance(meta, dict) else None) or {}

@@ -208,6 +208,24 @@ def carry(dest, olds, dry=False, stem="", suffix=""):
     return False
 
 
+def edition_names(folder, repo=REPO):
+    """フォルダの中の、ファイルとフォルダの名前のうち、書名の表記の誤り(「手引き」に 2023年版・2028年版が続く表記。governance/edition_check.py)を含むもの(統括委員長の指示 2026-12-23「手引きでなくガイドライン。絶対に間違えてはいけない。」)。"""
+    sys.path.insert(0, os.path.join(repo, "platform", "governance")); import edition_check
+    return sorted(os.path.join(dp, n) for dp, dn, fn in os.walk(folder) for n in dn + fn if edition_check.PAT.search(nfc(n)))
+
+
+def carry_soron_folder(L, s, dry=False):
+    """タイトルが変わった総論の、原稿のフォルダの名前を、新しいタイトルに変える(以前のタイトルの名前のフォルダを、共有ドライブに残さない。本番の再現 2026-12-23: 総論 L のタイトルを改めた後も、フォルダの名前が以前のタイトルのままだった)。
+    対象は、ポータルが作ったフォルダ(ポータル出力/総論/総論<記号>_<タイトル>)だけ。既存の構成のフォルダは、変えない。戻り値: この総論の原稿を置くフォルダ。"""
+    cur = L.soron(s); base = os.path.join(L.out, "総論"); want = os.path.join(base, f"総論{s['label']}_{safe(s['title'])}")
+    if not os.path.isdir(cur) or os.path.dirname(cur) != base or nfc(os.path.basename(cur)) == nfc(os.path.basename(want)) or os.path.exists(want): return cur
+    if not nfc(os.path.basename(cur)).startswith(nfc(f"総論{s['label']}_")): return cur
+    RENAMED.append((cur, want))
+    if dry: return cur
+    os.rename(cur, want); L.dirs = [((nfc(os.path.basename(want)) if q == cur else n), (want + q[len(cur):] if q == cur or q.startswith(cur + os.sep) else q)) for n, q in L.dirs]
+    return want
+
+
 def nfc(x):
     """フォルダ名の比較用。NFD(macOS)と全角・半角の違い(SR_１ と SR_1 など)を同じとみなす。"""
     import unicodedata
@@ -358,7 +376,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
     # 1. 総論の原稿(全ての版)と状態
     for s in tok.call("GET", "/soron"):
         if isinstance(s, str): break
-        folder = L.soron(s)
+        folder = carry_soron_folder(L, s, dry)   # タイトルが変わった総論は、フォルダの名前を、新しいタイトルに変える
         txt = "\n".join([f"総論{s['label']} {s['title']}", f"担当: {s.get('author', '')}", f"状態: {s.get('status', '')}", f"期限: {s.get('due', '')}", f"最新の原稿: {s.get('file', '')}({s.get('file_by', '')}、{s.get('file_at', '')})",
                          f"査読コメント({s.get('review_by', '')}、{s.get('review_at', '')}):", s.get("review", ""), f"備考: {s.get('note', '')}"]) + "\n"
         place(os.path.join(folder, "状態.txt"), txt.encode("utf-8"), copied, skipped, dry, overwrite=True)
@@ -441,7 +459,7 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
     up = sync_updates(tok, L, dry=dry, fetch=fetch, upload=upload); copied += up["placed"]; placed.update(up["files"])   # ガイドラインと総論の Update 版
     print(("【転送の内容の表示だけ。ファイルは置いていません】\n" if dry else "") + f"転送 {len(copied)}件、変更なしで飛ばした {len(skipped)}件")
     for p in copied: print("  置いた:" if not dry else "  置く:", rel(p))
-    if RENAMED: print(f"名称の変更(項目の名称、総論のタイトル、手順書の名前)に合わせて、ファイルの名前を変え{'る' if dry else 'た'}: {len(RENAMED)}件"); [print("  ", rel(a), "→", os.path.basename(b)) for a, b in RENAMED]; RENAMED.clear()
+    if RENAMED: print(f"名称の変更(項目の名称、総論のタイトル、手順書の名前)に合わせて、ファイル・フォルダの名前を変え{'る' if dry else 'た'}: {len(RENAMED)}件"); [print("  ", rel(a), "→", os.path.basename(b)) for a, b in RENAMED]; RENAMED.clear()
     if RETIRED: print(f"統括委員長の決定で除いた文書を、共有ドライブから片づけ{'る' if dry else 'た'}: {len(RETIRED)}件"); [print("  ", rel(a_), "→", b_) for a_, b_ in RETIRED]
     if MOVED: print(f"配る相手が変わった手順書を、以前のフォルダから片づけ{'る' if dry else 'た'}: {len(MOVED)}件"); [print("  ", rel(a), "→", b) for a, b in MOVED]; MOVED.clear()
     if KEPT: print(f"共有ドライブの依頼書が、ポータルの版と違う。生成した版と照合できないため、共有ドライブで編集された版として、置き換えずに残{'す' if dry else 'した'}: {len(KEPT)}件"); [print("  ", rel(p)) for p in KEPT]; KEPT.clear()
@@ -452,6 +470,8 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
     if resets: print(f"生成した版に戻{'す' if dry else 'した'}: {len(resets)}件"); [print("  ", rel(p)) for p in resets]
     if aside: print(f"編集された版を、別の名前で残{'す' if dry else 'した'}: {len(aside)}件"); [print("  ", rel(p)) for p in aside]
     if unknown: print(f"ポータルと内容が違うが、編集の有無を判定できないため、置き換えていない(git の履歴を読めない): {len(unknown)}件"); [print("  ", rel(p)) for p in unknown]
+    wrong = edition_names(L.out) if os.path.isdir(L.out) else []   # 書名の表記の点検(共有ドライブの「ポータル出力」)
+    print(f"書名の表記(共有ドライブの「ポータル出力」のファイルとフォルダの名前): 「手引き」に 2023年版・2028年版が続く名前 {len(wrong)}件"); [print("  [確認]", rel(p)) for p in wrong]
     if gsheets: print("Google スプレッドシート形式に変換されたファイルは、ポータルに反映できません。Excel 形式(.xlsx)のファイルを編集してください:"); [print("  ", rel(p)) for p in gsheets]
     if not dry and (copied or skipped or pushed or up["pushed"]):
         tok.call("POST", "/sync/log", {"copied": len(copied), "skipped": len(skipped), "detail": "; ".join([rel(p) for p in copied] + ["ドライブ→ポータル: " + rel(p) for p in pushed + up["pushed"]])[:800]})
