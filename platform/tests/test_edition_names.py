@@ -38,7 +38,8 @@ def test_repository_has_no_wrong_name(tmp_path):
     (tmp_path / ("総論L_" + T + "2023年版の効果検証.txt")).write_text("本文", encoding="utf-8")
     with zipfile.ZipFile(tmp_path / "b.docx", "w") as z: z.writestr("word/document.xml", "<w:p><w:r><w:t>" + T + "</w:t></w:r><w:r><w:t>2028年版</w:t></w:r></w:p>")
     (tmp_path / "ok.md").write_text("がん薬物療法に伴う末梢神経障害マネジメントの" + T + "2017年版", encoding="utf-8")
+    (tmp_path / ("d_" + T + "２０２８年版")).mkdir()                                                    # フォルダの名前(全角の数字)
     (tmp_path / "_企画書外_保留").mkdir(); (tmp_path / "_企画書外_保留" / "x.md").write_text(T + "2023年版", encoding="utf-8")
     (tmp_path / "approved_plan.json").write_text(T + "2023年版", encoding="utf-8")   # 企画書の表記を記録する決定の記録は、対象の外
     got = sorted(rel for rel, _ in EC.scan(str(tmp_path)))
-    assert got == sorted([os.path.join("a", "note.gs"), "b.docx", "総論L_" + T + "2023年版の効果検証.txt"]) and ("総論L_" + T + "2023年版の効果検証.txt", "ファイルの名前") in EC.scan(str(tmp_path))
+    assert got == sorted([os.path.join("a", "note.gs"), "b.docx", "d_" + T + "２０２８年版", "総論L_" + T + "2023年版の効果検証.txt"]) and ("d_" + T + "２０２８年版", "フォルダの名前") in EC.scan(str(tmp_path)) and ("総論L_" + T + "2023年版の効果検証.txt", "ファイルの名前") in EC.scan(str(tmp_path))

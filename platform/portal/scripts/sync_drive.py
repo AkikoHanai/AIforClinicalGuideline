@@ -208,10 +208,12 @@ def carry(dest, olds, dry=False, stem="", suffix=""):
     return False
 
 
-def edition_names(folder, repo=REPO):
-    """フォルダの中の、ファイルとフォルダの名前のうち、書名の表記の誤り(「手引き」に 2023年版・2028年版が続く表記。governance/edition_check.py)を含むもの(統括委員長の指示 2026-12-23「手引きでなくガイドライン。絶対に間違えてはいけない。」)。"""
+def edition_hits(folder, repo=REPO):
+    """フォルダの中の、書名の表記の誤り(「手引き」に 2023年版・2028年版が続く表記。governance/edition_check.py)の一覧: [(場所, 見つかった箇所)]。
+    ファイルとフォルダの名前と、Word・Excel・テキストの中身を調べる(PDF は、調べない)。統括委員長の指示 2026-12-23「手引きでなくガイドライン。絶対に間違えてはいけない。」
+    中身も調べる理由: 共有ドライブで編集された総論の Update 版は、編集された内容のまま残るため、題の表記を、名前だけでは確かめられない(本番の出力 2026-12-24)。"""
     sys.path.insert(0, os.path.join(repo, "platform", "governance")); import edition_check
-    return sorted(os.path.join(dp, n) for dp, dn, fn in os.walk(folder) for n in dn + fn if edition_check.PAT.search(nfc(n)))
+    return [(os.path.join(folder, rel_), where) for rel_, where in edition_check.scan(folder)]
 
 
 def carry_soron_folder(L, s, dry=False):
@@ -470,8 +472,8 @@ def sync(tok, drive, dry=False, fetch=get_bytes, ids=drive_attr, wait=300, uploa
     if resets: print(f"生成した版に戻{'す' if dry else 'した'}: {len(resets)}件"); [print("  ", rel(p)) for p in resets]
     if aside: print(f"編集された版を、別の名前で残{'す' if dry else 'した'}: {len(aside)}件"); [print("  ", rel(p)) for p in aside]
     if unknown: print(f"ポータルと内容が違うが、編集の有無を判定できないため、置き換えていない(git の履歴を読めない): {len(unknown)}件"); [print("  ", rel(p)) for p in unknown]
-    wrong = edition_names(L.out) if os.path.isdir(L.out) else []   # 書名の表記の点検(共有ドライブの「ポータル出力」)
-    print(f"書名の表記(共有ドライブの「ポータル出力」のファイルとフォルダの名前): 「手引き」に 2023年版・2028年版が続く名前 {len(wrong)}件"); [print("  [確認]", rel(p)) for p in wrong]
+    wrong = edition_hits(L.out) if os.path.isdir(L.out) else []   # 書名の表記の点検(共有ドライブの「ポータル出力」。名前と中身)
+    print(f"書名の表記(共有ドライブの「ポータル出力」。ファイルとフォルダの名前と、Word・Excel・テキストの中身): 「手引き」に 2023年版・2028年版が続く表記 {len(wrong)}件"); [print("  [確認]", rel(p), "|", w_) for p, w_ in wrong]
     if gsheets: print("Google スプレッドシート形式に変換されたファイルは、ポータルに反映できません。Excel 形式(.xlsx)のファイルを編集してください:"); [print("  ", rel(p)) for p in gsheets]
     if not dry and (copied or skipped or pushed or up["pushed"]):
         tok.call("POST", "/sync/log", {"copied": len(copied), "skipped": len(skipped), "detail": "; ".join([rel(p) for p in copied] + ["ドライブ→ポータル: " + rel(p) for p in pushed + up["pushed"]])[:800]})

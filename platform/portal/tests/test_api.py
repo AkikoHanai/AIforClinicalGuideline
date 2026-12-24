@@ -1906,9 +1906,14 @@ def test_retitled_soron_folder_is_renamed_in_drive(env, tmp_path, capsys):
     names = [os.path.relpath(os.path.join(dp, n), drive) for dp, ds, fs in os.walk(drive) for n in ds + fs]; assert not [n for n in names if OLD in n], [n for n in names if OLD in n]
     st = open(os.path.join(drive, "ポータル出力", "総論", "総論L_" + NEW, "状態.txt"), encoding="utf-8").read(); assert st.startswith(f"総論L {NEW}\n") and OLD not in st
     assert "に合わせて、ファイル・フォルダの名前を変えた: 1件" in out and f"総論L_{OLD} → 総論L_{NEW}" in out
-    ls_ = out.splitlines(); i_ = ls_.index("書名の表記(共有ドライブの「ポータル出力」のファイルとフォルダの名前): 「手引き」に 2023年版・2028年版が続く名前 0件"); assert not (ls_[i_ + 1:i_ + 2] or [""])[0].startswith("  [確認]")
+    ls_ = out.splitlines(); i_ = ls_.index("書名の表記(共有ドライブの「ポータル出力」。ファイルとフォルダの名前と、Word・Excel・テキストの中身): 「手引き」に 2023年版・2028年版が続く表記 0件"); assert not (ls_[i_ + 1:i_ + 2] or [""])[0].startswith("  [確認]")
     # 点検は、以前の表記の名前を、[確認] として並べる(表示だけの実行では、名前を変えないため、残る)
-    os.makedirs(os.path.join(drive, "ポータル出力", "総論", "総論K_" + "手引き" + "2028年版")); assert [os.path.relpath(x, drive) for x in SD.edition_names(os.path.join(drive, "ポータル出力"))] == [os.path.join("ポータル出力", "総論", "総論K_" + "手引き" + "2028年版")]
+    po = os.path.join(drive, "ポータル出力"); os.makedirs(os.path.join(po, "総論", "総論K_" + "手引き" + "2028年版")); upd = os.path.join(po, "ガイドライン_Update版"); os.makedirs(upd, exist_ok=True)
+    import zipfile as Z
+    with Z.ZipFile(os.path.join(upd, "総論L_編集済み_Update版.docx"), "w") as z: z.writestr("word/document.xml", "<w:p><w:r><w:t>総論 L. " + "手引き" + "</w:t></w:r><w:r><w:t>２０２３年版の効果検証</w:t></w:r></w:p>")   # 共有ドライブで編集された版(題が、以前の表記のまま。全角の数字)
+    open(os.path.join(po, "論文.pdf"), "wb").write(("手引き" + "2023年版").encode("utf-8"))                                                    # PDF は、調べない
+    got = [(os.path.relpath(x, po), w.split("|")[0][:8]) for x, w in SD.edition_hits(po)]
+    assert sorted(got) == sorted([(os.path.join("総論", "総論K_" + "手引き" + "2028年版"), "フォルダの名前"), (os.path.join("ガイドライン_Update版", "総論L_編集済み_Update版.docx"), "総論 L. " + "手引")]), got
     # 設定の確認(setup_portal.sh): 本番の記録の、総論のタイトルと、2023年版の総論の記録を点検する
     import json as J; outs = tmp_path / "outputs.json"; outs.write_text(J.dumps({"jascc-gl-portal": {"ApiUrl": "https://api.invalid", "UserPoolId": "x", "ClientId": "y", "SiteUrl": "https://site.invalid"}})); os.environ["JASCC_OUTPUTS"] = str(outs)
     SP = importlib.import_module("setup_portal"); line = lambda: next((o, m) for o, m in SP.verify(Tok()) if m.startswith("書名の表記"))
