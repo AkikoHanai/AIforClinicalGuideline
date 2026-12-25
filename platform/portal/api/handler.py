@@ -311,7 +311,9 @@ def seed(user):
     if n: audit(user, "初期データの作成", PLAN_VERSION, f"{n}件")
     made = seed_members(user)   # 委員の記録(企画書の名簿の委員ごとに 1件。まだない委員だけ)
     gone = apply_withdrawals(user)   # 辞退の反映(委員の記録から、辞退した範囲の権限を除く)
-    return {"created": n, "updated": changed, "members": made, **({"withdrawn": gone} if gone else {})}
+    added = apply_additions(user)    # 担当の追加の反映(統括委員長の指示による追加)
+    renamed = sync_member_names(user)   # 委員の記録の氏名を、名簿の表記にする(字体だけが違う氏名)
+    return {"created": n, "updated": changed, "members": made, **({"withdrawn": gone} if gone else {}), **({"added": added} if added else {}), **({"renamed": renamed} if renamed else {})}
 
 
 # ---------- 集計 ----------
@@ -958,13 +960,15 @@ def member_plan(name):
 
 
 WITHDRAWN_KEY = "辞退(統括委員長の指示。名簿と担当表から外した委員)"
+order_id = lambda kind, w, key: f"{kind}:{w.get('指示の日', '')}:{'・'.join(w.get(key) or [])}"   # 1つの指示の印(委員の記録の orders に残す。同じ指示を、2回は反映しない)
 
 
 def apply_withdrawals(user):
     """辞退の反映(統括委員長の指示 2026-12-25「荒尾先生がSR辞退、松坂先生辞退」)。企画書の機械可読版の「辞退」の一覧に従い、委員の記録から、辞退した範囲の権限を除く。
     権限は、委員の記録の内容で決まるため、担当表を改めるだけでは、辞退した委員の権限が残る。委員の記録を、プログラムが変えるのは、この反映に限る。
     範囲「全て」: アカウントの登録がない記録は、除く(あらかじめ登録したメールアドレスも、一緒に除く)。アカウントの登録がある記録は、役割・CQ・FRQ・総論を空にして役割を止め、辞退の印を付けて残す(初回のログインの委員の一覧に出さない)。
-    そのほかの範囲: 「外した担当」の CQ・FRQ を、委員の記録の「変更できる CQ・FRQ」から除く。ほかの内容(統括委員会が画面で変えた内容)は、変えない。何度実行してもよい。戻り値: 行った内容の一覧。"""
+    そのほかの範囲: 「外した担当」の CQ・FRQ を、委員の記録の「変更できる CQ・FRQ」から除く。ほかの内容(統括委員会が画面で変えた内容)は、変えない。
+    1つの指示は、1回だけ反映する(委員の記録の orders に、反映した指示の印を残す。反映の後に、統括委員会が画面で変えた内容は、次の設定でも残る)。何度実行してもよい。戻り値: 行った内容の一覧。"""
     plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8")); ms = query("MEMBER"); out = []
     for w in plan.get(WITHDRAWN_KEY) or []:
         m = next((x for x in ms if x.get("origin") == name_key(w["氏名"])), None)
@@ -980,11 +984,43 @@ def apply_withdrawals(user):
                 out.append(f"{name}: 役割を止めた(アカウントの登録 {len(accounts(m))}件があるため、委員の記録は残した)")
                 audit(user, "辞退の反映", name, f"役割・CQ・FRQ・総論を空にした(以前: {was})。役割の停止: {synced}。統括委員長の指示 {w.get('指示の日', '')}")
         else:
+            oid = order_id("辞退", w, "外した担当")
+            if oid in (m.get("orders") or []): continue   # この指示は、反映済み(その後に、統括委員会が画面で変えた内容を、残す)
             drop = [c for c in w.get("外した担当") or [] if c in (m.get("cqs") or [])]
+            m["orders"] = list(m.get("orders") or []) + [oid]; m["cqs"] = [c for c in m.get("cqs") or [] if c not in drop]; m.update(save_member(m, accounts(m)))
             if drop:
-                m["cqs"] = [c for c in m.get("cqs") or [] if c not in drop]; m.update(save_member(m, accounts(m)))
                 out.append(f"{name}: 変更できる CQ・FRQ から {'・'.join(drop)} を除いた")
                 audit(user, "辞退の反映", name, f"変更できる CQ・FRQ から {'・'.join(drop)} を除いた(統括委員長の指示 {w.get('指示の日', '')})。" + grant_text(m.get("roles") or [], m["cqs"], m.get("soron") or []))
+    return out
+
+
+ADDED_KEY = "担当の追加(統括委員長の指示。委員の記録に加える担当)"
+
+
+def apply_additions(user):
+    """担当の追加の反映(統括委員長の指示 2026-12-25「さしあたりNSAIDsは華井明子を入れておいて」)。企画書の機械可読版の「担当の追加」の一覧に従い、その委員の記録の「変更できる CQ・FRQ」に、加えた担当を入れる。
+    ほかの内容(統括委員会が画面で変えた内容)は、変えない。1つの指示は、1回だけ反映する(orders)。何度実行してもよい。戻り値: 行った内容の一覧。"""
+    plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8")); ms = query("MEMBER"); out = []; order = plan_order()
+    for w in plan.get(ADDED_KEY) or []:
+        m = next((x for x in ms if x.get("origin") == name_key(w["氏名"])), None); oid = order_id("追加", w, "加えた担当")
+        if not m or oid in (m.get("orders") or []): continue   # この指示は、反映済み(その後に、統括委員会が画面で変えた内容を、残す)
+        add = [c for c in w.get("加えた担当") or [] if c not in (m.get("cqs") or [])]
+        m["orders"] = list(m.get("orders") or []) + [oid]; m["cqs"] = sorted(list(m.get("cqs") or []) + add, key=lambda x: (order.get(x, len(order)), x)); m.update(save_member(m, accounts(m)))
+        if not add: continue
+        out.append(f"{m.get('name', '')}: 変更できる CQ・FRQ に {'・'.join(add)} を加えた")
+        audit(user, "担当の追加の反映", m.get("name", ""), f"変更できる CQ・FRQ に {'・'.join(add)} を加えた(統括委員長の指示 {w.get('指示の日', '')})。" + grant_text(m.get("roles") or [], m["cqs"], m.get("soron") or []))
+    return out
+
+
+def sync_member_names(user):
+    """委員の記録の氏名のうち、名簿の氏名と字体だけが違う氏名を、名簿の表記にする(統括委員長の指示 2026-12-25「渡邊大地で」)。氏名は、表示用であり、人の識別にも、権限の判定にも使わない。
+    名簿にない委員の記録と、字体の違いのほかに違いがある氏名は、変えない。戻り値: 行った内容の一覧。"""
+    ros = roster(); out = []
+    for m in query("MEMBER"):
+        want = ros.get(m.get("origin")); cur = m.get("name", "")
+        if not want or cur == want or name_key(cur) != m.get("origin"): continue
+        m["name"] = want; m.update(save_member(m, accounts(m))); out.append(f"{cur} → {want}")
+        audit(user, "委員の記録の氏名の表記", want, f"{cur} → {want}(名簿の表記に合わせた)")
     return out
 
 
