@@ -49,7 +49,9 @@ def verify(tok):
     shown = [a for c in cqs for a in (c.get("assignees") or [])] + re.findall(r"監修:(.+?)\)", " ".join(str(c.get("category") or "") for c in cqs)) + [x for s_ in plan for x in str(s_.get("author") or "").split("・") if x and "委員会" not in x]
     short = sorted({a for a in shown if names.get(a, a) not in roster})
     users = tok.call("GET", "/users"); users = users if isinstance(users, list) else []
-    odd = sorted({str(u.get("name", "")) for u in users if u.get("name") not in roster})
+    odd = sorted({str(u.get("name", "")) for u in users if u.get("name") not in roster and not u.get("withdrawn")})
+    gone = sorted({str(u.get("name", "")) for u in users if u.get("withdrawn")})   # 辞退した委員の記録のうち、アカウントの登録があるため、残した記録(役割は、止めてある)
+    if gone: out.append(("確認", f"辞退した委員の記録(役割は、止めてあります。アカウントの登録があるため、記録を残しました。「利用者」の画面で確かめてください): {'、'.join(gone)}"))
     if not names: out.append((False, "氏名の表記: ポータルが、氏名の表示の対応を返さない(以前の版)。./deploy_portal.sh を実行してから、もう一度 ./setup_portal.sh を実行してください"))
     else: out.append((not short and not odd and bool(shown), f"氏名の表記: 担当・監修・総論の担当の表記 {len(set(shown))}件を、名簿の氏名(フルネーム)で表示。委員の記録 {len(users)}件の氏名は、名簿と同じ"
                       + (f"。【確認】名簿の氏名にならない表記: {'、'.join(short)}" if short else "") + (f"。【確認】名簿と違う、委員の記録の氏名: {'、'.join(odd)}" if odd else "")))

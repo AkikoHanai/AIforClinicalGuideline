@@ -386,6 +386,7 @@ def seed(email):
     r = token(email).call("POST", "/admin/seed", {})
     if "error" in r: raise SystemExit(r["error"])
     print(f"企画書の項目(CQ・FRQ・総論): 新しく作った {r['created']}件、企画書に合わせて変えた {len(r['updated'])}件" + (f"({'、'.join(r['updated'])})" if r["updated"] else "") + f"。委員の記録: 新しく作った {len(r.get('members') or [])}件")
+    if r.get("withdrawn"): print("  辞退の反映(委員の記録):", "、".join(r["withdrawn"]))
 
 
 def migrate_users(email):

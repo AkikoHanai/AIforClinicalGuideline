@@ -310,7 +310,8 @@ def seed(user):
         put("PHASE", "current", {"phase": PHASES[2]}); n += 1  # CQ・FRQは承認済み。SRの実施中
     if n: audit(user, "初期データの作成", PLAN_VERSION, f"{n}件")
     made = seed_members(user)   # 委員の記録(企画書の名簿の委員ごとに 1件。まだない委員だけ)
-    return {"created": n, "updated": changed, "members": made}
+    gone = apply_withdrawals(user)   # 辞退の反映(委員の記録から、辞退した範囲の権限を除く)
+    return {"created": n, "updated": changed, "members": made, **({"withdrawn": gone} if gone else {})}
 
 
 # ---------- 集計 ----------
@@ -825,7 +826,8 @@ def member(mid):
 def member_view(m):
     return {"id": m["sk"], "name": m.get("name", ""), "roles": list(m.get("roles") or []), "cqs": list(m.get("cqs") or []), "soron": list(m.get("soron") or []),
             "accounts": [{k: a.get(k, "") for k in ("uid", "email", "registered_at", "registered_by")} for a in accounts(m)],
-            "pre": [{k: a.get(k, "") for k in ("email", "at", "by")} for a in (m.get("pre") or [])]}   # pre: 統括委員会が、あらかじめ登録したメールアドレス(アカウントの作成の前)
+            "pre": [{k: a.get(k, "") for k in ("email", "at", "by")} for a in (m.get("pre") or [])],   # pre: 統括委員会が、あらかじめ登録したメールアドレス(アカウントの作成の前)
+            **({"withdrawn": True} if m.get("withdrawn") else {})}   # 辞退した委員の記録(アカウントの登録があるため、残した記録)
 
 
 def save_member(m, acc):
@@ -955,6 +957,37 @@ def member_plan(name):
     return {"roles": roster_roles(name), "cqs": sorted(g["cqs"], key=lambda x: (order.get(x, len(order)), x)), "soron": sorted(g["soron"])}
 
 
+WITHDRAWN_KEY = "辞退(統括委員長の指示。名簿と担当表から外した委員)"
+
+
+def apply_withdrawals(user):
+    """辞退の反映(統括委員長の指示 2026-12-25「荒尾先生がSR辞退、松坂先生辞退」)。企画書の機械可読版の「辞退」の一覧に従い、委員の記録から、辞退した範囲の権限を除く。
+    権限は、委員の記録の内容で決まるため、担当表を改めるだけでは、辞退した委員の権限が残る。委員の記録を、プログラムが変えるのは、この反映に限る。
+    範囲「全て」: アカウントの登録がない記録は、除く(あらかじめ登録したメールアドレスも、一緒に除く)。アカウントの登録がある記録は、役割・CQ・FRQ・総論を空にして役割を止め、辞退の印を付けて残す(初回のログインの委員の一覧に出さない)。
+    そのほかの範囲: 「外した担当」の CQ・FRQ を、委員の記録の「変更できる CQ・FRQ」から除く。ほかの内容(統括委員会が画面で変えた内容)は、変えない。何度実行してもよい。戻り値: 行った内容の一覧。"""
+    plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8")); ms = query("MEMBER"); out = []
+    for w in plan.get(WITHDRAWN_KEY) or []:
+        m = next((x for x in ms if x.get("origin") == name_key(w["氏名"])), None)
+        if not m: continue
+        name = m.get("name", "")
+        if w.get("範囲") == "全て":
+            if not accounts(m):   # アカウントの登録がない記録(あらかじめ登録したメールアドレスも、記録と一緒に除く)
+                table().delete_item(Key={"pk": "MEMBER", "sk": m["sk"]}); out.append(f"{name}: 委員の記録を除いた")
+                audit(user, "辞退の反映", name, f"委員の記録 {m['sk']} を除いた(アカウントの登録 0件。統括委員長の指示 {w.get('指示の日', '')})")
+            elif m.get("roles") or m.get("cqs") or m.get("soron") or m.get("pre") or not m.get("withdrawn"):
+                was = grant_text(m.get("roles") or [], m.get("cqs") or [], m.get("soron") or [])
+                m.update({"roles": [], "cqs": [], "soron": [], "pre": [], "withdrawn": w.get("指示の日") or True}); m.update(save_member(m, accounts(m))); synced = sync_roles(m, [])
+                out.append(f"{name}: 役割を止めた(アカウントの登録 {len(accounts(m))}件があるため、委員の記録は残した)")
+                audit(user, "辞退の反映", name, f"役割・CQ・FRQ・総論を空にした(以前: {was})。役割の停止: {synced}。統括委員長の指示 {w.get('指示の日', '')}")
+        else:
+            drop = [c for c in w.get("外した担当") or [] if c in (m.get("cqs") or [])]
+            if drop:
+                m["cqs"] = [c for c in m.get("cqs") or [] if c not in drop]; m.update(save_member(m, accounts(m)))
+                out.append(f"{name}: 変更できる CQ・FRQ から {'・'.join(drop)} を除いた")
+                audit(user, "辞退の反映", name, f"変更できる CQ・FRQ から {'・'.join(drop)} を除いた(統括委員長の指示 {w.get('指示の日', '')})。" + grant_text(m.get("roles") or [], m["cqs"], m.get("soron") or []))
+    return out
+
+
 def seed_members(user):
     """企画書の名簿の委員ごとに、委員の記録を 1件作る(まだない委員だけ)。内容は、企画書から作る(member_plan)。すでにある記録は、変えない(統括委員会が「利用者」の画面で変えた内容を残す)。
     origin は、作る元にした名簿の氏名(照合用)。同じ委員の記録を 2件作らないために使う。戻り値: 作った記録の氏名。"""
@@ -1032,7 +1065,7 @@ def access(method, parts, body, user):
             m["pre"] = [a for a in (m.get("pre") or []) if a.get("email") != user["email"]]; m.update(save_member(m, accounts(m)))
             audit({"name": m.get("name", ""), "email": user["email"], "uid": me, "pid": m["sk"]}, "アカウントの登録", m.get("name", ""), f"{user['email']} を、{p.get('by', '')} があらかじめ登録したメールアドレスとして登録。" + grant_text(m["roles"], m.get("cqs") or [], m.get("soron") or []))
     if not m:
-        open_ = [x for x in ms if "統括委員会" not in (x.get("roles") or [])]   # 統括委員会の役割がある委員の記録は、本人の選択では登録できない
+        open_ = [x for x in ms if "統括委員会" not in (x.get("roles") or []) and not x.get("withdrawn")]   # 統括委員会の役割がある委員の記録は、本人の選択では登録できない。辞退した委員の記録は、一覧に出さない
         mid = str(body.get("member") or "")
         if not mid: return resp(200, {"registered": False, "email": user["email"], "members": [{"id": x["sk"], "name": x.get("name", "")} for x in sorted(open_, key=lambda x: x["sk"])]})
         m = next((x for x in open_ if x["sk"] == mid), None)
