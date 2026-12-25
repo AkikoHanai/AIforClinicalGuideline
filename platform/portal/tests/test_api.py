@@ -1291,7 +1291,7 @@ def test_docs_missing_list_and_setup_verify(env):
     res = SP.verify(Tok()); assert all(o for o, _ in res), [m for o, m in res if not o]
     assert any(m.startswith("SR-8 と推奨文案の AI下書き: SR-8 0/15項目、推奨文案 15/15項目") for _, m in res)
     # 氏名の表記(本番の記録で確かめる。統括委員長の指摘 2026-12-09): 担当・監修・総論の担当が名簿の氏名になり、委員の記録の氏名が名簿と同じなら OK。違うものは、【確認】として出す
-    line = next(m for o, m in res if m.startswith("氏名の表記")); assert "担当・監修・総論の担当の表記 34件を、名簿の氏名(フルネーム)で表示。委員の記録 38件の氏名は、名簿と同じ" in line and "【確認】" not in line, line
+    line = next(m for o, m in res if m.startswith("氏名の表記")); assert "担当・監修・総論の担当の表記 36件を、名簿の氏名(フルネーム)で表示。委員の記録 40件の氏名は、名簿と同じ" in line and "【確認】" not in line, line
     c1 = H.get("CQ", "P1"); H.put("CQ", "P1", {**c1, "assignees": ["元雄", "草場"]}); H.put("MEMBER", "T901", {"id": "T901", "name": "元雄　良治", "roles": [], "cqs": [], "soron": []})
     ok_, line = next((o, m) for o, m in SP.verify(Tok()) if m.startswith("氏名の表記")); assert ok_ is False and "【確認】名簿の氏名にならない表記: 草場" in line and "【確認】名簿と違う、委員の記録の氏名: 元雄　良治" in line, line
     H.put("CQ", "P1", c1); H.table().delete_item(Key={"pk": "MEMBER", "sk": "T901"})
@@ -1820,7 +1820,7 @@ def test_names_are_shown_as_full_names(env):
     for it in plan["SR項目"] + plan["FRQ項目"]: assert all(a in names for a in it["担当"]), it["名称"]                                              # 担当表の表記は、全て、名簿の 1人の氏名になる
     assert all(x in names for v in plan["総論"].values() for x in v.rpartition(":")[2].split("・") if "委員会" not in x)
     assert H.full_names(["坂下", "中川貴之", "公募"]) == ["坂下博之", "中川貴之", "公募"] and H.shown_category("薬物療法による予防(監修:古川)") == "薬物療法による予防(監修:古川孝広)" and H.shown_category("FRQ(監修:華井)") == "FRQ(監修:華井明子)"
-    assert H.get("CQ", "F1")["assignees"] == ["坂下", "中川貴之"] and H.get("CQ", "F2")["assignees"] == ["松岡宏", "華井"] and call("GET", "/meta", who=dict(email="w@example.org", groups=("総説執筆者",)))[0] in (200, 403)   # 記録の表記(企画書の担当表)は、そのまま
+    assert H.get("CQ", "F1")["assignees"] == ["坂下", "中川貴之"] and H.get("CQ", "F2")["assignees"] == ["松岡宏", "藤川"] and call("GET", "/meta", who=dict(email="w@example.org", groups=("総説執筆者",)))[0] in (200, 403)   # 記録の表記(企画書の担当表)は、そのまま
     # 画面: 担当、監修、総論の担当、承認した委員の表示を、名簿の氏名で出す
     js = open(os.path.join(HERE, "..", "web", "app.js"), encoding="utf-8").read()
     for t in ('const full = (a) => (S.meta?.names || {})[a] || String(a || "");', "(c?.assignees || []).map(full)", 'kanshu = (c) => full(', "esc(fulls(s.author))", 'const sei = (n) => String(n || "");'): assert t in js, t
@@ -1849,7 +1849,7 @@ def test_names_are_shown_as_full_names(env):
     c, r = call("GET", "/export/F2"); assert c == 200
     key = __import__("urllib.parse", fromlist=["x"]).unquote(r["url"].split("?")[0].split("amazonaws.com/", 1)[1]) if "amazonaws.com/" in r["url"] else r["key"]
     ws = openpyxl.load_workbook(_io.BytesIO(boto3.client("s3").get_object(Bucket=H.BUCKET, Key=r["key"])["Body"].read()))["CQ"]; cells = {ws.cell(i, 1).value: ws.cell(i, 2).value for i in range(1, 12)}
-    assert cells["担当"] == "松岡宏・華井明子" and cells["区分"] == "FRQ(監修:華井明子)"   # 松坂和正の辞退の後、華井明子を加えた(統括委員長の指示 2026-12-25)
+    assert cells["担当"] == "松岡宏・藤川直美" and cells["区分"] == "FRQ(監修:華井明子)"   # 松坂和正の辞退の後の担当(統括委員長の指示 2026-12-25)
 
 
 def test_soron_l_is_named_guideline_2023(env, tmp_path):
@@ -1923,54 +1923,66 @@ def test_retitled_soron_folder_is_renamed_in_drive(env, tmp_path, capsys):
     capsys.readouterr()
 
 
-def test_withdrawals_of_december_25(env, tmp_path):
-    """統括委員長の指示(2026-12-25):「荒尾先生がSR辞退、松坂先生辞退」「高木　雄亮 伊藤哲也 草場正彦 松坂和正 は辞退できていますか？」
-    松坂和正は、名簿と担当から外す。荒尾晴惠は、運動による予防と運動による治療の担当から外し、作成グループ委員と総論 J-4 の担当として残す。
-    権限は、委員の記録の内容で決まるため、設定(seed)が、委員の記録に辞退を反映する(本番の記録は、辞退の前の内容で作られている)。"""
-    import json as J, zipfile
+def test_withdrawals_and_replacements_of_december_25(env, tmp_path):
+    """統括委員長の指示(2026-12-25)。(1)「荒尾先生がSR辞退、松坂先生辞退」 (2)「さしあたりNSAIDsは華井明子を入れておいて。渡邊大地で。」
+    (3)「ポータルには出ないよね。運動による治療の山本瀬奈の代わりに街勝憲、非ステロイド性消炎鎮痛薬(NSAIDs)による治療　の華井の代わりに藤川直美として。」
+    最後の担当: NSAIDs による治療は 松岡宏・藤川直美、運動による予防は 山本瀬奈・鈴木克喜、運動による治療は 街勝憲・大岩彩乃。名簿は 40名(松坂和正を外し、街勝憲と藤川直美を加える)。
+    権限は、委員の記録の内容で決まるため、設定(seed)が、委員の記録に反映する(本番の記録は、指示の前の内容で作られている)。辞退と担当の変更の記録は、統括委員会だけが閲覧できる。"""
+    import json as J, zipfile, importlib
     root = os.path.join(HERE, "..", ".."); plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8")); by = {it["id"]: it for it in H.plan_items(plan)}
     assert J.load(open(os.path.join(HERE, "..", "api", "approved_plan.json"), encoding="utf-8")) == plan
-    assert (by["F2"]["担当"], by["N2"]["担当"], by["N4"]["担当"]) == (["松岡宏", "華井"], ["山本", "鈴木克喜"], ["山本", "大岩"])
-    names = set(H.roster().values()); assert len(names) == 38 and not ({"松坂和正", "高木雄亮", "伊藤哲也", "草場正彦"} & names) and "荒尾晴惠" in names
-    assert H.member_plan("荒尾晴惠") == {"roles": ["作成グループ", "総説執筆者"], "cqs": [], "soron": ["J_4"]} and H.member_plan("松岡宏")["cqs"] == ["F2"]
+    final = {"F2": ["松岡宏", "藤川"], "N2": ["山本", "鈴木克喜"], "N4": ["街", "大岩"], "T3": ["渡邊", "釆野"]}; assert {k: by[k]["担当"] for k in final} == final
+    names = set(H.roster().values()); assert len(names) == 40 and not ({"松坂和正", "高木雄亮", "伊藤哲也", "草場正彦"} & names) and {"荒尾晴惠", "街勝憲", "藤川直美", "渡邊大地", "山本瀬奈"} <= names
+    assert H.member_plan("荒尾晴惠") == {"roles": ["作成グループ", "総説執筆者"], "cqs": [], "soron": ["J_4"]} and H.member_plan("山本瀬奈") == {"roles": ["SR委員", "総説執筆者"], "cqs": ["N2"], "soron": ["L"]}
+    assert H.member_plan("街勝憲") == {"roles": ["SR委員"], "cqs": ["N4"], "soron": []} and H.member_plan("藤川直美") == {"roles": ["SR委員"], "cqs": ["F2"], "soron": []} and H.member_plan("華井明子")["cqs"] == [] and H.member_plan("松岡宏")["cqs"] == ["F2"]
     assert plan[H.WITHDRAWN_KEY] == [{"氏名": "松坂和正", "指示の日": "2026-12-25", "範囲": "全て", "外した担当": ["F2"]}, {"氏名": "荒尾晴惠", "指示の日": "2026-12-25", "範囲": "SR", "外した担当": ["N2", "N4"]}]
-    dec = plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]; assert len(dec) >= 118 and dec[117].startswith("松坂和正の辞退と、荒尾晴惠の SR の辞退を、名簿と担当表に反映する(統括委員長の指示 2026-12-25:「荒尾先生がSR辞退、松坂先生辞退」")
-    cq = {c["id"]: c for c in call("GET", "/cq")[1]}; assert (cq["F2"]["assignees"], cq["N2"]["assignees"], cq["N4"]["assignees"]) == (["松岡宏", "華井"], ["山本", "鈴木克喜"], ["山本", "大岩"])
-    assert len(call("GET", "/users")[1]) == 38 and not [m for m in H.query("MEMBER") if m.get("name") == "松坂和正"]
-    # 本番の状態(辞退の前に作った記録): 松坂和正の委員の記録(アカウントの登録 0件)、荒尾晴惠の「変更できる CQ・FRQ」、項目の担当
+    assert plan[H.REPLACED_KEY] == [{"氏名": "山本瀬奈", "指示の日": "2026-12-25", "外した担当": ["N4"], "交代した委員": "街勝憲"}, {"氏名": "華井明子", "指示の日": "2026-12-25", "外した担当": ["F2"], "交代した委員": "藤川直美"}] and plan[H.ADDED_KEY] == []
+    dec = plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]; assert len(dec) == 120
+    assert dec[117].startswith("松坂和正の辞退と、荒尾晴惠の SR の辞退を、名簿と担当表に反映する(統括委員長の指示 2026-12-25:「荒尾先生がSR辞退、松坂先生辞退」")
+    assert dec[118].startswith("非ステロイド性消炎鎮痛薬(NSAIDs)による治療の担当に、華井明子を加える。渡辺大地の表記を「渡邊大地」に改める(統括委員長の指示 2026-12-25:「辞退の先生はSetupしていないので大丈夫、さしあたりNSAIDsは華井明子を入れておいて。渡邊大地で。」)。")
+    assert dec[119].startswith("運動による治療の担当を、山本瀬奈から街勝憲に、非ステロイド性消炎鎮痛薬(NSAIDs)による治療の担当を、華井明子から藤川直美に替える。") and "「ポータルには出ないよね。運動による治療の山本瀬奈の代わりに街勝憲、非ステロイド性消炎鎮痛薬(NSAIDs)による治療　の華井の代わりに藤川直美として。」" in dec[119]
+    cq = {c["id"]: c for c in call("GET", "/cq")[1]}; assert {k: cq[k]["assignees"] for k in final} == final
+    assert len(call("GET", "/users")[1]) == 40 and not [m for m in H.query("MEMBER") if m.get("name") == "松坂和正"]
+    rec = lambda n: next(m for m in H.query("MEMBER") if m.get("name") == n)
+    # 本番の状態(2026-12-24 までの版で作った記録。反映した指示の印 orders は、ない): 松坂和正の記録(アカウントの登録 0件)、荒尾晴惠と山本瀬奈の「変更できる CQ・FRQ」、以前の字体の氏名、項目の担当。街勝憲と藤川直美の記録は、ない
     H.put("MEMBER", "M901", {"id": "M901", "origin": H.name_key("松坂和正"), "name": "松坂和正", "accounts": [], "roles": ["SR委員"], "cqs": ["F2"], "soron": [], "pre": [{"email": "pre@example.org", "at": "2026-12-20T00:00:00+09:00", "by": "華井明子"}]})
-    a = next(m for m in H.query("MEMBER") if m.get("name") == "荒尾晴惠"); a.update({"cqs": ["N2", "N4", "P1"]}); a.pop("orders", None); H.put("MEMBER", a["sk"], a)   # P1 は、統括委員会が画面で加えた内容(残す)
+    a = rec("荒尾晴惠"); a.update({"cqs": ["N2", "N4", "P1"]}); a.pop("orders", None); H.put("MEMBER", a["sk"], a)   # P1 は、統括委員会が画面で加えた内容(残す)
+    y = rec("山本瀬奈"); y.update({"cqs": ["N2", "N4"]}); y.pop("orders", None); H.put("MEMBER", y["sk"], y)
+    hn = rec("華井明子"); hn["cqs"] = []; hn.pop("orders", None); H.put("MEMBER", hn["sk"], hn)
+    wt = rec("渡邊大地"); wt["name"] = "渡" + "辺大地"; H.put("MEMBER", wt["sk"], wt)
+    for n in ("街勝憲", "藤川直美"): H.table().delete_item(Key={"pk": "MEMBER", "sk": rec(n)["sk"]})
     for i, old in (("F2", ["松岡宏", "松坂"]), ("N2", ["荒尾", "山本", "鈴木克喜"]), ("N4", ["荒尾", "山本", "大岩"]), ("T3", ["渡辺", "釆野"])): c = H.get("CQ", i); c["assignees"] = old; H.put("CQ", i, c)
-    # 同じ日の次の指示「さしあたりNSAIDsは華井明子を入れておいて。渡邊大地で。」の前の、本番の記録: 華井明子の「変更できる CQ・FRQ」は空、委員の記録の氏名は、以前の字体
-    hn = next(m for m in H.query("MEMBER") if m.get("name") == "華井明子"); hn["cqs"] = []; hn.pop("orders", None); H.put("MEMBER", hn["sk"], hn)   # 以前の版で作った記録には、反映した指示の印(orders)がない
-    wt = next(m for m in H.query("MEMBER") if m.get("name") == "渡邊大地"); wt["name"] = "渡" + "辺大地"; H.put("MEMBER", wt["sk"], wt)
     r = call("POST", "/admin/seed")[1]
-    assert sorted(r["updated"]) == sorted(["運動による予防", "運動による治療", "非ステロイド性消炎鎮痛薬(NSAIDs)による治療", "ガバペンチノイド(プレガバリン、ミロガバリン)による治療"]) and r["withdrawn"] == ["松坂和正: 委員の記録を除いた", "荒尾晴惠: 変更できる CQ・FRQ から N2・N4 を除いた"]
-    assert r["added"] == ["華井明子: 変更できる CQ・FRQ に F2 を加えた"] and r["renamed"] == ["渡" + "辺大地 → 渡邊大地"]
-    assert H.get("MEMBER", hn["sk"])["cqs"] == ["F2"] and H.get("MEMBER", hn["sk"])["roles"] == hn["roles"] and H.get("MEMBER", wt["sk"])["name"] == "渡邊大地" and H.get("MEMBER", wt["sk"])["origin"] == wt["origin"]
-    assert H.get("CQ", "T3")["assignees"] == ["渡邊", "釆野"] and H.get("CQ", "F2")["assignees"] == ["松岡宏", "華井"]
-    assert {(x["action"], x["target"]) for x in H.query("AUDIT")} >= {("担当の追加の反映", "華井明子"), ("委員の記録の氏名の表記", "渡邊大地")}
-    me = call("GET", "/me")[1]; assert (me["name"], me["cqs"]) == ("華井明子", ["F2"]) if me.get("pid") == hn["sk"] else True   # 統括委員長のアカウントが、華井明子の記録に登録されているとき、「変更できる CQ・FRQ」に F2 が入る
+    assert sorted(r["updated"]) == sorted(["運動による予防", "運動による治療", "非ステロイド性消炎鎮痛薬(NSAIDs)による治療", "ガバペンチノイド(プレガバリン、ミロガバリン)による治療"]) and r["members"] == ["街勝憲", "藤川直美"]
+    assert r["withdrawn"] == ["松坂和正: 委員の記録を除いた", "荒尾晴惠: 変更できる CQ・FRQ から N2・N4 を除いた"] and r["replaced"] == ["山本瀬奈: 変更できる CQ・FRQ から N4 を除いた"] and r["renamed"] == ["渡" + "辺大地 → 渡邊大地"] and "added" not in r
     assert not H.get("MEMBER", "M901") and H.get("MEMBER", a["sk"])["cqs"] == ["P1"] and H.get("MEMBER", a["sk"])["roles"] == a["roles"] and H.get("MEMBER", a["sk"])["soron"] == a["soron"]
-    acts = [(x["action"], x["target"]) for x in H.query("AUDIT") if x["action"] == "辞退の反映"]; assert sorted(acts) == [("辞退の反映", "松坂和正"), ("辞退の反映", "荒尾晴惠")]
+    assert H.get("MEMBER", y["sk"])["cqs"] == ["N2"] and H.get("MEMBER", y["sk"])["soron"] == y["soron"] and H.get("MEMBER", hn["sk"])["cqs"] == [] and H.get("MEMBER", wt["sk"])["name"] == "渡邊大地" and H.get("MEMBER", wt["sk"])["origin"] == wt["origin"]
+    assert (rec("街勝憲")["roles"], rec("街勝憲")["cqs"], rec("藤川直美")["roles"], rec("藤川直美")["cqs"]) == (["SR委員"], ["N4"], ["SR委員"], ["F2"]) and {k: H.get("CQ", k)["assignees"] for k in final} == final
     assert call("POST", "/admin/seed")[1] == {"created": 0, "updated": [], "members": []}                       # 2回目は、何もしない
+    # 華井明子を担当に加えた版(119番)の設定を、先に実行していた本番: 記録に F2 があり、次の設定で除く
+    h2 = rec("華井明子"); h2["cqs"] = ["F2"]; h2["orders"] = ["追加:2026-12-25:F2"]; H.put("MEMBER", h2["sk"], h2)
+    assert call("POST", "/admin/seed")[1]["replaced"] == ["華井明子: 変更できる CQ・FRQ から F2 を除いた"] and rec("華井明子")["cqs"] == [] and rec("華井明子")["roles"] == hn["roles"]
     # 反映の後に、統括委員会が「利用者」の画面で変えた内容は、次の設定でも残る(1つの指示は、1回だけ反映する)
-    call("POST", "/users", {"id": hn["sk"], "roles": hn["roles"], "cqs": [], "soron": hn.get("soron") or []}); call("POST", "/users", {"id": a["sk"], "roles": a["roles"], "cqs": ["N2"], "soron": a.get("soron") or []})
-    assert call("POST", "/admin/seed")[1] == {"created": 0, "updated": [], "members": []} and H.get("MEMBER", hn["sk"])["cqs"] == [] and H.get("MEMBER", a["sk"])["cqs"] == ["N2"]
-    call("POST", "/users", {"id": a["sk"], "roles": a["roles"], "cqs": [], "soron": a.get("soron") or []})
-    # 荒尾晴惠のアカウント: 運動による予防の記録は変えられない。総論 J-4 は変えられる
-    A = dict(email="arao@example.org", groups=("作成グループ", "総説執筆者")); m = next(x for x in call("GET", "/users")[1] if x["name"] == "荒尾晴惠")
-    call("POST", "/users", {"id": m["id"], "roles": ["作成グループ", "総説執筆者"], "cqs": [], "soron": ["J_4"]}); assert call("POST", "/users", {"id": m["id"], "email": A["email"]})[0] == 200
-    assert call("PUT", "/soron/J_4", {"note": "執筆中"}, A)[1]["note"] == "執筆中" and "N2" not in [c["id"] for c in call("GET", "/dashboard", who=A)[1].get("my_cqs") or []]
+    call("POST", "/users", {"id": y["sk"], "roles": y["roles"], "cqs": ["N2", "N4"], "soron": y.get("soron") or []}); call("POST", "/users", {"id": a["sk"], "roles": a["roles"], "cqs": ["N2"], "soron": a.get("soron") or []})
+    assert call("POST", "/admin/seed")[1] == {"created": 0, "updated": [], "members": []} and rec("山本瀬奈")["cqs"] == ["N2", "N4"] and rec("荒尾晴惠")["cqs"] == ["N2"]
+    call("POST", "/users", {"id": y["sk"], "roles": y["roles"], "cqs": ["N2"], "soron": y.get("soron") or []}); call("POST", "/users", {"id": a["sk"], "roles": a["roles"], "cqs": [], "soron": a.get("soron") or []})
+    # 作成経過の記録: 辞退と担当の変更の行は、統括委員会だけが閲覧できる(「ポータルには出ないよね」)
+    hidden = {"辞退の反映", "担当の交代の反映", "担当の追加の反映", "委員の記録の氏名の表記"}; adm = call("GET", "/audit")[1]; mem = call("GET", "/audit", who=R1)[1]
+    assert {x["action"] for x in adm} >= {"辞退の反映", "担当の交代の反映", "委員の記録の氏名の表記"} and any(x["action"] == "企画書に合わせて更新" and "担当 " in x["detail"] and "荒尾" in x["detail"] for x in adm)
+    assert not [x for x in mem if x["action"] in hidden] and not [x for x in mem if x["action"] == "企画書に合わせて更新" and "担当 " in x.get("detail", "") and "総論" not in x.get("target", "")]
+    assert not [x for x in mem if any(n in J.dumps(x, ensure_ascii=False) for n in ("松坂", "荒尾"))], [x for x in mem if "松坂" in J.dumps(x, ensure_ascii=False) or "荒尾" in J.dumps(x, ensure_ascii=False)][:2]
+    page = call("GET", "/audit?view=other", who=R1)[1]; assert not [x for x in page["rows"] if x["action"] in hidden or "松坂" in J.dumps(x, ensure_ascii=False)]
+    # 荒尾晴惠のアカウント: 総論 J-4 は変えられる
+    A = dict(email="arao@example.org", groups=("作成グループ", "総説執筆者")); assert call("POST", "/users", {"id": a["sk"], "email": A["email"]})[0] == 200 and call("PUT", "/soron/J_4", {"note": "執筆中"}, A)[1]["note"] == "執筆中"
     # アカウントの登録がある記録(辞退の前に、本人が登録していたとき): 記録は残し、役割を止め、初回のログインの委員の一覧から外す
     H.put("MEMBER", "M902", {"id": "M902", "origin": H.name_key("松坂和正"), "name": "松坂和正", "accounts": [{"uid": "uid-matsuzaka", "email": "m@example.org", "account": "m@example.org", "registered_at": "x", "registered_by": "本人の選択"}], "roles": ["SR委員"], "cqs": ["F2"], "soron": []})
     r = call("POST", "/admin/seed")[1]; assert r["withdrawn"] == ["松坂和正: 役割を止めた(アカウントの登録 1件があるため、委員の記録は残した)"]
     k = H.get("MEMBER", "M902"); assert (k["roles"], k["cqs"], k["soron"], k["withdrawn"]) == ([], [], [], "2026-12-25") and len(H.accounts(k)) == 1
     assert "withdrawn" not in call("POST", "/admin/seed")[1] and next(x for x in call("GET", "/users")[1] if x["id"] == "M902")["withdrawn"] is True
-    N = dict(email="new@example.org", groups=()); lst = call("POST", "/access/register", {}, N)[1]["members"]; assert "松坂和正" not in [x["name"] for x in lst] and "松岡宏" in [x["name"] for x in lst]
+    N = dict(email="new@example.org", groups=()); lst = [x["name"] for x in call("POST", "/access/register", {}, N)[1]["members"]]; assert "松坂和正" not in lst and {"松岡宏", "街勝憲", "藤川直美", "渡邊大地"} <= set(lst)
     assert call("POST", "/access/register", {"member": "M902"}, N)[0] == 400
     # 設定の確認(setup_portal.sh): 残した記録を、[確認] として表示する。名簿と違う氏名の [NG] には、数えない
-    import importlib; outs = tmp_path / "outputs.json"; outs.write_text(J.dumps({"jascc-gl-portal": {"ApiUrl": "https://api.invalid", "UserPoolId": "x", "ClientId": "y", "SiteUrl": "https://site.invalid"}})); os.environ["JASCC_OUTPUTS"] = str(outs)
+    outs = tmp_path / "outputs.json"; outs.write_text(J.dumps({"jascc-gl-portal": {"ApiUrl": "https://api.invalid", "UserPoolId": "x", "ClientId": "y", "SiteUrl": "https://site.invalid"}})); os.environ["JASCC_OUTPUTS"] = str(outs)
     sys.path.insert(0, os.path.join(HERE, "..", "scripts")); SP = importlib.import_module("setup_portal")
     class Tok:
         def call(self, method, path, body=None): return call(method, path, body)[1]
@@ -1979,10 +1991,8 @@ def test_withdrawals_of_december_25(env, tmp_path):
     # 手順書の担当表
     def text(path): return re.sub(r"<[^>]+>", "", zipfile.ZipFile(path).read("word/document.xml").decode("utf-8"))
     m1 = text(os.path.join(root, "manuals", "out", "4_手順書_時期1_一次スクリーニング.docx")); src = text(os.path.join(root, "manuals", "out", "3_SR委員長の業務手順.docx"))
-    for t in (m1, src): assert "松坂" not in t and "荒尾" not in t and "山本瀬奈・鈴木克喜" in t and "山本瀬奈・大岩彩乃" in t and "2026年12月25日 改訂" in t and "松岡宏・華井明子" in t and "渡邊大地・釆野優" in t and "渡" + "辺大地" not in t
-    d119 = dec[118]; assert d119.startswith("非ステロイド性消炎鎮痛薬(NSAIDs)による治療の担当に、華井明子を加える。渡辺大地の表記を「渡邊大地」に改める(統括委員長の指示 2026-12-25:「辞退の先生はSetupしていないので大丈夫、さしあたりNSAIDsは華井明子を入れておいて。渡邊大地で。」)。")
-    assert plan[H.ADDED_KEY] == [{"氏名": "華井明子", "指示の日": "2026-12-25", "加えた担当": ["F2"]}] and "渡邊大地" in plan["体制"]["SRチーム委員(仮案)"] and H.member_plan("華井明子")["cqs"] == ["F2"]
-    assert "荒尾晴惠" in text(os.path.join(root, "manuals", "out", "5_総論の執筆者の手順書.docx"))                        # 総論 J-4 の担当は、変わらない
+    for t in (m1, src): assert "松坂" not in t and "荒尾" not in t and "渡" + "辺大地" not in t and all(x in t for x in ("山本瀬奈・鈴木克喜", "街勝憲・大岩彩乃", "松岡宏・藤川直美", "渡邊大地・釆野優", "2026年12月25日 改訂"))
+    w5 = text(os.path.join(root, "manuals", "out", "5_総論の執筆者の手順書.docx")); assert "荒尾晴惠" in w5 and "山本瀬奈" in w5                        # 総論 J-4、総論 L の担当は、変わらない
 
 
 def test_soron_h_is_assigned_to_funasaka(env):

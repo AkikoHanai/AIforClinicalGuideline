@@ -312,8 +312,9 @@ def seed(user):
     made = seed_members(user)   # 委員の記録(企画書の名簿の委員ごとに 1件。まだない委員だけ)
     gone = apply_withdrawals(user)   # 辞退の反映(委員の記録から、辞退した範囲の権限を除く)
     added = apply_additions(user)    # 担当の追加の反映(統括委員長の指示による追加)
+    replaced = apply_replacements(user)   # 担当の交代の反映(外れた委員の記録から、その担当を除く)
     renamed = sync_member_names(user)   # 委員の記録の氏名を、名簿の表記にする(字体だけが違う氏名)
-    return {"created": n, "updated": changed, "members": made, **({"withdrawn": gone} if gone else {}), **({"added": added} if added else {}), **({"renamed": renamed} if renamed else {})}
+    return {"created": n, "updated": changed, "members": made, **({"withdrawn": gone} if gone else {}), **({"added": added} if added else {}), **({"replaced": replaced} if replaced else {}), **({"renamed": renamed} if renamed else {})}
 
 
 # ---------- 集計 ----------
@@ -662,7 +663,9 @@ def mail_admin(method, parts, body, user):
                       "with_account": sum(1 for m in ms if mail_to(m)), "members": len(ms), "waiting": sum(1 for r in rows if r["pending"]), "rows": rows})
 
 
-AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "委員の記録の作成", "委員の記録の変更", "委員の記録の変更と招待", "アカウントの登録", "アカウントの登録(統括委員会の操作)", "メールアドレスをあらかじめ登録", "あらかじめ登録したメールアドレスを除いた", "アカウントの登録と招待", "アカウントの登録を除いた", "アカウントの登録の移行", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録", "COI の確認の登録"}   # 氏名・所属・メールアドレス・COI を含む記録
+AUDIT_ADMIN_ONLY = {"利用申請", "利用申請の承認", "利用申請の却下", "委員の記録の作成", "委員の記録の変更", "委員の記録の変更と招待", "アカウントの登録", "アカウントの登録(統括委員会の操作)", "メールアドレスをあらかじめ登録", "あらかじめ登録したメールアドレスを除いた", "アカウントの登録と招待", "アカウントの登録を除いた", "アカウントの登録の移行", "利用者の登録", "利用者の登録と招待", "利用者の削除", "投票除外の登録", "COI の確認の登録", "辞退の反映", "担当の交代の反映", "担当の追加の反映", "委員の記録の氏名の表記"}   # 氏名・所属・メールアドレス・COI を含む記録
+# 担当の変更を含む「企画書に合わせて更新」の行(変更の前後の、担当の氏名を含む)も、統括委員会だけが閲覧できる(統括委員長の指示 2026-12-25「ポータルには出ないよね」。辞退した委員の氏名が、委員に見える区分に出ないようにする)
+assignee_change = lambda a: a.get("action") == "企画書に合わせて更新" and "担当 " in str(a.get("detail", "")) and "総論" not in str(a.get("target", ""))
 SORON_ONLY = {"me", "meta", "dashboard", "notices", "soron", "audit", "docs", "access", "update"}  # 総説執筆者だけの利用者が使える範囲(SRの流れとは分離)
 SR_ONLY = {"me", "meta", "dashboard", "notices", "cq", "papers", "f45", "sr8", "etd", "gl2023", "screening", "search", "audit", "export", "docs", "access", "update", "import"}
 
@@ -791,7 +794,7 @@ def route(method, parts, body, user):
         # GET /audit                                             以前の形: 一覧(新しい順に AUDIT_LIST_MAX 件まで)
         rows = sorted(query("AUDIT"), key=lambda a: a["sk"], reverse=True); qs = body.get("_query") or {}
         if not (g & ROLE_ADMIN):   # 統括委員会以外には、メールアドレスと、利用者の管理・投票除外(COI)の記録を返さない
-            rows = [{k: ("(氏名の登録なし)" if k == "actor" and "@" in str(v) else v) for k, v in a.items() if k != "email"} for a in rows if a.get("action") not in AUDIT_ADMIN_ONLY]
+            rows = [{k: ("(氏名の登録なし)" if k == "actor" and "@" in str(v) else v) for k, v in a.items() if k != "email"} for a in rows if a.get("action") not in AUDIT_ADMIN_ONLY and not assignee_change(a)]
         return resp(200, audit_page(rows, qs) if "view" in qs else rows[:AUDIT_LIST_MAX])
     return resp(404, {"error": "該当する記録は 0件です"})
 
@@ -995,6 +998,23 @@ def apply_withdrawals(user):
 
 
 ADDED_KEY = "担当の追加(統括委員長の指示。委員の記録に加える担当)"
+REPLACED_KEY = "担当の交代(統括委員長の指示。委員の記録から外す担当)"
+
+
+def apply_replacements(user):
+    """担当の交代の反映(統括委員長の指示 2026-12-25「運動による治療の山本瀬奈の代わりに街勝憲、…NSAIDs…の華井の代わりに藤川直美」)。
+    企画書の機械可読版の「担当の交代」の一覧に従い、外れた委員の記録の「変更できる CQ・FRQ」から、その担当を除く(新しい担当の委員の記録は、名簿から作る: seed_members)。
+    ほかの内容は、変えない。1つの指示は、1回だけ反映する(orders)。何度実行してもよい。戻り値: 行った内容の一覧。"""
+    plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8")); ms = query("MEMBER"); out = []
+    for w in plan.get(REPLACED_KEY) or []:
+        m = next((x for x in ms if x.get("origin") == name_key(w["氏名"])), None); oid = order_id("交代", w, "外した担当")
+        if not m or oid in (m.get("orders") or []): continue
+        drop = [c for c in w.get("外した担当") or [] if c in (m.get("cqs") or [])]
+        m["orders"] = list(m.get("orders") or []) + [oid]; m["cqs"] = [c for c in m.get("cqs") or [] if c not in drop]; m.update(save_member(m, accounts(m)))
+        if not drop: continue
+        out.append(f"{m.get('name', '')}: 変更できる CQ・FRQ から {'・'.join(drop)} を除いた")
+        audit(user, "担当の交代の反映", m.get("name", ""), f"変更できる CQ・FRQ から {'・'.join(drop)} を除いた(交代した委員 {w.get('交代した委員', '')}。統括委員長の指示 {w.get('指示の日', '')})。" + grant_text(m.get("roles") or [], m["cqs"], m.get("soron") or []))
+    return out
 
 
 def apply_additions(user):
