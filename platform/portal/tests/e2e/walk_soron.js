@@ -5,13 +5,15 @@ const L = require('./lib'); const fs = require('fs'); const path = require('path
   try {
     const dir = path.join(__dirname, '..', '..', '..', 'soron', 'out'); const src = path.join(dir, fs.readdirSync(dir).find((f) => f.startsWith('総論H_')));
     const docx = (name) => ({ name, mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: fs.readFileSync(src) });
-    const row = (k) => page.locator(`#main tr[data-key="${k}"]`); const rowText = async (k) => (await row(k).innerText()).replace(/\s+/g, ' ');
+    const row = (k) => page.locator(`#main tr[data-key="${k}"]`); const rowText = async (k) => (await row(k).innerText()).replace(/\s+/g, ' ').replace(' 依頼書・2023年版 Update 版', '');   // タイトルの下の入口(依頼書・2023年版、Update 版)の文字を除いて、列の内容を比べる
     // 1. 執筆者: 担当の総論だけが出る
     await as('writer', 'dashboard'); let t = await text();
     ok('ホームに、担当の総論と、状態が出る', /船坂知華子\(総論の執筆者\)/.test(t) && /総論H CIPNの評価\s+提出前/.test(t), t.slice(0, 200));
     await go('soron'); t = await text();
     ok('「総論の執筆・査読」に、担当の総論(H)だけが出る', (await page.locator('#main tr[data-key]').count()) === 1 && /H CIPNの評価 船坂知華子 提出前/.test(await rowText('H')), await rowText('H'));
     // 2. 依頼書・2023年版を開く
+    const vw = page.viewportSize(); await page.setViewportSize({ width: 1280, height: 800 }); const bb = await row('H').locator('button[data-gl]').boundingBox(); const ub = await row('H').locator('button[data-act=upload]').boundingBox(); await page.setViewportSize(vw);
+    ok('ノートパソコンの幅(1280)で、「依頼書・2023年版」と「提出」のボタンが、画面の中にある(横に動かさずに押せる)。ボタンの文字は 1行', bb.x + bb.width <= 1280 && ub.x + ub.width <= 1280 && bb.height < 45, { gl: bb, upload: ub });
     await row('H').locator('button[data-gl]').click(); await page.waitForSelector('#gl2023Box .card'); t = await text('#gl2023Box');
     ok('依頼書(Word)への入口と、2023年版の本文(段落 ID 付き)が出る', /総論H CIPNの評価/.test(t) && /依頼書\(Word\)を開く/.test(t) && /依頼書に、2023年版の全文が入っています/.test(t) && (await page.locator('#gl2023Box .paras > *').count()) > 5, t.slice(0, 200));
     const href = await page.getAttribute('#gl2023Box a[target=_blank]', 'href'); const head = await page.evaluate(async (u) => { const r = await fetch(u); const b = new Uint8Array(await r.arrayBuffer()); return [r.status, b.length, String.fromCharCode(b[0], b[1])]; }, href);

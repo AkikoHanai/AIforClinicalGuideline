@@ -533,14 +533,14 @@
       m.innerHTML = `<h2>総論(A〜N)の執筆・査読</h2>
         <ol class="steps"><li>行の「依頼書・2023年版」を開く</li><li>依頼書を修正した原稿(Word)を選び、「提出」を押す。状態が「提出済み」になる</li><li>統括委員会が、査読コメントを書く</li><li>執筆者が、修正版を選び、「提出」を押す(提出の後も、修正版を提出できる)</li><li>統括委員会が「完了」にする</li></ol>
         ${can("統括委員会", "事務局", "総説執筆者") ? `<div class="row">${manual("3. 手順", "総論の執筆者の手順書")}</div>` : ""}
-        <table><tr><th>項目</th><th>タイトル</th><th>担当</th><th>状態</th><th>期限</th><th>最新の原稿</th><th>査読コメント</th><th>備考</th><th></th></tr>
+        <table><tr><th>項目</th><th>タイトル</th><th>担当</th><th>状態</th><th>最新の原稿</th><th>査読コメント</th><th>期限</th><th>備考</th></tr>
         ${rows.map((s) => { const o = ownSoron(s); const ed = o || admin;
-          return `<tr data-key="${esc(s.key)}"><td class="nw">${esc(s.label)}</td><td class="w">${esc(s.title)}</td><td class="nw">${esc(fulls(s.author))}</td>
+          return `<tr data-key="${esc(s.key)}"><td class="nw">${esc(s.label)}</td><td class="w">${esc(s.title)}<div class="nw" style="margin-top:6px"><button data-gl="${esc(s.key)}">依頼書・2023年版</button> <a href="#view?u=soron/${esc(s.key)}">Update 版</a></div></td><td class="nw">${esc(fulls(s.author))}</td>
             <td>${admin ? sel(S.meta.soron_states, s.status, "data-status") : tag(s.status)}${s.submitted_at ? `<div class="small">提出 ${esc(s.submitted_at.slice(0, 16).replace("T", " "))} ${esc(s.submitted_by || "")}</div>` : ""}</td>
-            <td>${ed ? `<input type="date" data-due value="${esc(s.due || "")}">` : esc(s.due || "")}</td>
-            <td class="small">${s.file ? `<a href="#" data-dl="${esc(s.key)}">${esc(s.file)}</a><br>${esc((s.file_at || "").slice(0, 16).replace("T", " "))} ${esc(s.file_by || "")}` : "—"}${ed && (admin || s.status !== "完了") ? `<br><input type="file" data-up accept=".docx,.doc,.pdf"> <button data-act="upload" class="primary">提出</button>${s.file && s.status === "提出前" ? ' <button data-act="submit">この原稿を提出</button>' : ""}` : ""}</td>
+            <td class="small">${s.file ? `<a href="#" data-dl="${esc(s.key)}">${esc(s.file)}</a><br>${esc((s.file_at || "").slice(0, 16).replace("T", " "))} ${esc(s.file_by || "")}` : "—"}${ed && (admin || s.status !== "完了") ? `<br><input type="file" data-up accept=".docx,.doc,.pdf" style="max-width:250px"> <button data-act="upload" class="primary">提出</button>${s.file && s.status === "提出前" ? ' <button data-act="submit">この原稿を提出</button>' : ""}` : ""}</td>
             <td>${admin ? `<textarea data-review rows="2" cols="24">${esc(s.review || "")}</textarea>` : esc(s.review || "")}${s.review_by ? `<div class="small">${esc(s.review_by)} ${esc((s.review_at || "").slice(0, 16).replace("T", " "))}</div>` : ""}</td>
-            <td>${ed ? `<input data-note value="${esc(s.note || "")}" size="14">` : esc(s.note || "")}</td><td>${ed ? '<button data-act="save">保存</button> ' : ""}<button data-gl="${esc(s.key)}">依頼書・2023年版</button> <a href="#view?u=soron/${esc(s.key)}">Update 版</a></td></tr>`; }).join("") || "<tr><td colspan=9 class='muted'>担当の総論は 0件です</td></tr>"}</table><div id="gl2023Box"></div>`;
+            <td>${ed ? `<input type="date" data-due value="${esc(s.due || "")}">` : esc(s.due || "")}</td>
+            <td class="nw">${ed ? `<input data-note value="${esc(s.note || "")}" size="10"> <button data-act="save">保存</button>` : esc(s.note || "")}</td></tr>`; }).join("") || "<tr><td colspan=8 class='muted'>担当の総論は 0件です</td></tr>"}</table><div id="gl2023Box"></div>`;
       m.querySelectorAll("button[data-act=save]").forEach((b) => b.addEventListener("click", async () => { const tr = b.closest("tr"); const body = { due: tr.querySelector("[data-due]").value, note: tr.querySelector("[data-note]").value }; const stSel = tr.querySelector("[data-status]"); if (stSel) body.status = stSel.value;
         const rv = tr.querySelector("[data-review]"); if (rv) body.review = rv.value;
         try { await api("/soron/" + tr.dataset.key, "PUT", body); toast("保存しました"); render(); } catch (e) { toast(e.message, true); } }));

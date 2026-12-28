@@ -132,6 +132,35 @@ def before_december_25():
     return {"members": len(H.query("MEMBER"))}
 
 
+GUIDE_PARTNER = "partner@example.org"   # 図解の手順書・動画で、相手の担当の委員として使う見本のアカウント
+
+
+def guide_samples(cq):
+    """図解の手順書・動画(platform/manuals/visual)のための、見本の文献 4件を、指定した項目に置く。タイトル、著者、雑誌、抄録は、見本の文(実在の論文と別)。
+    AI の一次スクリーニングの下書きは、採用候補 2件、除外 2件(タイトルから 1件、抄録を読んだ結果 1件)。"""
+    ab = lambda n: f"Sample abstract {n} (見本の抄録). This randomized controlled trial compared a combination therapy with usual care in patients with chemotherapy-induced peripheral neuropathy."
+    yes = {"decision": "採用候補", "reason": "", "stage": "論理式", "by": "採用候補の印の規則", "matched": {}}
+    no_t = {"decision": "除外", "reason": "本CQの介入を評価していない", "stage": "タイトル", "basis": "タイトルに、この項目の検索式の介入語がない", "by": "介入語の規則"}
+    no_a = {"decision": "除外", "reason": "研究デザインが対象外(総説・症例報告など)", "stage": "抄録", "basis": "This narrative review summarizes", "by": "AI の抄録の判定"}
+    rows = [("90000001", "[見本 1] Combination therapy for chemotherapy-induced peripheral neuropathy: a randomized controlled trial", yes, ab(1)),
+            ("90000002", "[見本 2] Combination therapy versus usual care for chemotherapy-induced peripheral neuropathy: a pilot randomized study", yes, ab(2)),
+            ("90000003", "[見本 3] Quality of life after chemotherapy: a cohort study", no_t, "Sample abstract 3 (見本の抄録). We followed patients after chemotherapy."),
+            ("90000004", "[見本 4] Combination therapy for chemotherapy-induced peripheral neuropathy: a narrative review", no_a, "Sample abstract 4 (見本の抄録). This narrative review summarizes combination therapy.")]
+    for pm, title, ai, abstract in rows: cand(cq, pm, title, ai, abstract, authors="Sample A, Sample B", journal="Sample Journal", has_abstract=True, meta_fetched=H.now())   # has_abstract: 行に「抄録」が出る
+    return {"cq": cq, "added": len(rows)}
+
+
+def guide_partner(cq, partner):
+    """図解の手順書・動画のための、相手の担当の委員(partner。氏名)の一次の判定を記録する。見本 2 は、判定が分かれる文献にする(相手は採用)。"""
+    EXISTING.add(GUIDE_PARTNER)
+    if T.uid_of(GUIDE_PARTNER) not in H.people():
+        c, r = api("POST", "/users", {"id": mid(partner), "email": GUIDE_PARTNER}); assert c == 200, r
+    who = dict(email=GUIDE_PARTNER, groups=tuple(groups_of(GUIDE_PARTNER))); out = []
+    for pm, dec, reason in (("90000001", "採用", ""), ("90000002", "採用", ""), ("90000003", "除外", "本CQの介入を評価していない"), ("90000004", "除外", "研究デザインが対象外(総説・症例報告など)")):
+        c, r = T.call("PUT", f"/screening/{cq}/{pm}", {"stage": "s1", "decision": dec, "reason": reason}, who); out.append(c)
+    return {"partner": partner, "status": out}
+
+
 def load_documents():
     """手順書・Scope、2023年版の総論(本文と依頼書)、2023年版の CQ の記述を、ポータルに置く(setup_portal.sh が行う登録と同じ呼び出し)。戻り値: 置いた件数"""
     import glob
@@ -194,6 +223,9 @@ class App(BaseHTTPRequestHandler):
         if path == "/__log": return self.send(200, json.dumps(API_LOG[-200:], ensure_ascii=False))
         if path == "/__setup/before_december_25" and method == "POST":
             with T._ONE: return self.send(200, json.dumps(before_december_25(), ensure_ascii=False))
+        if path in ("/__setup/guide_samples", "/__setup/guide_partner") and method == "POST":   # 図解の手順書・動画の用意(platform/manuals/visual/capture.js)
+            q = dict(urllib.parse.parse_qsl(u.query))
+            with T._ONE: return self.send(200, json.dumps(guide_samples(q.get("cq", "")) if path.endswith("samples") else guide_partner(q.get("cq", ""), q.get("partner", "")), ensure_ascii=False))
         if path == "/__sample.pdf":   # 通し確認で登録する論文 PDF(文字の入った 1頁。本物の論文ではない)
             return self.send(200, T.make_pdf(["Abstract", "Background. We tested goshajinkigan for oxaliplatin induced peripheral neuropathy in colorectal cancer patients.", "Methods",
                 "Randomization was performed centrally using a computer generated sequence.", "Patients and outcome assessors were blinded to the allocation with a matching placebo.",

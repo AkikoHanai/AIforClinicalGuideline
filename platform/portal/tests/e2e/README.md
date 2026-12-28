@@ -36,6 +36,8 @@ python3 platform/portal/tests/e2e/server.py 8001
 ブラウザで `http://localhost:8001/__as/sr1` を開くと、その利用者(元雄良治)として入ります。利用者の名前は、`server.py` の `ACCOUNTS` にあります。
 `node probe.js sr1 "screening?cq=P1"` は、その利用者の画面の文字と、ボタンの一覧を表示します(台本を書くときの下調べ)。
 
+図解の手順書と動画(`platform/manuals/visual/`)も、この手元のポータルで画面を撮ります(`/__setup/guide_samples` が、見本の文献を置きます)。
+
 ## この確認の範囲の外
 
 - 本番(AWS)の設定(Cognito のログイン画面、確認コードのメール、CloudFront、権限の設定)。本番は、`setup_portal.sh` の確認の出力で確かめます。
