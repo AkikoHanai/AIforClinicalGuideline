@@ -29,8 +29,11 @@ ACCOUNTS = {
     "g3": ("g3@example.org", "内藤陽一"),            # 作成グループ(投票者)
     "writer": ("writer@example.org", "船坂知華子"),  # 総論の執筆者(総論 H)
     "suzuki": ("suzuki-m@example.org", "鈴木雅雄"),  # SR委員(鍼灸による予防)、総論 K
+    "sr3": ("oiwa@example.org", "大岩彩乃"),         # SR委員(運動による治療)。総論の担当は 0件
     "new": ("new@example.org", None),                # 初回のログイン(委員の一覧から、氏名を選ぶ)
+    "pre": ("pre@example.org", None),                # アカウントの作成の前(統括委員会が、メールアドレスをあらかじめ登録する相手)。/__as/pre を開いた時に、アカウントを作成した扱いになる
 }
+EXISTING = {v[0] for k, v in ACCOUNTS.items() if k != "pre"}   # 作成済みのアカウントのメールアドレス(本番の Cognito の利用者に当たる)
 BOOT_ADMIN = ACCOUNTS["chair"][0]   # 最初の設定の統括委員会(委員の記録への登録の前でも、統括委員会の役割を持つ。本番の最初の設定と同じ)
 
 
@@ -61,7 +64,7 @@ def fake_env():
     import draft45 as D
     its = lambda v: {k: {"v": v, "evidence": [], "quote": ""} for k in H.ITEM_KEYS}
     H.pubmed_meta = lambda pmids, **kw: {p: BIB[p] for p in pmids if p in BIB}
-    H.account_uid = lambda email: T.uid_of(email) if email else ""
+    H.account_uid = lambda email: T.uid_of(email) if email in EXISTING else ""
     D.extract_info = lambda cq_title, population, intervention, paras, model_id=None: {"chars": {k: ("RCT" if k == "design" else "") for k in D.INFO_KEYS}, "src": {}}
     D.screen_titles = lambda cq_title, rule, items, model_id=None, mode=None, region=None: {}
     D.screen_abstracts = lambda cq_title, rule, items, model_id=None, mode=None, region=None: {}
@@ -170,6 +173,7 @@ class App(BaseHTTPRequestHandler):
         if path.startswith("/__as/"):   # 利用者の切り替え(ログインの代わり)
             key = path.split("/")[2]
             if key not in ACCOUNTS: return self.send(404, "利用者の名前は: " + "、".join(ACCOUNTS), "text/plain; charset=utf-8")
+            EXISTING.add(ACCOUNTS[key][0])
             to = "/" + ("#" + u.query if u.query else "")
             return self.send(200, f"<!doctype html><meta charset=utf-8><script>sessionStorage.clear();sessionStorage.setItem('id_token',{json.dumps(token(ACCOUNTS[key][0]))});location.replace({json.dumps(to)});</script>", TYPES[".html"])
         if path == "/__log": return self.send(200, json.dumps(API_LOG[-200:], ensure_ascii=False))
