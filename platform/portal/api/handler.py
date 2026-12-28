@@ -1018,17 +1018,23 @@ def apply_replacements(user):
 
 
 def apply_additions(user):
-    """担当の追加の反映(統括委員長の指示 2026-12-25「さしあたりNSAIDsは華井明子を入れておいて」)。企画書の機械可読版の「担当の追加」の一覧に従い、その委員の記録の「変更できる CQ・FRQ」に、加えた担当を入れる。
+    """担当の追加の反映(統括委員長の指示 2026-12-25「さしあたりNSAIDsは華井明子を入れておいて」、2026-12-28「鈴木雅雄先生にも総説鍼灸の分担執筆をお願いできそうなので権限追加付与を」)。
+    企画書の機械可読版の「担当の追加」の一覧に従い、その委員の記録の「変更できる CQ・FRQ」「変更できる総論」「役割」に、加えた内容を入れる。
     ほかの内容(統括委員会が画面で変えた内容)は、変えない。1つの指示は、1回だけ反映する(orders)。何度実行してもよい。戻り値: 行った内容の一覧。"""
     plan = json.load(open(os.path.join(HERE, "approved_plan.json"), encoding="utf-8")); ms = query("MEMBER"); out = []; order = plan_order()
     for w in plan.get(ADDED_KEY) or []:
-        m = next((x for x in ms if x.get("origin") == name_key(w["氏名"])), None); oid = order_id("追加", w, "加えた担当")
+        m = next((x for x in ms if x.get("origin") == name_key(w["氏名"])), None)
+        oid = order_id("追加", {**w, "_all": list(w.get("加えた担当") or []) + ["総論" + k for k in w.get("加えた総論") or []]}, "_all")   # CQ・FRQ だけの指示の印は、以前の版と同じ形
         if not m or oid in (m.get("orders") or []): continue   # この指示は、反映済み(その後に、統括委員会が画面で変えた内容を、残す)
-        add = [c for c in w.get("加えた担当") or [] if c not in (m.get("cqs") or [])]
-        m["orders"] = list(m.get("orders") or []) + [oid]; m["cqs"] = sorted(list(m.get("cqs") or []) + add, key=lambda x: (order.get(x, len(order)), x)); m.update(save_member(m, accounts(m)))
-        if not add: continue
-        out.append(f"{m.get('name', '')}: 変更できる CQ・FRQ に {'・'.join(add)} を加えた")
-        audit(user, "担当の追加の反映", m.get("name", ""), f"変更できる CQ・FRQ に {'・'.join(add)} を加えた(統括委員長の指示 {w.get('指示の日', '')})。" + grant_text(m.get("roles") or [], m["cqs"], m.get("soron") or []))
+        add = [c for c in w.get("加えた担当") or [] if c not in (m.get("cqs") or [])]; sor = [k for k in w.get("加えた総論") or [] if k not in (m.get("soron") or [])]
+        roles = [r for r in w.get("加えた役割") or [] if r not in (m.get("roles") or [])]
+        m["orders"] = list(m.get("orders") or []) + [oid]; m["cqs"] = sorted(list(m.get("cqs") or []) + add, key=lambda x: (order.get(x, len(order)), x))
+        m["soron"] = sorted(list(m.get("soron") or []) + sor); m["roles"] = list(m.get("roles") or []) + roles; m.update(save_member(m, accounts(m)))
+        if not (add or sor or roles): continue
+        synced = sync_roles(m) if roles else None   # 役割を加えたとき: 登録済みのアカウントの役割(Cognito のグループ)を、記録に合わせる
+        what = "、".join(x for x in ((f"変更できる CQ・FRQ に {'・'.join(add)} を加えた" if add else ""), (f"変更できる総論に {'・'.join(k.replace('_', '-') for k in sor)} を加えた" if sor else ""), (f"役割に {'・'.join(ROLE_LABEL.get(r, r) for r in roles)} を加えた" if roles else "")) if x)
+        out.append(f"{m.get('name', '')}: {what}")
+        audit(user, "担当の追加の反映", m.get("name", ""), f"{what}(統括委員長の指示 {w.get('指示の日', '')})。" + grant_text(m.get("roles") or [], m["cqs"], m.get("soron") or []) + (f"。役割の反映: {synced}" if roles else ""))
     return out
 
 

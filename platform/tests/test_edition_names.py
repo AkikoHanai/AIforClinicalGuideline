@@ -27,7 +27,7 @@ def test_section_l_is_named_guideline_everywhere():
     t = re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(ROOT, "soron", "out", files[0])).read("word/document.xml").decode("utf-8"))
     assert "総論 L. " + NEW in t and "総論「" + NEW + "」の改訂原稿のご執筆を、お願い申し上げます。" in t and "マネジメントの" + T + "2017年版」公表の効果の検証" in t
     m = re.sub(r"<[^>]+>", "", zipfile.ZipFile(os.path.join(ROOT, "manuals", "out", "5_総論の執筆者の手順書.docx")).read("word/document.xml").decode("utf-8"))
-    assert "L" + NEW + "山本瀬奈" in m and "2026年12月23日 改訂" in m
+    assert "L" + NEW + "山本瀬奈" in m and "2026年12月28日 改訂" in m   # 総論の執筆者の手順書の改訂日(総論 K の担当の追加。2026-12-28)
     assert f'["L", "{NEW}", "山本"]' in open(os.path.join(ROOT, "soron_gas", "Code.gs"), encoding="utf-8").read()
 
 

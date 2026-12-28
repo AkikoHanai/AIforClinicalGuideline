@@ -135,7 +135,7 @@ def test_seed_follows_plan(env):
     # 企画書の担当表からの候補(承認の画面の、初めの選択)。同じ姓の 2名(鈴木克喜: 運動(予防)、鈴木雅雄: 鍼灸による予防)は、それぞれ自分の項目だけが候補になる
     # 候補は、権限ではない。権限は、利用者の記録の cqs だけで決まる(氏名が担当表と同じでも、cqs になければ、変更できない)
     for nm, mine, other in (("鈴木克喜", "N2", "N3"), ("鈴木雅雄", "N3", "N2"), ("水地智基", "P2", "F3"), ("直井美萌", "F3", "P2")):
-        assert H.roster_roles(nm) == ["SR委員"] and H.roster_grants(nm)["cqs"] == [mine], nm
+        assert H.roster_roles(nm) == (["SR委員", "総説執筆者"] if nm == "鈴木雅雄" else ["SR委員"]) and H.roster_grants(nm)["cqs"] == [mine], nm   # 鈴木雅雄は、総論 K の担当でもある(統括委員長の指示 2026-12-28)
         assert H.is_assignee({"name": nm, "cqs": [mine]}, by[mine]) and not H.is_assignee({"name": nm, "cqs": [mine]}, by[other]) and not H.is_assignee({"name": nm, "cqs": []}, by[mine]), nm
     assert by["P2"]["pico"]["I"] == "ガバペンチノイド(プレガバリン、ミロガバリン)" and by["T3"]["title"] == "ガバペンチノイド(プレガバリン、ミロガバリン)による治療" and len({x["title"] for x in cqs}) == 15   # 予防と治療を、名称で区別する。介入(I)は、介入の名称
     assert all(re.search(r"による(予防|治療)$", x["title"]) and x["pico"]["I"] == re.sub(r"による(予防|治療)$", "", x["title"]) for x in cqs)   # 名称は「〜による予防」「〜による治療」にそろえる(統括委員長の指示 2026-12-07)
@@ -1936,8 +1936,8 @@ def test_withdrawals_and_replacements_of_december_25(env, tmp_path):
     assert H.member_plan("荒尾晴惠") == {"roles": ["作成グループ", "総説執筆者"], "cqs": [], "soron": ["J_4"]} and H.member_plan("山本瀬奈") == {"roles": ["SR委員", "総説執筆者"], "cqs": ["N2"], "soron": ["L"]}
     assert H.member_plan("街勝憲") == {"roles": ["SR委員"], "cqs": ["N4"], "soron": []} and H.member_plan("藤川直美") == {"roles": ["SR委員"], "cqs": ["F2"], "soron": []} and H.member_plan("華井明子")["cqs"] == [] and H.member_plan("松岡宏")["cqs"] == ["F2"]
     assert plan[H.WITHDRAWN_KEY] == [{"氏名": "松坂和正", "指示の日": "2026-12-25", "範囲": "全て", "外した担当": ["F2"]}, {"氏名": "荒尾晴惠", "指示の日": "2026-12-25", "範囲": "SR", "外した担当": ["N2", "N4"]}]
-    assert plan[H.REPLACED_KEY] == [{"氏名": "山本瀬奈", "指示の日": "2026-12-25", "外した担当": ["N4"], "交代した委員": "街勝憲"}, {"氏名": "華井明子", "指示の日": "2026-12-25", "外した担当": ["F2"], "交代した委員": "藤川直美"}] and plan[H.ADDED_KEY] == []
-    dec = plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]; assert len(dec) == 120
+    assert plan[H.REPLACED_KEY] == [{"氏名": "山本瀬奈", "指示の日": "2026-12-25", "外した担当": ["N4"], "交代した委員": "街勝憲"}, {"氏名": "華井明子", "指示の日": "2026-12-25", "外した担当": ["F2"], "交代した委員": "藤川直美"}]
+    dec = plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]; assert len(dec) >= 120
     assert dec[117].startswith("松坂和正の辞退と、荒尾晴惠の SR の辞退を、名簿と担当表に反映する(統括委員長の指示 2026-12-25:「荒尾先生がSR辞退、松坂先生辞退」")
     assert dec[118].startswith("非ステロイド性消炎鎮痛薬(NSAIDs)による治療の担当に、華井明子を加える。渡辺大地の表記を「渡邊大地」に改める(統括委員長の指示 2026-12-25:「辞退の先生はSetupしていないので大丈夫、さしあたりNSAIDsは華井明子を入れておいて。渡邊大地で。」)。")
     assert dec[119].startswith("運動による治療の担当を、山本瀬奈から街勝憲に、非ステロイド性消炎鎮痛薬(NSAIDs)による治療の担当を、華井明子から藤川直美に替える。") and "「ポータルには出ないよね。運動による治療の山本瀬奈の代わりに街勝憲、非ステロイド性消炎鎮痛薬(NSAIDs)による治療　の華井の代わりに藤川直美として。」" in dec[119]
@@ -1993,6 +1993,37 @@ def test_withdrawals_and_replacements_of_december_25(env, tmp_path):
     m1 = text(os.path.join(root, "manuals", "out", "4_手順書_時期1_一次スクリーニング.docx")); src = text(os.path.join(root, "manuals", "out", "3_SR委員長の業務手順.docx"))
     for t in (m1, src): assert "松坂" not in t and "荒尾" not in t and "渡" + "辺大地" not in t and all(x in t for x in ("山本瀬奈・鈴木克喜", "街勝憲・大岩彩乃", "松岡宏・藤川直美", "渡邊大地・釆野優", "2026年12月25日 改訂"))
     w5 = text(os.path.join(root, "manuals", "out", "5_総論の執筆者の手順書.docx")); assert "荒尾晴惠" in w5 and "山本瀬奈" in w5                        # 総論 J-4、総論 L の担当は、変わらない
+
+
+def test_soron_k_is_co_authored_by_suzuki_masao(env):
+    """統括委員長の指示(2026-12-28):「鈴木雅雄先生にも総説鍼灸の分担執筆をお願いできそうなので権限追加付与を」「華井は違うよ、元雄先生と鈴木先生」。
+    総論 K「漢方・鍼灸治療」の担当は、元雄良治、鈴木雅雄。設定(seed)が、鈴木雅雄の委員の記録に、役割「総論の執筆者」と、変更できる総論 K を加える(本番の記録は、指示の前の内容で作られている)。"""
+    import json as J, zipfile
+    root = os.path.join(HERE, "..", ".."); plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8"))
+    assert plan["総論"]["K"] == "漢方・鍼灸治療:元雄・鈴木雅雄" and J.load(open(os.path.join(HERE, "..", "api", "approved_plan.json"), encoding="utf-8")) == plan
+    assert plan[H.ADDED_KEY] == [{"氏名": "鈴木雅雄", "指示の日": "2026-12-28", "加えた総論": ["K"], "加えた役割": ["総説執筆者"]}]
+    dec = plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]; assert len(dec) == 121
+    assert dec[120].startswith("総論 K「漢方・鍼灸治療」の担当に、鈴木雅雄を加える(統括委員長の指示 2026-12-28:「鈴木雅雄先生にも総説鍼灸の分担執筆をお願いできそうなので権限追加付与を」「華井は違うよ、元雄先生と鈴木先生」)。")
+    assert H.member_plan("鈴木雅雄") == {"roles": ["SR委員", "総説執筆者"], "cqs": ["N3"], "soron": ["K"]} and H.member_plan("元雄良治")["soron"] == ["K"] and H.member_plan("華井明子")["soron"] == ["M"]
+    sK = next(x for x in call("GET", "/soron")[1] if x["key"] == "K"); assert (sK["title"], sK["author"]) == ("漢方・鍼灸治療", "元雄・鈴木雅雄") and H.full_names(["元雄", "鈴木雅雄"]) == ["元雄良治", "鈴木雅雄"]
+    rec = lambda n: next(m for m in H.query("MEMBER") if m.get("name") == n)
+    # 本番の状態(指示の前に作った記録): 鈴木雅雄の記録は、SR委員・鍼灸による予防だけ。総論 K の担当の表記は「元雄」
+    m = rec("鈴木雅雄"); m.update({"roles": ["SR委員"], "cqs": ["N3"], "soron": []}); m.pop("orders", None); H.put("MEMBER", m["sk"], m)
+    s_ = H.get("SORON", "K"); s_["author"] = "元雄"; H.put("SORON", "K", s_)
+    W = dict(email="suzuki-m@example.org", groups=("SR委員",)); assert call("POST", "/users", {"id": m["sk"], "email": W["email"]})[0] == 200 and call("PUT", "/soron/K", {"note": "x"}, W)[0] == 403
+    r = call("POST", "/admin/seed")[1]; assert r["updated"] == ["総論K"] and r["added"] == ["鈴木雅雄: 変更できる総論に K を加えた、役割に 総論の執筆者 を加えた"]
+    m2 = rec("鈴木雅雄"); assert (m2["roles"], m2["cqs"], m2["soron"]) == (["SR委員", "総説執筆者"], ["N3"], ["K"]) and len(H.accounts(m2)) == 1 and H.get("SORON", "K")["author"] == "元雄・鈴木雅雄"
+    assert any(a["action"] == "担当の追加の反映" and a["target"] == "鈴木雅雄" and "変更できる総論に K を加えた、役割に 総論の執筆者 を加えた" in a["detail"] for a in H.query("AUDIT"))
+    assert call("POST", "/admin/seed")[1] == {"created": 0, "updated": [], "members": []}                       # 2回目は、何もしない
+    # 鈴木雅雄のアカウント: 総論 K の原稿を変えられる。ほかの総論は、変えられない。鍼灸による予防の担当は、そのまま
+    W2 = dict(email=W["email"], groups=("SR委員", "総説執筆者")); assert call("PUT", "/soron/K", {"note": "分担執筆"}, W2)[1]["note"] == "分担執筆" and call("PUT", "/soron/M", {"note": "x"}, W2)[0] == 403
+    me = call("GET", "/me", who=W2)[1]; assert (me["name"], me["cqs"], me["soron"]) == ("鈴木雅雄", ["N3"], ["K"]) and [x["key"] for x in call("GET", "/dashboard", who=W2)[1]["my_soron"]] == ["K"]
+    # 華井明子の記録に、総論 K は入らない(「華井は違うよ」)
+    assert "K" not in rec("華井明子")["soron"] and "総説執筆者" in rec("鈴木雅雄")["roles"]
+    # 依頼書と、総論の執筆者の手順書の表
+    def text(path): return re.sub(r"<[^>]+>", "", zipfile.ZipFile(path).read("word/document.xml").decode("utf-8"))
+    k = text(os.path.join(root, "soron", "out", "総論K_漢方・鍼灸治療_新設.docx")); assert "ご担当: 元雄良治 先生、鈴木雅雄 先生" in k and "華井" not in k.split("1. ご依頼の内容")[0]
+    w5 = text(os.path.join(root, "manuals", "out", "5_総論の執筆者の手順書.docx")); assert "K漢方・鍼灸治療元雄良治・鈴木雅雄" in w5 and "2026年12月28日 改訂" in w5
 
 
 def test_soron_h_is_assigned_to_funasaka(env):
