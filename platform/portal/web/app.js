@@ -358,13 +358,14 @@
       const fromAbs = String(text?.source || "").startsWith("抄録");   // 先に用意した文献(AI 採用候補)は、PDF の登録の前は、抄録が本文
       const mine = d.mine || { items: {} }; const ai = d.ai; const fin = d.final; const ed = (own(c) || isLead()) && !(mine.submitted && !isLead());
       const K = S.meta.item_keys, JA = S.meta.item_ja;
+      const vsel2 = (k, cur, attrs) => (k === "blinding_participants" || k === "blinding_assessors") ? sel([0, -1], cur === null || cur === undefined ? "" : cur, attrs, true) : vsel(cur, attrs);   // 盲検化の 2項目は、0 と -1 の 2段階(評価シートの画面と同じ選択肢)
       const cell = (rec, k, editable, prefix) => { const it = (rec?.items || {})[k] || {}; return editable
-        ? `${vsel(it.v, `data-k="${k}" data-f="v"`)}<br><input data-k="${k}" data-f="evidence" value="${esc((it.evidence || []).join(","))}" placeholder="段落ID" size="12"><br><input data-k="${k}" data-f="quote" value="${esc(it.quote || "")}" placeholder="引用 / 記載なし" size="22">`
+        ? `${vsel2(k, it.v, `data-k="${k}" data-f="v"`)}<br><input data-k="${k}" data-f="evidence" value="${esc((it.evidence || []).join(","))}" placeholder="段落ID" size="12"><br><input data-k="${k}" data-f="quote" value="${esc(it.quote || "")}" placeholder="引用 / 記載なし" size="22">`
         : `<b>${it.v === null || it.v === undefined ? "—" : it.v}</b> <span class="small">${(it.evidence || []).map((e) => `<a href="#" data-para="${esc(e)}" data-q="${esc(it.quote || "")}" data-item="${esc(JA[K.indexOf(k)] || "")}">${esc(e)}</a>`).join(" ")}</span><div class="small">${esc(it.quote || "")}</div>`; };
       const mineCell = (k) => {
         if (!ai?.items || !ed) return cell(mine, k, ed);   // 下書きがない、または編集できない: 従来の表示
         const a = ai.items[k] || {}, it = (mine.items || {})[k] || {}, has = it.v !== null && it.v !== undefined, cur = has ? it.v : a.v, same = cur === a.v;
-        return `${vsel(cur, `data-k="${k}" data-f="v" data-draft="${a.v === null || a.v === undefined ? "" : a.v}"`)}<input type="hidden" data-k="${k}" data-f="evidence" value="${esc((has ? it.evidence || [] : a.evidence || []).join(","))}"><span class="chg ${same ? "hidden" : ""}"><br><input data-k="${k}" data-f="quote" value="${esc(has && !same ? it.quote || "" : "")}" placeholder="修正の理由" size="22"></span>`;
+        return `${vsel2(k, cur, `data-k="${k}" data-f="v" data-draft="${a.v === null || a.v === undefined ? "" : a.v}"`)}<input type="hidden" data-k="${k}" data-f="evidence" value="${esc((has ? it.evidence || [] : a.evidence || []).join(","))}"><span class="chg ${same ? "hidden" : ""}"><br><input data-k="${k}" data-f="quote" value="${esc(has && !same ? it.quote || "" : "")}" placeholder="修正の理由" size="22"></span>`;
       };
       const dv = (...xs) => { const x = xs.find((v) => v !== null && v !== undefined && v !== "" && v !== "null"); return x === undefined ? "" : x; };
       const nz = (v) => (v === null || v === undefined || v === "" ? "—" : esc(v));

@@ -117,6 +117,21 @@ def seed():
     print(f"seed: 委員の記録 {len(H.query('MEMBER'))}件、アカウント {sum(1 for v in ACCOUNTS.values() if v[1])}件、P1 の文献 {len(H.query('CAND', 'P1#'))}件、手順書・Scope {docs[0]}件、2023年版の総論 {docs[1]}件、2023年版の CQ の記述 {docs[2]}件", flush=True)
 
 
+def before_december_25():
+    """委員の記録と項目の担当を、本番の、2026-12-24 までの版で作った内容にする(辞退・担当の交代・担当の追加・氏名の表記の反映の前。反映した指示の印 orders は、ない)。
+    この後に、統括委員会が「初期データの作成」を押すと(本番では setup_portal.sh)、設定が、企画書の機械可読版の指示を、委員の記録に反映する。walk_admin.js が使う。"""
+    rec = lambda n: next(m for m in H.query("MEMBER") if m.get("name") == n)
+    H.put("MEMBER", "M901", {"id": "M901", "origin": H.name_key("松坂和正"), "name": "松坂和正", "accounts": [], "roles": ["SR委員"], "cqs": ["F2"], "soron": []})
+    for n, cqs in (("荒尾晴惠", ["N2", "N4"]), ("山本瀬奈", ["N2", "N4"]), ("華井明子", [])):
+        m = rec(n); m["cqs"] = cqs; m.pop("orders", None); H.put("MEMBER", m["sk"], m)
+    m = rec("鈴木雅雄"); m.update({"roles": ["SR委員"], "soron": []}); m.pop("orders", None); H.put("MEMBER", m["sk"], m)
+    m = rec("渡邊大地"); m["name"] = "渡" + "辺大地"; H.put("MEMBER", m["sk"], m)   # 以前の字体
+    for n in ("街勝憲", "藤川直美"): H.table().delete_item(Key={"pk": "MEMBER", "sk": rec(n)["sk"]})
+    for i, old in (("F2", ["松岡宏", "松坂"]), ("N2", ["荒尾", "山本", "鈴木克喜"]), ("N4", ["荒尾", "山本", "大岩"]), ("T3", ["渡" + "辺", "釆野"])): c = H.get("CQ", i); c["assignees"] = old; H.put("CQ", i, c)
+    k = H.get("SORON", "K"); k["author"] = "元雄"; H.put("SORON", "K", k)
+    return {"members": len(H.query("MEMBER"))}
+
+
 def load_documents():
     """手順書・Scope、2023年版の総論(本文と依頼書)、2023年版の CQ の記述を、ポータルに置く(setup_portal.sh が行う登録と同じ呼び出し)。戻り値: 置いた件数"""
     import glob
@@ -177,6 +192,13 @@ class App(BaseHTTPRequestHandler):
             to = "/" + ("#" + u.query if u.query else "")
             return self.send(200, f"<!doctype html><meta charset=utf-8><script>sessionStorage.clear();sessionStorage.setItem('id_token',{json.dumps(token(ACCOUNTS[key][0]))});location.replace({json.dumps(to)});</script>", TYPES[".html"])
         if path == "/__log": return self.send(200, json.dumps(API_LOG[-200:], ensure_ascii=False))
+        if path == "/__setup/before_december_25" and method == "POST":
+            with T._ONE: return self.send(200, json.dumps(before_december_25(), ensure_ascii=False))
+        if path == "/__sample.pdf":   # 通し確認で登録する論文 PDF(文字の入った 1頁。本物の論文ではない)
+            return self.send(200, T.make_pdf(["Abstract", "Background. We tested goshajinkigan for oxaliplatin induced peripheral neuropathy in colorectal cancer patients.", "Methods",
+                "Randomization was performed centrally using a computer generated sequence.", "Patients and outcome assessors were blinded to the allocation with a matching placebo.",
+                "Analyses followed the intention to treat principle including all randomized patients.", "Results",
+                "Of 182 randomized patients, 3 in the goshajinkigan arm and 4 in the placebo arm were lost to follow up.", "Grade 2 or higher neuropathy occurred in 45 of 89 versus 29 of 93 patients.", "Discussion", "Goshajinkigan did not prevent neuropathy."]), "application/pdf")
         if path.startswith("/__s3/"):   # ファイルの保管場所(S3 の代わり)。画面が、署名付きの場所として受け取る
             key = path[len("/__s3/"):]; q = dict(urllib.parse.parse_qsl(u.query)); s3c = boto3.client("s3")
             with T._ONE:
