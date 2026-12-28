@@ -93,8 +93,8 @@ const uncard = (page) => page.evaluate(() => { const c = document.querySelector(
     await flow(page, {
       login: async (p) => { await mark(p.locator('#loginBtn'), '1'); await shot(p, '1_login', '#login', 20); await unmark(p); },
       gate: async (p) => { await p.selectOption('#gMember', { label: MEMBER }); await mark(p.locator('#gMember'), '1'); await mark(p.locator('#gateReg'), '2'); await shot(p, '2_gate', '#gate', 20); await unmark(p); await p.locator('#gateReg').click(); },
-      frqHome: async (p) => { const a = p.locator('#main a', { hasText: '開く' }).first(); await mark(a, '1'); await shot(p, 'f1_home', ['#main h2', a, p.locator('#main table').first()], 20, 420, null, W); await unmark(p); },
-      frqTop: async (p) => { await mark(p.locator('#cqSel'), '1'); await shot(p, 'f2_top', ['#main h2', '#cqSel', '#scrSteps'], 20, 0, null, W); await unmark(p); },
+      frqHome: none,
+      frqTop: async (p) => { await mark(p.locator('nav a[data-page="screening"]'), '1'); await mark(p.locator('#cqSel'), '2'); await shot(p, 'f1_menu', ['nav a[data-page="scope"]', 'nav a[data-page="screening"]', '#main h2', '#cqSel', '#scrSteps'], 22, 0, ['nav', '#scrSteps'], 1230); await unmark(p); },
       frqIn: none,
       frqRow: async (p, row) => { await mark(filt(p, 'aiIn'), '1'); await mark(row.locator('details[data-abs] summary'), '2'); await mark(row.locator('select[data-dec="s1"]'), '3'); await shot(p, 'f3_row', ['#scrList h3', filt(p, 'aiIn'), row], 20, 0, null, W); await unmark(p); },
       frqSel: none,
@@ -125,8 +125,8 @@ const uncard = (page) => page.evaluate(() => { const c = document.querySelector(
     await flow(page, {
       login: async (p) => { await card(p, V.title[0], V.title.slice(1)); await sleep(500); await uncard(p); await say(p, V.login, p.locator('#loginBtn'), 4800); await card(p, V.signup[0], V.signup.slice(1)); await cap(p, ''); await sleep(9000); },
       gate: async (p) => { await cap(p, V.gate); await sleep(1800); await p.selectOption('#gMember', { label: MEMBER }); await mark(p.locator('#gMember')); await sleep(2400); await unmark(p); await mark(p.locator('#gateReg')); await sleep(2200); await p.locator('#gateReg').click(); },
-      frqHome: async (p) => { await slide(p, V.frqCard, 7500); await say(p, V.frqHome, p.locator('#main a', { hasText: '開く' }).first(), 4800); },
-      frqTop: async (p) => { await say(p, V.frqTop, p.locator('#cqSel'), 4500); },
+      frqHome: async (p) => { await slide(p, V.frqCard, 7500); await slide(p, V.mindsCard, 11000); await say(p, V.frqHome, p.locator('#main a', { hasText: '開く' }).first(), 4800); },
+      frqTop: async (p) => { await say(p, V.frqTop, p.locator('#cqSel'), 6500); },
       frqIn: async (p) => { await say(p, V.frqIn, filt(p, 'aiIn'), 4500); },
       frqRow: async (p, row) => { await say(p, V.frqAbs, row.locator('details[data-abs]'), 5000); await say(p, V.frqSel, row.locator('select[data-dec="s1"]'), 3200); },
       frqSel: async (p, row) => { await say(p, V.frqSel, row.locator('select[data-dec="s1"]'), 3800); },

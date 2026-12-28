@@ -28,6 +28,7 @@ h2 { font-size: 13pt; margin: 13px 0 7px; padding-left: 10px; border-left: 7px s
 .mini { display: flex; gap: 5px; align-items: stretch; margin: 4px 0 2px; } .mini div { flex: 1; background: #f4f7fb; border: 1.5px dashed #9fb2cc; border-radius: 8px; padding: 6px 8px; font-size: 9.5pt; line-height: 1.45; } .mini div b { display: block; color: #b0124d; }
 .mini i { align-self: center; font-style: normal; color: #d81b60; font-weight: 700; }
 .ask { background: #fff7e6; border: 1.5px solid #f0c36d; border-radius: 10px; padding: 8px 14px; margin-top: 4px; } .ask p { margin: 2px 0; font-weight: 500; }
+.minds { border: 2px solid #152b4a; border-radius: 10px; padding: 8px 14px 6px; margin: 6px 0 9px; background: #f4f7fb; break-inside: avoid; } .minds h3 { margin: 0 0 4px; font-size: 12.5pt; color: #b0124d; } .minds b { font-size: 10pt; } .minds ul { margin: 2px 0 4px; padding-left: 1.2em; font-size: 9.5pt; line-height: 1.5; } .minds .two { gap: 16px; }
 .fact { margin: 0 0 4px 2px; font-size: 10pt; font-weight: 500; } .step.pb { break-before: page; }
 .foot { font-size: 8pt; color: #46587a; margin-top: 7px; } .pb { break-before: page; }
 </style></head><body>
@@ -39,11 +40,11 @@ ${step(1, S.start1, `<div class="two"><div style="flex:0 0 37%"><div class="shot
 ${step(2, S.start2, `<div class="mini"><div><b>「Sign up」を押す</b>ログインの次の画面</div><i>▶</i><div><b>メールアドレスとパスワードを決める</b>12文字以上。英大文字・英小文字・数字を含む</div><i>▶</i><div><b>確認コードを入力する</b>英語のメールで届く</div></div>`)}
 ${step(3, S.start3, `<div class="two"><div style="flex:0 0 36%"><div class="shot">${img('2_gate')}</div></div><div><p class="cap">① 氏名を選ぶ　② 「登録する」を押す</p><p class="cap">2回目からは、「ログイン」で、メールアドレスとパスワードを入力すると、ポータルが開きます。</p></div></div>`)}
 ${info.cq ? `<h2 class="pb">${esc(info.kind)}「${esc(info.cqTitle)}」の一次スクリーニング</h2>
-<p class="fact">担当: ${esc(info.assignees)}${T.facts[info.cq] ? `　／　${esc(T.facts[info.cq])}` : ''}</p><p class="fact">${esc(S.ai)}</p>
-${step(1, S.f1, `<div class="shot">${img('f1_home')}</div><p class="cap">ホームの「いま行う作業」の「開く」を押すと、ご担当の項目の「スクリーニング・流れ図」に移ります。</p>
-<div class="shot" style="margin-top:7px">${img('f2_top')}</div><p class="cap">① 「CQ」に、ご担当の項目が出ます。その下に、作業の順番と、件数が出ます。</p>`)}
-${step(2, S.f2, `<div class="shot">${img('f3_row')}</div><p class="cap">① 「AI 採用候補」を押す　② 「抄録」を押して読む　③ 「自分」の欄で、採用・除外・保留のどれかを選ぶ</p>`)}
-${step(3, S.f3, '', 'pb')}
+<p class="fact">担当: ${esc(info.assignees)}${T.facts[info.cq] ? `　／　${esc(T.facts[info.cq])}` : ''}</p>
+<div class="minds"><h3>${esc(T.minds.title)}</h3><div class="two"><div><b>Minds と同じ点</b><ul>${T.minds.same.map((x) => `<li>${esc(x)}</li>`).join('')}<li>${esc(T.minds.flow)}</li></ul></div><div style="flex:0 0 38%"><b>ポータルで加わる点</b><ul>${T.minds.added.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div></div>
+${step(1, S.f1, `<div class="shot" style="width:90%">${img('f1_menu')}</div><p class="cap">① メニューの「スクリーニング・流れ図」を押す　② 「CQ」で、ご担当の項目(${esc(info.cqTitle)})を選ぶ</p><p class="cap">ホームの「いま行う作業」の「開く」を押すと、ご担当の項目が選ばれた状態で開きます。</p>`)}
+${step(2, S.f2, `<div class="shot">${img('f3_row')}</div><p class="cap">① 「AI 採用候補」を押す　② 「抄録」を押して読む　③ 「自分」の欄で、採用・除外・保留のどれかを選ぶ　(図の文献は、見本の 4件)</p>`)}
+${step(3, S.f3, T.noneNote[info.cq] ? `<p class="cap">${esc(T.noneNote[info.cq])}</p>` : '', 'pb')}
 ${step(4, S.f4, `<div class="shot">${img('f4_aiex')}</div><p class="cap">① 「AI 除外」を押す　② 残りの文献を、先生も除外と判定するときに押す(手順 5)</p>`)}
 ${step(5, S.f5)}
 ${step(6, S.f6, `<div class="shot">${img('f5_done')}</div><p class="cap">「一次(タイトル・抄録)を判定する: 判定する文献 0件」と出ます。</p>`)}
