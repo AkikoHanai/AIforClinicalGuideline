@@ -590,6 +590,24 @@ def test_docs_are_listed_by_role(env):
     assert len(names(CHAIR)) == 4
 
 
+def test_pdf_manual_is_listed_for_members_with_sr_assignment(env):
+    """統括委員長の選択(2026-12-28)「表示する」: 「7_論文PDFの入手と登録の手順」を、SR の担当がある委員(委員の記録の「変更できる CQ・FRQ」が 1件以上)にも表示する。
+    SR の担当がある作成グループの委員(役割は 作成グループ)は、時期①〜⑤の手順書と同じく、この手順書を受け取る。SR の担当が 0件の作成グループの委員への表示は、変えない。"""
+    plan = json.load(open(os.path.join(HERE, "..", "..", "governance", "approved_plan.json"), encoding="utf-8")); dec = plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]
+    assert dec[121].startswith("「7_論文PDFの入手と登録の手順」を、SR の担当がある委員にも表示する(統括委員長の選択 2026-12-28:「表示する」。") and "共有ドライブの配置(対象「SR委員」のフォルダ)は、そのままとする。" in dec[121]
+    assert ("論文PDFの入手", "SR委員", {"統括委員会", "事務局", "SR委員長", "SR委員", H.SR_ASSIGNED}) in H.DOCS and H.SR_ASSIGNED not in H.ROLE_LABEL
+    for n in ("1_操作マニュアル.docx", "4_手順書_時期3_論文の登録・研究特性・SR-5.docx", "7_論文PDFの入手と登録の手順.docx", "4_手順書_時期6_推奨の投票.docx"): boto3.client("s3").put_object(Bucket=H.BUCKET, Key="docs/" + n, Body=b"x")
+    PDF = "7_論文PDFの入手と登録の手順.docx"; view = lambda who: call("GET", "/docs/view?" + __import__("urllib.parse").parse.urlencode({"name": PDF}), None, who)[0]; names = lambda who: [d["name"] for d in call("GET", "/docs", who=who)[1]]
+    g_sr = dict(email="naito@example.org", groups=("作成グループ",)); g_only = dict(email="furukawa@example.org", groups=("作成グループ",))   # 内藤陽一: カルニチンによる予防の担当 / 古川孝広: SR の担当は 0件
+    assert reg(g_sr, "内藤陽一", cqs=("P3",))[0] == 200 and reg(g_only, "古川孝広")[0] == 200
+    assert call("GET", "/me", who=g_sr)[1]["cqs"] == ["P3"] and call("GET", "/me", who=g_only)[1]["cqs"] == []
+    assert PDF in names(R1) and PDF in names(LEAD) and PDF in names(CHAIR)                         # これまでと同じ(SR委員、SR委員長、統括委員会)
+    assert names(g_sr) == ["1_操作マニュアル.docx", PDF, "4_手順書_時期3_論文の登録・研究特性・SR-5.docx", "4_手順書_時期6_推奨の投票.docx"]   # SR の担当がある作成グループの委員: 一覧に加わる
+    assert names(g_only) == ["1_操作マニュアル.docx", "4_手順書_時期3_論文の登録・研究特性・SR-5.docx", "4_手順書_時期6_推奨の投票.docx"]    # SR の担当が 0件の作成グループの委員: これまでと同じ
+    assert view(g_sr) == 422 and view(g_only) == 404 and view(R1) == 422   # 文書の表示も、同じ判定(422: 一覧にある文書。テストのファイルは、Word の形式ではないため、画面の表示の対象外。404: 一覧にない文書)
+    assert PDF not in names(dict(email="w@example.org", groups=("総説執筆者",)))                   # 総論の執筆者だけの委員: これまでと同じ
+
+
 def test_search_record_screening_and_flow(env, monkeypatch):
     """検索の記録、スクリーニングの可否の入力(2名独立)、協議の結論、文献選択の流れ図の件数"""
     # 検索の記録
@@ -2002,7 +2020,7 @@ def test_soron_k_is_co_authored_by_suzuki_masao(env):
     root = os.path.join(HERE, "..", ".."); plan = J.load(open(os.path.join(root, "governance", "approved_plan.json"), encoding="utf-8"))
     assert plan["総論"]["K"] == "漢方・鍼灸治療:元雄・鈴木雅雄" and J.load(open(os.path.join(HERE, "..", "api", "approved_plan.json"), encoding="utf-8")) == plan
     assert plan[H.ADDED_KEY] == [{"氏名": "鈴木雅雄", "指示の日": "2026-12-28", "加えた総論": ["K"], "加えた役割": ["総説執筆者"]}]
-    dec = plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]; assert len(dec) == 121
+    dec = plan["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]; assert len(dec) >= 121
     assert dec[120].startswith("総論 K「漢方・鍼灸治療」の担当に、鈴木雅雄を加える(統括委員長の指示 2026-12-28:「鈴木雅雄先生にも総説鍼灸の分担執筆をお願いできそうなので権限追加付与を」「華井は違うよ、元雄先生と鈴木先生」)。")
     assert H.member_plan("鈴木雅雄") == {"roles": ["SR委員", "総説執筆者"], "cqs": ["N3"], "soron": ["K"]} and H.member_plan("元雄良治")["soron"] == ["K"] and H.member_plan("華井明子")["soron"] == ["M"]
     sK = next(x for x in call("GET", "/soron")[1] if x["key"] == "K"); assert (sK["title"], sK["author"]) == ("漢方・鍼灸治療", "元雄・鈴木雅雄") and H.full_names(["元雄", "鈴木雅雄"]) == ["元雄良治", "鈴木雅雄"]

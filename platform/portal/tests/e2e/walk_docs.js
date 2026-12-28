@@ -27,6 +27,15 @@ const L = require('./lib');
     // 5. ほかの役割の一覧
     await as('lead', 'docs'); n = await names(); ok('SR委員長(中川夏樹)の一覧に、SR委員長の業務手順がある', n.includes('3_SR委員長の業務手順'), n);
     await as('g2', 'docs'); n = await names(); ok('作成グループ(松岡宏)の一覧に、時期⑥ 推奨の投票の手順書がある', n.includes('4_手順書_時期6_推奨の投票'), n);
+    // SR の担当がある作成グループの委員には、PDF の手順書も出る(統括委員長の選択 2026-12-28「表示する」)
+    const PDFDOC = '7_論文PDFの入手と登録の手順';
+    ok('SR の担当がある作成グループの委員(松岡宏。NSAIDs による治療)の一覧に、時期①〜⑤の手順書と、PDF の手順書がある', n.includes(PDFDOC) && n.includes('4_手順書_時期3_論文の登録・研究特性・SR-5') && n.length === 10, n);
+    await page.locator('#main tr', { hasText: PDFDOC }).locator('a', { hasText: '開く' }).click(); await page.waitForSelector('#main .docview', { timeout: 20000 }); t = await text();
+    ok('その委員が、PDF の手順書を画面で開ける', t.trim().startsWith(PDFDOC) && /PDF は、統括委員長が入手して、ポータルに付けます。/.test(t), t.slice(0, 80));
+    await as('sr2', 'docs'); n = await names(); ok('菊池健(作成グループ。牛車腎気丸による予防の担当)の一覧にも、PDF の手順書がある', n.includes(PDFDOC), n);
+    await as('g1', 'docs'); n = await names(); const me1 = (await call('GET', '/me')).body;
+    ok('SR の担当が 0件の作成グループの委員(古川孝広)の一覧は、これまでと同じ(PDF の手順書は、一覧の外)', (me1.cqs || []).length === 0 && !n.includes(PDFDOC) && n.includes('4_手順書_時期6_推奨の投票'), { cqs: me1.cqs, n });
+    const v1 = await call('GET', '/docs/view?name=' + encodeURIComponent(PDFDOC + '.docx')); ok('その委員は、PDF の手順書の表示を取れない', v1.status === 404, v1.status);
     await as('writer', 'docs'); n = await names(); ok('総論の執筆者(船坂知華子)の一覧: 操作マニュアル、総論の執筆者の手順書、用語の定義(3件)', n.length === 3 && n.includes('5_総論の執筆者の手順書') && n.includes('1_操作マニュアル') && n.includes('6_用語の定義'), n);
     await as('chair', 'docs'); n = await names(); ok('統括委員会の一覧は、全ての手順書(11件)', n.length === 11, n);
     // 6. 検索の記録(担当の委員が、自分で検索した場合)

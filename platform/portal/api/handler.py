@@ -2466,8 +2466,10 @@ def update(method, parts, body, user):
 # (ファイル名に含む語, 対象, 閲覧できる役割。None は全員)
 # 手順書は、作業の時期ごとの文書(統括委員長の決定 2026-12-07)。一覧は、時期の順に並べる
 SR_READ = {"統括委員会", "事務局", "SR委員長", "SR委員", "作成グループ"}
+SR_ASSIGNED = "SR の担当がある委員"   # 役割の名前ではない。委員の記録の「変更できる CQ・FRQ」が 1件以上の委員を表す印(docs() が、手順書の一覧の判定に加える)
 DOCS = [("操作マニュアル", "全委員", None), ("手順書_時期1", "SR委員", SR_READ), ("手順書_時期2", "SR委員", SR_READ), ("SR委員長の業務手順", "SR委員長", ROLE_LEAD),
-        ("論文PDFの入手", "SR委員", {"統括委員会", "事務局", "SR委員長", "SR委員"}), ("手順書_時期3", "SR委員", SR_READ), ("手順書_時期4", "SR委員", SR_READ),
+        ("論文PDFの入手", "SR委員", {"統括委員会", "事務局", "SR委員長", "SR委員", SR_ASSIGNED}),   # SR の担当がある委員(役割が 作成グループ の担当の委員を含む)にも表示する(統括委員長の選択 2026-12-28)
+        ("手順書_時期3", "SR委員", SR_READ), ("手順書_時期4", "SR委員", SR_READ),
         ("手順書_時期5", "SR委員", SR_READ), ("手順書_時期6", "作成グループ", {"統括委員会", "事務局", "作成グループ"}),
         ("総論の執筆者の手順書", "総論の執筆者", {"統括委員会", "事務局", "総説執筆者"}), ("用語の定義", "全委員", None)]
 DOC_RETIRED = ["2_統括委員会の検討事項.docx", "2_統括委員会へのお願い_スケジュールとアプリの精査.docx"]   # 除いた文書(統括委員長の決定 2026-12-10: 決定を待つ事項を、全て決定した。一覧の文書は、置かない)
@@ -2542,8 +2544,9 @@ def docs(method, parts, body, user):
         return resp(200, {"saved": n})
     if method == "GET":
         q_ = body.get("_query") or {}
+        gd = g | ({SR_ASSIGNED} if user.get("cqs") else set())   # 手順書の一覧の判定に使う役割。SR の担当がある委員の印を加える(権限は、委員の記録の内容で決まる)
         if parts[1:2] == ["view"]:   # ブラウザで表示する(ダウンロードしない)
-            L = doc_list(g, "all", False)   # name: ファイル名 / doc: 手順書の名称の一部(画面の「手順書」のリンク)
+            L = doc_list(gd, "all", False)   # name: ファイル名 / doc: 手順書の名称の一部(画面の「手順書」のリンク)
             d = next((x for x in L if x["name"] == q_.get("name")), None) or next((x for x in L if q_.get("doc") and x["target"] != "Scope" and q_["doc"] in x["name"]), None)
             if not d: return resp(404, {"error": "該当する文書は 0件です"})
             import viewer
@@ -2551,7 +2554,7 @@ def docs(method, parts, body, user):
             try: v = viewer.view(d["name"], data)
             except Exception: return resp(422, {"error": "この文書は、ダウンロードして開いてください(画面の表示の対象外の形式です)", "url": d["url"]})
             return resp(200, {**{k: d[k] for k in ("name", "target", "updated", "url", "drive")}, **v})
-        return resp(200, [{k: v for k, v in d.items() if k != "key"} for d in doc_list(g, q_.get("kind", ""), q_.get("missing") == "1" and bool(g & ROLE_ADMIN))])
+        return resp(200, [{k: v for k, v in d.items() if k != "key"} for d in doc_list(gd, q_.get("kind", ""), q_.get("missing") == "1" and bool(g & ROLE_ADMIN))])
     return resp(405, {"error": "方法が不正です"})
 
 
