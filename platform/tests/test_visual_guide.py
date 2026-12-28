@@ -29,6 +29,8 @@ def test_steps_are_the_sentences_of_the_manuals():
         if k == "ai": assert s in m1, k            # 段落の中の 2文
         else: assert s in src, (k, s[:30])         # 手順の 1行と、同じ文
     for s in T["minds"]["same"] + T["minds"]["added"]: assert s in m1, s[:30]   # Minds との対応の文も、時期①の手順書の文
+    dec = json.load(open(os.path.join(ROOT, "governance", "approved_plan.json"), encoding="utf-8"))["統括委員長の決定(2026-10-07以降。企画書に記載がない事項の決定)"]
+    assert dec[122].startswith("図解の手順書と手順の動画(platform/manuals/visual)に、「" + T["minds"]["title"] + "」の枠を載せて、委員に渡す(統括委員長の選択 2026-12-28:「この文で渡す」。")   # 枠の文は、統括委員長が選んだ文
     assert "文献選択の流れ図(Minds SR-2 文献検索フローチャート)" in open(os.path.join(ROOT, "portal", "web", "app.js"), encoding="utf-8").read()   # 画面の見出し
     assert T["login"]["code"] in open(os.path.join(ROOT, "portal", "web", "index.html"), encoding="utf-8").read()   # ログインの画面の文
 
