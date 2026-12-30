@@ -608,6 +608,31 @@ def test_pdf_manual_is_listed_for_members_with_sr_assignment(env):
     assert PDF not in names(dict(email="w@example.org", groups=("総説執筆者",)))                   # 総論の執筆者だけの委員: これまでと同じ
 
 
+def test_ai_list_shows_ai_candidates_without_changing_records(env):
+    """統括委員長の質問(2026-12-30)「どの2件か華井はわかる？ローカルで回す候補を出して。」: ./ai_list.sh <項目> が、その項目の AI 採用候補の文献(PMID、タイトル)を表示する。
+    表示だけで、文献・判定・委員の記録・作成経過の記録は変えない(流れ図の件数の控えは、画面を開いた時と同じく、ポータルが数え直す)。項目は、名称の一部、または番号で指定する。委員の判定と、メールアドレスは、表示に入れない。"""
+    import importlib; sys.path.insert(0, os.path.join(HERE, "..", "scripts")); AL = importlib.import_module("ai_list")
+    yes = {"decision": "採用候補", "reason": "", "stage": "抄録", "matched": {}}; no = {"decision": "除外", "reason": "本CQの介入を評価していない", "stage": "タイトル", "basis": "タイトルに、この項目の検索式の介入語がない", "by": "介入語の規則"}
+    for pm, t, ai in (("81000001", "Combination therapy trial A", yes), ("81000002", "Combination therapy trial B", yes), ("81000003", "Quality of life cohort", no), ("81000004", "Another topic", {"decision": "判定なし", "reason": "", "stage": ""})):
+        H.put("CAND", f"F4#{pm}", {"cq": "F4", "pmid": pm, "title": t, "authors": "Sample A", "journal": "Sample J", "year": "2024", "source": "検索(PubMed)", "ai_s1": ai})
+    rr = dict(email="uwagawa@example.org", groups=("作成グループ",)); assert reg(rr, "宇和川匡", cqs=("F4",))[0] == 200
+    assert call("PUT", "/screening/F4/81000001", {"stage": "s1", "decision": "採用"}, rr)[0] == 200   # 委員の判定(表示に入れない)
+
+    class Tok:
+        def call(self, method, path, data=None): return call(method, path, data)[1]
+    def snap(): return sorted(json.dumps(i, ensure_ascii=False, sort_keys=True, default=str) for i in H.table().scan()["Items"] if i["pk"] != "SCRMETA")   # SCRMETA: 流れ図の件数の控え(画面を開いた時と同じく、ポータルが数え直す値)
+    before = snap(); out = []
+    assert AL.main(["併用療法"], tok=Tok(), out=out.append) == 0 and snap() == before                     # 記録は、同じ(読むだけ)
+    assert out[0] == "F4 併用療法による治療: 文献 4件(AI 採用候補 2件、AI 判定なし 1件、AI 除外 1件)" and out[1] == "--- AI 採用候補 2件 ---"
+    assert out[2] == "1. PMID 81000001  Combination therapy trial A" and out[3] == "   Sample A. Sample J. 2024  https://pubmed.ncbi.nlm.nih.gov/81000001/" and out[4].startswith("2. PMID 81000002")
+    assert len(out) == 7 and out[-1].startswith("AI の結果は下書きです。") and not any("example.org" in x or "宇和川" in x or "採用 " in x for x in out)
+    out.clear(); assert AL.main(["F4", "除外"], tok=Tok(), out=out.append) == 0 and out[1] == "--- AI 除外 1件 ---" and "AI: 除外(本CQの介入を評価していない)  判定の方法: タイトル  根拠の語句: タイトルに、この項目の検索式の介入語がない" in out[4]
+    out.clear(); assert AL.main(["F4", "全て"], tok=Tok(), out=out.append) == 0 and out[1] == "--- 全ての文献 4件 ---"
+    out.clear(); assert AL.main(["による治療"], tok=Tok(), out=out.append) == 1 and "1つに決まりません" in out[0] and "併用療法による治療" in out[0]   # 2つ以上に当たる語: 名称の一覧を示す
+    out.clear(); assert AL.main(["F4", "採用"], tok=Tok(), out=out.append) == 1 and out[0].startswith("2つ目の語は、")
+    assert snap() == before
+
+
 def test_search_record_screening_and_flow(env, monkeypatch):
     """検索の記録、スクリーニングの可否の入力(2名独立)、協議の結論、文献選択の流れ図の件数"""
     # 検索の記録
